@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import platform
+import sys
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -25,6 +28,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from optidemand.data.config import load_data_config
+from optidemand.evaluation.registry import current_git_commit
 from optidemand.inventory.config import (
     InventoryPolicyParams,
     apply_order_constraints,
@@ -45,7 +49,7 @@ from optidemand.inventory.policies import (
     run_policy_backtest,
 )
 
-app = FastAPI(title="OptiDemand Checkpoint 3B Inventory Lab", version="0.6.4")
+app = FastAPI(title="OptiDemand Checkpoint 3C Inventory Lab", version="0.6.5")
 
 OPTIMIZE_PRESETS: dict[str, dict[str, Any]] = {
     "zero_procurement": {
@@ -104,19 +108,57 @@ def _read_optional_json(path, errors: dict[str, str] | None = None) -> dict[str,
         return None
 
 
-def _load_reports(bench_dir) -> tuple[dict[str, Any], dict[str, str]]:
+def _load_reports(bench_dir, manifests_dir=None, roll_dir=None) -> tuple[dict[str, Any], dict[str, str]]:
     errors: dict[str, str] = {}
+    p5_full = _read_optional_json(bench_dir / "phase5_final_holdout_report.json", errors)
+    p5_compact = None
+    if p5_full:
+        p5_compact = {
+            "frozen_manifest_commit": p5_full.get("frozen_manifest_commit"),
+            "holdout_period": p5_full.get("holdout_period"),
+            "inference_time_sec_all30_models": p5_full.get("inference_time_sec_all30_models"),
+            "leaderboard_top": (p5_full.get("leaderboard_all10_holdout") or [])[:5],
+        }
+    roll_sum = None
+    if roll_dir is not None:
+        rm = _read_optional_json(roll_dir / "rolling_forecast_manifest.json", errors)
+        if rm:
+            roll_sum = {
+                "stores": rm.get("stores"),
+                "n_skus": rm.get("n_skus"),
+                "sim_days": rm.get("sim_days"),
+                "retrain_origins": rm.get("retrain_origins"),
+                "weekly_origins_count": len(rm.get("weekly_origins") or []),
+                "baselines_sec": rm.get("baselines_sec"),
+                "shard_count": rm.get("shard_count"),
+                "max_shard_peak_rss_mb": rm.get("max_shard_peak_rss_mb"),
+                "total_shard_duration_sec": rm.get("total_shard_duration_sec"),
+                "oof_168_metrics": rm.get("oof_168_metrics"),
+            }
+    recon = _read_optional_json(manifests_dir / "m5_phase2c_reconciliation.json", errors) if manifests_dir is not None else None
     reports = {
+        "app_meta": {
+            "current_app_commit": current_git_commit(),
+            "python_version": sys.version.split()[0],
+            "platform": platform.platform(),
+            "cpu_count_logical": os.cpu_count(),
+        },
         "phase6a": json.loads((bench_dir / "phase6a_inventory_simulation.json").read_text(encoding="utf-8")),
         "phase6b": json.loads((bench_dir / "phase6b_monte_carlo.json").read_text(encoding="utf-8")),
         "phase6c": json.loads((bench_dir / "phase6c_budget_optimization.json").read_text(encoding="utf-8")),
         "resources": json.loads((bench_dir / "phase6_resources.json").read_text(encoding="utf-8")),
         "phase6d_attribution": _read_optional_json(bench_dir / "phase6d_policy_attribution.json", errors),
         "phase6d_mc_audit": _read_optional_json(bench_dir / "phase6d_mc_robustness_audit.json", errors),
+        "phase6e_ltd_calibration": _read_optional_json(bench_dir / "phase6e_ltd_calibration.json", errors),
         "phase6d_full30k": (
             _read_optional_json(bench_dir / "phase6d_full30k_112d.json", errors)
             or _read_optional_json(bench_dir / "phase6d_full30k_112d_readiness.json", errors)
         ),
+        "phase6d_full30k_readiness": _read_optional_json(bench_dir / "phase6d_full30k_112d_readiness.json", errors),
+        "phase6d_full30k_progress": _read_optional_json(bench_dir / "phase6d_full30k_112d_progress.json", errors),
+        "dataset_reconciliation": recon,
+        "phase5_holdout_summary": p5_compact,
+        "rolling_manifest_summary": roll_sum,
     }
     return reports, errors
 
@@ -170,6 +212,8 @@ def _load_state() -> dict[str, Any]:
         "pool_140": pool_140,
         "active_order": np.argsort(-hist_mean),
         "bench_dir": bench_dir,
+        "manifests_dir": cfg.manifests_dir,
+        "roll_dir": roll_dir,
     }
 
 
@@ -302,13 +346,59 @@ def plotly_js() -> Response:
     return Response(content=js, media_type="application/javascript")
 
 
+_DOWNLOAD_ALLOWLIST: dict[str, str] = {
+    "phase6a": "phase6a_inventory_simulation.json",
+    "phase6b": "phase6b_monte_carlo.json",
+    "phase6c": "phase6c_budget_optimization.json",
+    "phase6d_attribution": "phase6d_policy_attribution.json",
+    "phase6d_mc_audit": "phase6d_mc_robustness_audit.json",
+    "phase6e_ltd_calibration": "phase6e_ltd_calibration.json",
+    "phase6d_full30k": "phase6d_full30k_112d.json",
+    "phase6d_full30k_readiness": "phase6d_full30k_112d_readiness.json",
+    "phase6d_full30k_progress": "phase6d_full30k_112d_progress.json",
+    "resources": "phase6_resources.json",
+    "phase5_holdout": "phase5_final_holdout_report.json",
+}
+
+
 @app.get("/api/overview")
 def api_overview() -> dict[str, Any]:
     st = _load_state()
-    reports, report_errors = _load_reports(st["bench_dir"])
+    reports, report_errors = _load_reports(st["bench_dir"], st["manifests_dir"], st["roll_dir"])
     if report_errors:
         reports["report_errors"] = report_errors
     return reports
+
+
+@app.get("/api/full-scale-progress")
+def api_full_scale_progress() -> dict[str, Any]:
+    st = _load_state()
+    bd = st["bench_dir"]
+    errs: dict[str, str] = {}
+    return {
+        "progress": _read_optional_json(bd / "phase6d_full30k_112d_progress.json", errs),
+        "readiness": _read_optional_json(bd / "phase6d_full30k_112d_readiness.json", errs),
+        "complete": _read_optional_json(bd / "phase6d_full30k_112d.json", errs) is not None,
+    }
+
+
+@app.get("/api/download/{report_name}")
+def api_download_report(report_name: str) -> Response:
+    if report_name == "dataset_reconciliation":
+        path = _load_state()["manifests_dir"] / "m5_phase2c_reconciliation.json"
+        fname = path.name
+    elif report_name in _DOWNLOAD_ALLOWLIST:
+        fname = _DOWNLOAD_ALLOWLIST[report_name]
+        path = _load_state()["bench_dir"] / fname
+    else:
+        raise HTTPException(status_code=404, detail=f"Unknown downloadable report: {report_name}")
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Report not generated yet: {fname}")
+    return Response(
+        content=path.read_text(encoding="utf-8"),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 @app.get("/api/optimize/presets")
@@ -406,11 +496,47 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
     plan["recommended_order_qty_pre_capacity"] = round(rec_pre_cap, 4)
     plan["recommended_order_qty"] = round(rec_post_cap, 4)
     plan["capacity_clamped"] = bool(rec_post_cap < rec_pre_cap - 1e-9)
+    # Recompute post-order shortage metrics from the FINAL capacity-constrained order quantity!
+    plan["shortage_prob_after_order_pre_cap"] = plan["shortage_prob_after_order"]
+    plan["expected_shortage_after_order_pre_cap"] = plan["expected_shortage_after_order"]
+    post_pos_final = float(req.current_inventory) + float(req.outstanding_orders) + rec_post_cap
+    plan["shortage_prob_after_order"] = round(float(np.mean(d_samp_sku > post_pos_final + 1e-9)), 4)
+    plan["expected_shortage_after_order"] = round(float(np.mean(np.maximum(d_samp_sku - post_pos_final, 0.0))), 4)
     plan["capacity_note"] = (
         f"Clamped from {rec_pre_cap:.1f} to {rec_post_cap:.1f} due to storage cap ({req.max_storage_capacity})."
         if plan["capacity_clamped"]
         else ("Within storage capacity." if req.max_storage_capacity is not None else "No storage cap set.")
     )
+
+    # Structured constraint & step-by-step adjustment breakdown for Product Planner UI (Part 2)
+    raw_q = float(plan["raw_recommended_order_qty"])
+    after_moq = max(raw_q, float(req.min_order_qty)) if (raw_q > 0.0 and req.min_order_qty > 0) else raw_q
+    after_pack = float(np.ceil(after_moq / req.case_pack_size - 1e-12) * req.case_pack_size) if (after_moq > 0.0 and req.case_pack_size > 1) else after_moq
+    headroom = None if req.max_storage_capacity is None else max(0.0, float(req.max_storage_capacity) - float(req.current_inventory) - float(req.outstanding_orders))
+    s_csl = float(plan["order_up_to_cycle_sl"])
+    s_fill = float(plan["order_up_to_fill_rate"]) if plan.get("order_up_to_fill_rate") is not None else None
+    if s_fill is None:
+        binding_svc = "cycle_service_level_only"
+    elif abs(s_csl - s_fill) <= 1e-6:
+        binding_svc = "tied"
+    elif s_fill > s_csl:
+        binding_svc = "fill_rate"
+    else:
+        binding_svc = "cycle_service_level"
+    plan["binding_service_constraint"] = binding_svc
+    plan["adjustments"] = {
+        "raw_order_qty": round(raw_q, 4),
+        "after_moq_qty": round(after_moq, 4),
+        "moq_applied": bool(after_moq > raw_q + 1e-9),
+        "after_case_pack_qty": round(after_pack, 4),
+        "case_pack_applied": bool(after_pack > after_moq + 1e-9),
+        "after_capacity_qty": round(rec_post_cap, 4),
+        "capacity_applied": bool(rec_post_cap < after_pack - 1e-9),
+        "available_capacity_headroom": round(headroom, 2) if headroom is not None else None,
+        "min_order_qty": int(req.min_order_qty),
+        "case_pack_size": int(req.case_pack_size),
+        "max_storage_capacity": req.max_storage_capacity,
+    }
 
     hist_cnt, hist_edges = np.histogram(d_samp_sku, bins=24)
 

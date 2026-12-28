@@ -51,9 +51,12 @@ SIM_START_D = 1746
 SIM_END_D = 1913
 WARMUP_DAYS = 56
 REQUIRED_POLICIES: tuple[str, ...] = ("snaive7_rs", "snaive7_rss_eoq", "stsb7_rss_eoq", "lgbm_rs_block", "lgbm_rss_eoq_block")
+SUB3_STORES: tuple[str, ...] = ("CA_1", "TX_2", "WI_2")
 REQUIRED_METRIC_KEYS: tuple[str, ...] = (
-    "total_demand", "fulfilled_immediate", "lost_sales", "holding_cost",
-    "ordering_cost", "stockout_cost", "total_relevant_cost", "order_count", "avg_on_hand_inventory",
+    "total_demand", "fulfilled_immediate", "lost_sales", "units_short",
+    "cycle_service_level", "eval_cycles_count", "stockout_day_rate",
+    "holding_cost", "ordering_cost", "stockout_cost", "total_relevant_cost",
+    "order_count", "total_order_qty", "avg_on_hand_inventory",
 )
 
 
@@ -73,6 +76,7 @@ def _config_fingerprint() -> str:
         "annual_holding_rate": 0.25,
         "fixed_ordering_cost": 2.00,
         "initial_days_of_supply": 14.0,
+        "schema_version": "6e_v1",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
@@ -129,6 +133,9 @@ def _validate_store_checkpoint(path: Path, sid: str, cfg_fp: str) -> dict[str, A
             if not isinstance(res[p], dict) or not all(k in res[p] for k in REQUIRED_METRIC_KEYS):
                 return None
             if not all(_is_finite_real(res[p][k]) for k in REQUIRED_METRIC_KEYS):
+                return None
+            dc = res[p].get("daily_relevant_cost")
+            if not isinstance(dc, list) or len(dc) != 112 or not all(_is_finite_real(x) for x in dc):
                 return None
         return res
     except Exception:
@@ -232,13 +239,81 @@ def _simulate_single_store_112d(cfg, roll_dir: Path, sid: str) -> dict[str, Any]
             s_lvl = mu_p + ss
             return np.maximum(s_lvl - pos, 0.0) if pt == "rs" else np.where(pos <= s_lvl, np.maximum(s_lvl + eq - pos, 0.0), 0.0)
 
-        res = simulate_panel_vectorized(y_sim, prices, params, _ord, initial_on_hand=np.round(hm * 14.0), assert_conservation=False)
+        res = simulate_panel_vectorized(
+            y_sim, prices, params, _ord, initial_on_hand=np.round(hm * 14.0),
+            record_daily_totals=True, assert_conservation=False,
+        )
         m = res["metrics"]
+        dt = res["daily_totals"]
+        daily_rel_cost = [round(float(r["holding_cost"] + r["ordering_cost"] + r["shortage_cost"]), 4) for r in dt]
         out[label] = {
-            k: m[k]
-            for k in ("total_demand", "fulfilled_immediate", "lost_sales", "holding_cost", "ordering_cost", "stockout_cost", "total_relevant_cost", "order_count", "avg_on_hand_inventory")
+            **{k: m[k] for k in REQUIRED_METRIC_KEYS},
+            "avg_order_size": m["avg_order_size"],
+            "days_of_inventory": m["days_of_inventory"],
+            "daily_relevant_cost": daily_rel_cost,
         }
     return out
+
+
+def _paired_block_ci(daily_a: np.ndarray, daily_b: np.ndarray, block_len: int = 7, n_boot: int = 1000, seed: int = 42) -> dict[str, Any]:
+    diff = np.asarray(daily_a, dtype=np.float64) - np.asarray(daily_b, dtype=np.float64)
+    t_len = len(diff)
+    obs_diff = float(np.sum(diff))
+    windows = np.lib.stride_tricks.sliding_window_view(diff, window_shape=block_len)
+    n_draw = int(np.ceil(t_len / block_len))
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, windows.shape[0], size=(n_boot, n_draw))
+    boot_sums = np.sum(windows[idx].reshape(n_boot, n_draw * block_len)[:, :t_len], axis=1)
+    base_tot = float(np.sum(daily_b))
+    return {
+        "observed_diff_dollars": round(obs_diff, 2),
+        "observed_diff_pct": round(obs_diff / base_tot * 100.0, 2) if base_tot > 0 else None,
+        "block_len_days": block_len,
+        "block_scheme": "overlapping_moving_block",
+        "n_overlapping_windows": int(windows.shape[0]),
+        "n_boot": n_boot,
+        "ci95_low_dollars": round(float(np.quantile(boot_sums, 0.025)), 2),
+        "ci95_high_dollars": round(float(np.quantile(boot_sums, 0.975)), 2),
+        "prob_a_cheaper": round(float(np.mean(boot_sums < 0.0)), 4),
+    }
+
+
+def _aggregate_subset(per_store_results: dict[str, Any], store_list: tuple[str, ...]) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+    agg: dict[str, Any] = {}
+    daily_map: dict[str, np.ndarray] = {}
+    for pol_k in REQUIRED_POLICIES:
+        tot_d = sum(float(per_store_results[s][pol_k]["total_demand"]) for s in store_list)
+        tot_f = sum(float(per_store_results[s][pol_k]["fulfilled_immediate"]) for s in store_list)
+        tot_sh = sum(float(per_store_results[s][pol_k]["units_short"]) for s in store_list)
+        tot_cyc = sum(float(per_store_results[s][pol_k]["eval_cycles_count"]) for s in store_list)
+        w_csl = sum(float(per_store_results[s][pol_k]["cycle_service_level"]) * float(per_store_results[s][pol_k]["eval_cycles_count"]) for s in store_list)
+        tot_ord = int(sum(int(per_store_results[s][pol_k]["order_count"]) for s in store_list))
+        tot_oqty = sum(float(per_store_results[s][pol_k]["total_order_qty"]) for s in store_list)
+        avg_oh = sum(float(per_store_results[s][pol_k]["avg_on_hand_inventory"]) for s in store_list)
+        mean_sod = sum(float(per_store_results[s][pol_k]["stockout_day_rate"]) for s in store_list) / len(store_list)
+        daily_sum = np.sum([np.asarray(per_store_results[s][pol_k]["daily_relevant_cost"], dtype=np.float64) for s in store_list], axis=0)
+        daily_map[pol_k] = daily_sum
+        agg[pol_k] = {
+            "total_demand": round(tot_d, 2),
+            "fulfilled_immediate": round(tot_f, 2),
+            "lost_sales": round(sum(float(per_store_results[s][pol_k]["lost_sales"]) for s in store_list), 2),
+            "units_short": round(tot_sh, 2),
+            "holding_cost": round(sum(float(per_store_results[s][pol_k]["holding_cost"]) for s in store_list), 2),
+            "ordering_cost": round(sum(float(per_store_results[s][pol_k]["ordering_cost"]) for s in store_list), 2),
+            "stockout_cost": round(sum(float(per_store_results[s][pol_k]["stockout_cost"]) for s in store_list), 2),
+            "total_relevant_cost": round(sum(float(per_store_results[s][pol_k]["total_relevant_cost"]) for s in store_list), 2),
+            "fill_rate": round(tot_f / tot_d, 5) if tot_d > 0 else None,
+            "cycle_service_level": round(w_csl / tot_cyc, 5) if tot_cyc > 0 else None,
+            "eval_cycles_count": int(tot_cyc),
+            "stockout_day_rate": round(mean_sod, 5),
+            "order_count": tot_ord,
+            "orders_per_sku": round(tot_ord / (len(store_list) * 3049), 3),
+            "total_order_qty": round(tot_oqty, 2),
+            "avg_order_size": round(tot_oqty / tot_ord, 2) if tot_ord > 0 else 0.0,
+            "avg_on_hand_inventory": round(avg_oh, 2),
+            "days_of_inventory": round(avg_oh / (tot_d / 112.0), 2) if tot_d > 0 else None,
+        }
+    return agg, daily_map
 
 
 def main() -> None:
@@ -320,29 +395,91 @@ def main() -> None:
         )
         return
 
-    # Full resumable execution across all 10 stores with atomic validated checkpoints
+    # Full resumable execution across all 10 stores with atomic validated checkpoints & live progress JSON
     bucket_bounds_map = {b.name: (b.h_min, b.h_max) for b in HORIZON_BUCKETS}
+    progress_path = cfg.benchmarks_dir / "phase6d_full30k_112d_progress.json"
     t0 = time.perf_counter()
     worker_script = cfg.root / "scripts" / "build_phase6_rolling_forecasts.py"
-    with ResourceMonitor("phase6d_full30k_112d", sample_interval_sec=1.0) as mon:
+    total_shards = len(ALL_STORES) * len(HORIZON_BUCKETS)
+    shard_times: list[float] = []
+    shard_rss_list: list[float] = []
+    completed_shards_now = len(done_shards)
+
+    def _write_progress(stage: str, cur_item: str, completed_evals: int, status: str = "running", blocker: str | None = None) -> None:
+        elapsed = time.perf_counter() - t0
+        rem_sh = max(0, total_shards - completed_shards_now)
+        avg_s = float(np.mean(shard_times)) if shard_times else est_sec_per_shard
+        eta_sec = rem_sh * avg_s + max(0, len(ALL_STORES) - completed_evals) * 2.5
+        sn = take_system_snapshot(cfg.root)
+        _atomic_write_json(progress_path, {
+            "updated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "status": status,
+            "stage": stage,
+            "current_item": cur_item,
+            "completed_forecast_shards": completed_shards_now,
+            "total_forecast_shards": total_shards,
+            "completed_eval_stores": completed_evals,
+            "total_eval_stores": len(ALL_STORES),
+            "elapsed_sec": round(elapsed, 1),
+            "avg_shard_sec": round(avg_s, 1),
+            "eta_sec": round(eta_sec, 1),
+            "max_shard_peak_rss_mb": round(max(shard_rss_list), 1) if shard_rss_list else None,
+            "available_ram_gb": sn.available_ram_gb,
+            "disk_free_gb": sn.disk_free_gb,
+            "blocker": blocker,
+        })
+
+    _write_progress("starting", "init", len(valid_eval_stores))
+    with ResourceMonitor("phase6d_full30k_112d", sample_interval_sec=2.0) as mon:
         for sid, bname in missing_shards:
-            logger.info("Building missing shard %s %s ...", sid, bname)
+            # Guard system memory before launching each isolated worker
+            sn_pre = take_system_snapshot(cfg.root)
+            if sn_pre.available_ram_gb < 1.8:
+                gc.collect()
+                time.sleep(5.0)
+                sn_pre = take_system_snapshot(cfg.root)
+            if sn_pre.available_ram_gb < 1.5:
+                msg = f"Paused safely before {sid} {bname}: available RAM {sn_pre.available_ram_gb:.2f} GB < 1.50 GB safety floor."
+                logger.warning(msg)
+                _write_progress("paused_low_ram", f"{sid}_{bname}", len(valid_eval_stores), status="paused_low_ram", blocker=msg)
+                raise SystemExit(2)
+
+            logger.info("Building missing shard %s %s (%d/%d done, RAM free %.2f GB) ...", sid, bname, completed_shards_now, total_shards, sn_pre.available_ram_gb)
+            _write_progress("forecast_shard", f"{sid}_{bname}", len(valid_eval_stores))
+            ts = time.perf_counter()
             rc = subprocess.call([sys.executable, str(worker_script), "--worker", "--store", sid, "--bucket", bname])
+            dur = time.perf_counter() - ts
             if rc != 0:
-                raise RuntimeError(f"Worker failed for {sid} {bname} (rc={rc})")
+                msg = f"Worker failed for {sid} {bname} (rc={rc})"
+                _write_progress("error", f"{sid}_{bname}", len(valid_eval_stores), status="failed", blocker=msg)
+                raise RuntimeError(msg)
             shard_p = roll_dir / f"lgbm_{sid}_{bname}.npy"
             h_min, h_max = bucket_bounds_map[bname]
             if not _validate_shard_file(shard_p, h_min, h_max):
-                raise RuntimeError(f"Generated shard failed shape/holdout-boundary/finiteness validation: {shard_p}")
+                msg = f"Generated shard failed shape/holdout-boundary/finiteness validation: {shard_p}"
+                _write_progress("error", f"{sid}_{bname}", len(valid_eval_stores), status="failed", blocker=msg)
+                raise RuntimeError(msg)
+            shard_times.append(dur)
+            meta_p = roll_dir / f"meta_{sid}_{bname}.json"
+            if meta_p.exists():
+                try:
+                    mj = json.loads(meta_p.read_text(encoding="utf-8"))
+                    shard_rss_list.append(float(mj["resource_metrics"]["process_rss_peak_mb"]))
+                except Exception:
+                    pass
+            completed_shards_now += 1
+            _write_progress("forecast_shard_done", f"{sid}_{bname}", len(valid_eval_stores))
+            logger.info("Validated %s %s in %.1fs (%d/%d shards done)", sid, bname, dur, completed_shards_now, total_shards)
 
         per_store_results: dict[str, Any] = {}
-        for sid in ALL_STORES:
+        for s_idx, sid in enumerate(ALL_STORES):
             cp = eval_cache / f"{sid}_112d.json"
             cached = _validate_store_checkpoint(cp, sid, cfg_fp)
             if cached is not None:
                 per_store_results[sid] = cached
             else:
-                logger.info("Simulating 112d matched policies for %s ...", sid)
+                logger.info("Simulating 112d matched policies for %s (%d/10) ...", sid, s_idx + 1)
+                _write_progress("simulate_store", sid, len(per_store_results))
                 sr = _simulate_single_store_112d(cfg, roll_dir, sid)
                 _atomic_write_json(cp, {
                     "store_id": sid,
@@ -355,41 +492,97 @@ def main() -> None:
                 if validated is None:
                     raise RuntimeError(f"Newly written checkpoint failed schema/type validation: {cp}")
                 per_store_results[sid] = validated
+            _write_progress("simulate_store_done", sid, len(per_store_results))
 
     if len(per_store_results) != len(ALL_STORES):
         raise RuntimeError(f"Expected {len(ALL_STORES)} validated store results, got {len(per_store_results)}.")
 
-    # Aggregate exact totals incrementally across all 10 stores
-    agg: dict[str, Any] = {}
-    for pol_k in REQUIRED_POLICIES:
-        tot_d = sum(per_store_results[s][pol_k]["total_demand"] for s in ALL_STORES)
-        tot_f = sum(per_store_results[s][pol_k]["fulfilled_immediate"] for s in ALL_STORES)
-        agg[pol_k] = {
-            "holding_cost": round(sum(per_store_results[s][pol_k]["holding_cost"] for s in ALL_STORES), 2),
-            "ordering_cost": round(sum(per_store_results[s][pol_k]["ordering_cost"] for s in ALL_STORES), 2),
-            "stockout_cost": round(sum(per_store_results[s][pol_k]["stockout_cost"] for s in ALL_STORES), 2),
-            "total_relevant_cost": round(sum(per_store_results[s][pol_k]["total_relevant_cost"] for s in ALL_STORES), 2),
-            "fill_rate": round(tot_f / tot_d, 5) if tot_d > 0 else None,
-            "order_count": int(sum(per_store_results[s][pol_k]["order_count"] for s in ALL_STORES)),
-            "avg_on_hand_inventory": round(sum(per_store_results[s][pol_k]["avg_on_hand_inventory"] for s in ALL_STORES), 2),
-        }
+    # Aggregate exact totals incrementally for ALL 10 stores and matched 3-store subset
+    agg_10, daily_10 = _aggregate_subset(per_store_results, ALL_STORES)
+    agg_3, daily_3 = _aggregate_subset(per_store_results, SUB3_STORES)
+
+    paired_10 = {
+        "lgbm_rss_eoq_minus_snaive7_rs": _paired_block_ci(daily_10["lgbm_rss_eoq_block"], daily_10["snaive7_rs"]),
+        "lgbm_rss_eoq_minus_snaive7_rss_eoq": _paired_block_ci(daily_10["lgbm_rss_eoq_block"], daily_10["snaive7_rss_eoq"]),
+        "lgbm_rss_eoq_minus_stsb7_rss_eoq": _paired_block_ci(daily_10["lgbm_rss_eoq_block"], daily_10["stsb7_rss_eoq"]),
+        "lgbm_rss_eoq_minus_lgbm_rs": _paired_block_ci(daily_10["lgbm_rss_eoq_block"], daily_10["lgbm_rs_block"]),
+        "lgbm_rs_minus_snaive7_rs": _paired_block_ci(daily_10["lgbm_rs_block"], daily_10["snaive7_rs"]),
+    }
+    paired_3 = {
+        "lgbm_rss_eoq_minus_snaive7_rs": _paired_block_ci(daily_3["lgbm_rss_eoq_block"], daily_3["snaive7_rs"]),
+        "lgbm_rss_eoq_minus_snaive7_rss_eoq": _paired_block_ci(daily_3["lgbm_rss_eoq_block"], daily_3["snaive7_rss_eoq"]),
+        "lgbm_rss_eoq_minus_stsb7_rss_eoq": _paired_block_ci(daily_3["lgbm_rss_eoq_block"], daily_3["stsb7_rss_eoq"]),
+        "lgbm_rss_eoq_minus_lgbm_rs": _paired_block_ci(daily_3["lgbm_rss_eoq_block"], daily_3["lgbm_rs_block"]),
+        "lgbm_rs_minus_snaive7_rs": _paired_block_ci(daily_3["lgbm_rs_block"], daily_3["snaive7_rs"]),
+    }
+
+    # Collect per-shard resource stats across ALL 30 meta_*.json files
+    all_shard_stats = []
+    for sid in ALL_STORES:
+        for b in HORIZON_BUCKETS:
+            mp = roll_dir / f"meta_{sid}_{b.name}.json"
+            if mp.exists():
+                try:
+                    mj = json.loads(mp.read_text(encoding="utf-8"))
+                    rm = mj["resource_metrics"]
+                    all_shard_stats.append({
+                        "store_id": sid, "bucket": b.name,
+                        "duration_sec": rm["duration_sec"],
+                        "peak_rss_mb": rm["process_rss_peak_mb"],
+                        "output_bytes": rm["output_bytes"],
+                    })
+                except Exception:
+                    pass
+
+    # Strip large daily arrays from final top-level per_store summary while keeping store checkpoints intact
+    per_store_compact = {
+        sid: {pk: {k: v for k, v in pv.items() if k != "daily_relevant_cost"} for pk, pv in pv_map.items()}
+        for sid, pv_map in per_store_results.items()
+    }
 
     report = {
         "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "git_commit": current_git_commit(),
         "config_fingerprint": cfg_fp,
         "status": "complete",
+        "stores": list(ALL_STORES),
         "n_skus": 30490,
         "eval_days": 112,
+        "eval_window_d": [1802, 1913],
+        "warm_up_d": [1746, 1801],
         "eval_sku_days": 30490 * 112,
+        "completed_forecast_shards": total_shards,
+        "total_forecast_shards": total_shards,
         "completed_eval_stores_count": len(per_store_results),
         "duration_sec": round(time.perf_counter() - t0, 2),
         "monitor": mon.metrics.to_dict(),
-        "aggregated_lost_sales_112d": agg,
-        "per_store": per_store_results,
+        "shard_resource_summary": {
+            "measured_shards_count": len(all_shard_stats),
+            "total_shard_duration_sec": round(sum(x["duration_sec"] for x in all_shard_stats), 1),
+            "max_worker_peak_rss_mb": round(max((x["peak_rss_mb"] for x in all_shard_stats), default=0.0), 1),
+            "total_shard_bytes": int(sum(x["output_bytes"] for x in all_shard_stats)),
+        },
+        "aggregated_lost_sales_112d": agg_10,
+        "paired_block_cis_10store": paired_10,
+        "comparison_3store_vs_10store": {
+            "sub3_stores": list(SUB3_STORES),
+            "sub3_n_skus": 9147,
+            "sub3_eval_sku_days": 9147 * 112,
+            "sub3_aggregated": agg_3,
+            "sub3_paired_block_cis": paired_3,
+            "full10_n_skus": 30490,
+            "full10_eval_sku_days": 30490 * 112,
+            "full10_lgbm_vs_sn7_rss_eoq_pct": paired_10["lgbm_rss_eoq_minus_snaive7_rss_eoq"]["observed_diff_pct"],
+            "sub3_lgbm_vs_sn7_rss_eoq_pct": paired_3["lgbm_rss_eoq_minus_snaive7_rss_eoq"]["observed_diff_pct"],
+            "full10_headline_rss_eoq_vs_sn7_rs_pct": paired_10["lgbm_rss_eoq_minus_snaive7_rs"]["observed_diff_pct"],
+            "sub3_headline_rss_eoq_vs_sn7_rs_pct": paired_3["lgbm_rss_eoq_minus_snaive7_rs"]["observed_diff_pct"],
+        },
+        "per_store": per_store_compact,
+        "note": "Matched core policies under $2.00 fixed order fee, 30% gross margin, 25%/yr holding, L=7, R=7 (P=13). Each forecaster uses its own strictly causal expanding OOF residual pool.",
     }
     out = cfg.benchmarks_dir / "phase6d_full30k_112d.json"
     _atomic_write_json(out, report)
+    _write_progress("complete", "done", len(per_store_results), status="complete")
     logger.info("FULL 30,490-SKU 112d study complete in %.1fs!", report["duration_sec"])
 
 
