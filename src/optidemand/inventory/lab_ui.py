@@ -19,28 +19,60 @@ def render_inventory_lab_html() -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>OptiDemand — Checkpoint 3C Inventory Optimization Lab</title>
 <link rel="icon" href="data:,"/>
+<script>
+(function(){try{if(localStorage.getItem("optidemand-lab-theme")==="dark"){document.documentElement.setAttribute("data-theme","dark");}}catch(_){}})();
+</script>
 <script src="/static/plotly.min.js"></script>
 <style>
 :root{
+  --bg:#f4f7fa;--surface:#ffffff;--surface2:#f5f8fb;--surface3:#f9fbfd;
+  --border:#d4dee8;--text:#17283c;--muted:#50657a;--accent:#036a91;--accent-fg:#ffffff;
+  --good:#087955;--warn:#a45107;--bad:#b52d3c;--violet:#7043b5;
+  --header-bg:linear-gradient(135deg,#ffffff 0%,#eff6fa 100%);--nav-bg:#ffffff;
+  --banner-fg:#854609;--info-fg:#125778;--winner-fg:#11603c;--stale-fg:#884009;
+  --ref-bg:#eff7ff;--hero-bg:linear-gradient(135deg,#e7f8fa,#f5fbff);--hero-val:#16364d;--hero-sub:#334b62;
+  --seg-bg:#eff7ff;--seg-fg:#334b62;--seg-border:#cbd9e4;--seg-hover-fg:#16364d;
+  --th-bg:rgb(237,243,248);--th-fg:#334b62;--th-border:#94a3b8;--row-even:#f6f9fc;
+  --summary-fg:#174d89;--code-bg:#f2f6fa;--code-fg:#2a4055;--eq-fg:#075985;--h4-fg:#334b62;
+  --b-good-fg:#11603c;--b-warn-fg:#854609;--b-bad-fg:#aa2030;--b-info-fg:#075985;--b-muted-fg:#334b62;
+  --help-fg:#53677d;--caption-fg:#50657a;--scores-fg:#324d62;--hover-link-fg:#075985;
+  --prog-grad:linear-gradient(90deg,#036a91,#087955);--txt-warn:#854609;--txt-bad:#aa2030;
+}
+:root[data-theme="dark"]{
   --bg:#0b1220;--surface:#162033;--surface2:#1f2d47;--surface3:#0f172a;
-  --border:#2d3d59;--text:#e6edf7;--muted:#93a4bd;--accent:#38bdf8;
+  --border:#2d3d59;--text:#e6edf7;--muted:#93a4bd;--accent:#38bdf8;--accent-fg:#09101d;
   --good:#22c55e;--warn:#f59e0b;--bad:#ef4444;--violet:#a78bfa;
+  --header-bg:linear-gradient(135deg,#09101d 0%,#132346 100%);--nav-bg:#080e1a;
+  --banner-fg:#fde68a;--info-fg:#bae6fd;--winner-fg:#dcfce7;--stale-fg:#fef3c7;
+  --ref-bg:#122038;--hero-bg:linear-gradient(135deg,#0f2942,#133c55);--hero-val:#f8fafc;--hero-sub:#cbd5e1;
+  --seg-bg:#122038;--seg-fg:#cbd5e1;--seg-border:#354b6e;--seg-hover-fg:#f8fafc;
+  --th-bg:rgb(22,33,52);--th-fg:#cbd5e1;--th-border:#475569;--row-even:rgba(15,23,42,0.28);
+  --summary-fg:#93c5fd;--code-bg:#070c16;--code-fg:#e2e8f0;--eq-fg:#7dd3fc;--h4-fg:#cbd5e1;
+  --b-good-fg:#86efac;--b-warn-fg:#fde68a;--b-bad-fg:#fca5a5;--b-info-fg:#7dd3fc;--b-muted-fg:#cbd5e1;
+  --help-fg:#7c93b0;--caption-fg:#93a7c2;--scores-fg:#cbd5e1;--hover-link-fg:#e6edf7;
+  --prog-grad:linear-gradient(90deg,#38bdf8,#22c55e);--txt-warn:#fde68a;--txt-bad:#fca5a5;
 }
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
-header{background:linear-gradient(135deg,#09101d 0%,#132346 100%);border-bottom:1px solid var(--border);padding:16px 22px}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5;transition:background-color 0.15s,color 0.15s}
+header{background:var(--header-bg);border-bottom:1px solid var(--border);padding:16px 22px}
+.hdr-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.theme-toggle{display:inline-flex;align-items:center;gap:6px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:12px;font-weight:600;white-space:nowrap}
+.theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
+.theme-toggle svg{width:15px;height:15px;flex:0 0 auto}
 header h1{margin:0;font-size:clamp(18px,2.2vw,23px);font-weight:750;letter-spacing:-0.015em}
 .sub{color:var(--muted);font-size:12px;margin-top:3px}
-.banner{background:rgba(245,158,11,0.11);border:1px solid rgba(245,158,11,0.42);color:#fde68a;padding:9px 14px;border-radius:8px;margin-top:10px;font-size:12px}
-.info-banner{background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.40);color:#bae6fd;padding:10px 14px;border-radius:9px;margin-bottom:14px;font-size:12.5px}
-.winner-banner{background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.45);color:#dcfce7;padding:12px 15px;border-radius:10px;margin-bottom:14px;font-size:13px}
-.stale-banner{background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.6);color:#fef3c7;padding:9px 14px;border-radius:8px;margin:10px 0;font-size:12px;font-weight:600;display:none}
-.ref-card{background:#122038;border:1px solid #3b82f6;border-radius:10px;padding:12px 15px;margin-bottom:14px;font-size:13px}
+.banner{background:rgba(245,158,11,0.11);border:1px solid rgba(245,158,11,0.42);color:var(--banner-fg);padding:9px 14px;border-radius:8px;margin-top:10px;font-size:12px}
+.info-banner{background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.40);color:var(--info-fg);padding:10px 14px;border-radius:9px;margin-bottom:14px;font-size:12.5px}
+.winner-banner{background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.45);color:var(--winner-fg);padding:12px 15px;border-radius:10px;margin-bottom:14px;font-size:13px}
+.stale-banner{background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.6);color:var(--stale-fg);padding:9px 14px;border-radius:8px;margin:10px 0;font-size:12px;font-weight:600;display:none}
+.ref-card{background:var(--ref-bg);border:1px solid #3b82f6;border-radius:10px;padding:12px 15px;margin-bottom:14px;font-size:13px}
 .diag-card{background:rgba(239,68,68,0.10);border:1px solid rgba(239,68,68,0.55);border-radius:10px;padding:12px 15px;margin-bottom:14px;font-size:13px;display:none}
-nav.tabs{display:flex;gap:6px;flex-wrap:wrap;background:#080e1a;padding:10px 22px;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:30}
+.txt-warn{color:var(--txt-warn)}
+.txt-bad{color:var(--txt-bad)}
+nav.tabs{display:flex;gap:6px;flex-wrap:wrap;background:var(--nav-bg);padding:10px 22px;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:30}
 nav.tabs button{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 13px;cursor:pointer;font-size:13px;font-weight:600;transition:border-color 0.15s,background 0.15s}
 nav.tabs button:hover{border-color:var(--accent)}
-nav.tabs button.active{background:var(--accent);color:#09101d;border-color:var(--accent)}
+nav.tabs button.active{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 main{max-width:1480px;margin:0 auto;padding:18px 22px 48px}
 section.tab{display:none}
 section.tab.active{display:block}
@@ -51,13 +83,13 @@ section.tab.active{display:block}
 .kpi .hint{color:var(--muted);font-size:11.5px;margin-top:3px;overflow-wrap:anywhere}
 .hero-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,2fr);gap:14px;margin-bottom:14px}
 @media (max-width:860px){.hero-grid{grid-template-columns:minmax(0,1fr)}}
-.hero-order{background:linear-gradient(135deg,#0f2942,#133c55);border:1px solid rgba(56,189,248,0.55);border-radius:12px;padding:18px;display:flex;flex-direction:column;justify-content:center}
-.hero-order .hl{color:#bae6fd;font-size:11px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700}
-.hero-order .hv{font-size:clamp(32px,4vw,44px);font-weight:800;line-height:1.1;margin:6px 0;color:#f8fafc}
-.hero-order .hs{color:#cbd5e1;font-size:12.5px}
+.hero-order{background:var(--hero-bg);border:1px solid rgba(56,189,248,0.55);border-radius:12px;padding:18px;display:flex;flex-direction:column;justify-content:center}
+.hero-order .hl{color:var(--info-fg);font-size:11px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700}
+.hero-order .hv{font-size:clamp(32px,4vw,44px);font-weight:800;line-height:1.1;margin:6px 0;color:var(--hero-val)}
+.hero-order .hs{color:var(--hero-sub);font-size:12.5px}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:16px;min-width:0}
 .card h2,.card h3{margin:0 0 6px 0;font-size:15.5px;font-weight:700}
-.card h4{margin:10px 0 5px 0;font-size:13.5px;color:#cbd5e1}
+.card h4{margin:10px 0 5px 0;font-size:13.5px;color:var(--h4-fg)}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:16px}
 .grid2>*{min-width:0}
 .grid2:has(table){grid-template-columns:minmax(0,1fr)}
@@ -65,54 +97,54 @@ section.tab.active{display:block}
 .stack1{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:10px;margin-bottom:12px}
 .ctrl label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px;font-weight:600}
-.ctrl .help{display:block;font-size:10px;color:#7c93b0;margin-top:2px}
+.ctrl .help{display:block;font-size:10px;color:var(--help-fg);margin-top:2px}
 .ctrl input,.ctrl select{width:100%;min-width:0;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px}
 .seg-bar,.preset-bar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
-.seg-btn,.preset-btn{background:#122038;color:#cbd5e1;border:1px solid #354b6e;border-radius:7px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer}
-.seg-btn:hover,.preset-btn:hover{border-color:var(--accent);color:#f8fafc}
-.seg-btn.active{background:var(--accent);color:#09101d;border-color:var(--accent)}
-.btn{background:var(--accent);color:#09101d;border:none;border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer;font-size:13px}
+.seg-btn,.preset-btn{background:var(--seg-bg);color:var(--seg-fg);border:1px solid var(--seg-border);border-radius:7px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer}
+.seg-btn:hover,.preset-btn:hover{border-color:var(--accent);color:var(--seg-hover-fg)}
+.seg-btn.active{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.btn{background:var(--accent);color:var(--accent-fg);border:none;border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer;font-size:13px}
 .btn-ghost{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer}
 .btn-ghost:hover{border-color:var(--accent)}
 .btn:disabled{opacity:0.6;cursor:wait}
 .stale-dim{opacity:0.45;transition:opacity 0.2s}
-.table-wrap{container-type:inline-size;width:100%;max-height:460px;overflow-y:auto;border:1px solid var(--border);border-radius:8px}
+.table-wrap{container-type:inline-size;width:100%;max-height:460px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
 table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;table-layout:auto}
 th,td{padding:8px 9px;border-bottom:1px solid var(--border);text-align:right;vertical-align:top;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 th:first-child,td:first-child{text-align:left}
-thead th{color:#cbd5e1;font-weight:700;background:rgb(22,33,52);position:sticky;top:0;z-index:5;border-bottom:2px solid #475569;box-shadow:0 1px 0 #475569}
-tbody tr:nth-child(even) td{background:rgba(15,23,42,0.28)}
+thead th{color:var(--th-fg);font-weight:700;background:var(--th-bg);position:sticky;top:0;z-index:5;border-bottom:2px solid var(--th-border);box-shadow:0 1px 0 var(--th-border)}
+tbody tr:nth-child(even) td{background:var(--row-even)}
 tbody tr:nth-child(odd) td{background:var(--surface)}
 @container (max-width:980px){
   table,tbody,tr{display:block;width:100%}
   thead{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
-  tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:6px 10px;padding:10px 12px;border-bottom:2px solid #475569;background:var(--surface)}
+  tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:6px 10px;padding:10px 12px;border-bottom:2px solid var(--th-border);background:var(--surface)}
   tbody td,tbody td:first-child{text-align:left;border-bottom:none;padding:2px 0;background:transparent !important}
-  tbody td::before{content:attr(data-caption);display:block;color:#93a7c2;font-size:10px;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:2px}
+  tbody td::before{content:attr(data-caption);display:block;color:var(--caption-fg);font-size:10px;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:2px}
 }
 .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:normal}
-.b-good{background:rgba(34,197,94,0.18);color:#86efac}
-.b-warn{background:rgba(245,158,11,0.18);color:#fde68a}
-.b-bad{background:rgba(239,68,68,0.18);color:#fca5a5}
-.b-info{background:rgba(56,189,248,0.18);color:#7dd3fc}
-.b-muted{background:rgba(148,163,184,0.18);color:#cbd5e1}
+.b-good{background:rgba(34,197,94,0.18);color:var(--b-good-fg)}
+.b-warn{background:rgba(245,158,11,0.18);color:var(--b-warn-fg)}
+.b-bad{background:rgba(239,68,68,0.18);color:var(--b-bad-fg)}
+.b-info{background:rgba(56,189,248,0.18);color:var(--b-info-fg)}
+.b-muted{background:rgba(148,163,184,0.18);color:var(--b-muted-fg)}
 .chart{width:100%;min-height:330px;min-width:0}
 .adj-flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .adj-step{background:var(--surface3);border:1px solid var(--border);border-radius:8px;padding:7px 11px;font-size:12px;min-width:125px}
 .adj-step.changed{border-color:var(--warn);background:rgba(245,158,11,0.10)}
 .adj-arrow{color:var(--muted);font-weight:700}
 details.tech-details{margin-top:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface3);padding:8px 12px}
-details.tech-details>summary{cursor:pointer;color:#93c5fd;font-size:12px;font-weight:600;user-select:none;list-style:none}
+details.tech-details>summary{cursor:pointer;color:var(--summary-fg);font-size:12px;font-weight:600;user-select:none;list-style:none}
 details.tech-details>summary::-webkit-details-marker{display:none}
 details.tech-details>summary::before{content:"▸ ";color:var(--accent)}
 details.tech-details[open]>summary::before{content:"▾ "}
 .tech-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-.json-box{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;background:#070c16;padding:10px 12px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow-y:auto;margin:6px 0 0 0;color:#cbd5e1}
+.json-box{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;background:var(--code-bg);padding:10px 12px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow-y:auto;margin:6px 0 0 0;color:var(--code-fg)}
 .math-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
 .math-box{background:var(--surface3);border:1px solid var(--border);border-radius:9px;padding:12px 14px}
-.math-eq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;color:#7dd3fc;background:#070c16;padding:7px 10px;border-radius:6px;margin:6px 0;overflow-wrap:anywhere}
+.math-eq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;color:var(--eq-fg);background:var(--code-bg);padding:7px 10px;border-radius:6px;margin:6px 0;overflow-wrap:anywhere}
 .timeline-bar{display:flex;width:100%;border-radius:10px;overflow:hidden;border:1px solid var(--border);margin:10px 0}
-.tl-seg{padding:10px 10px;text-align:center;font-size:11.5px;font-weight:600;color:#f8fafc;min-width:0;overflow-wrap:break-word;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.tl-seg{padding:10px 10px;text-align:center;font-size:11.5px;font-weight:600;color:#ffffff;min-width:0;overflow-wrap:break-word;display:flex;flex-direction:column;justify-content:center;gap:2px}
 .tl-seg+.tl-seg{border-left:1px solid rgba(15,23,42,0.55)}
 @media (max-width:820px){
   .timeline-bar{flex-direction:column}
@@ -124,25 +156,32 @@ details.tech-details[open]>summary::before{content:"▾ "}
 .event-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px;margin-top:10px}
 .ev-node{background:var(--surface3);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:7px;padding:8px 10px;font-size:12px}
 .ev-num{color:var(--accent);font-weight:800;margin-right:4px}
-.prog-track{width:100%;height:14px;background:#070c16;border:1px solid var(--border);border-radius:999px;overflow:hidden;margin:6px 0}
-.prog-fill{height:100%;background:linear-gradient(90deg,#38bdf8,#22c55e);transition:width 0.3s}
-.cmd-row{display:flex;gap:8px;align-items:center;background:#070c16;border:1px solid var(--border);border-radius:7px;padding:7px 10px;margin:6px 0}
-.cmd-row code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:#e2e8f0;overflow-wrap:anywhere}
+.prog-track{width:100%;height:14px;background:var(--code-bg);border:1px solid var(--border);border-radius:999px;overflow:hidden;margin:6px 0}
+.prog-fill{height:100%;background:var(--prog-grad);transition:width 0.3s}
+.cmd-row{display:flex;gap:8px;align-items:center;background:var(--code-bg);border:1px solid var(--border);border-radius:7px;padding:7px 10px;margin:6px 0}
+.cmd-row code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:var(--code-fg);overflow-wrap:anywhere}
 ul.clean{margin:6px 0;padding-left:18px}
 ul.clean li{margin-bottom:4px;font-size:12.5px}
 .dl-link{display:inline-block;text-decoration:none;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 10px;font-size:12px;font-weight:600}
-.dl-link:hover{border-color:var(--accent);color:#fff}
+.dl-link:hover{border-color:var(--accent);color:var(--hover-link-fg)}
 @media (max-width:480px){
   header,nav.tabs,main{padding-left:12px;padding-right:12px}
   .card{padding:12px}
   nav.tabs button{font-size:12px;padding:6px 9px}
 }
+#fcControls[hidden]{display:none}
+#fcScores{font-variant-numeric:tabular-nums;color:var(--scores-fg)}
 </style>
 </head>
 <body>
 <header>
-  <h1>OptiDemand — Checkpoint 3C Inventory Optimization Lab</h1>
-  <div class="sub">Chronological Simulation • Monte Carlo Risk &amp; Calibration • HiGHS MILP Budget Optimizer • Policy Attribution &amp; Methodology</div>
+  <div class="hdr-top">
+    <div>
+      <h1>OptiDemand — Checkpoint 3C Inventory Optimization Lab</h1>
+      <div class="sub">Chronological Simulation • Monte Carlo Risk &amp; Calibration • HiGHS MILP Budget Optimizer • Policy Attribution &amp; Methodology</div>
+    </div>
+    <button type="button" id="themeToggle" class="theme-toggle" aria-label="Toggle color theme" aria-pressed="false"></button>
+  </div>
   <div class="banner"><strong>Simulation Disclosure:</strong> Official M5 provides recorded sales and retail selling prices only — not wholesale cost, on-hand inventory, supplier lead times, or confirmed stockouts. Recorded zero sales are <strong>not</strong> confirmed stockouts, and all costs are simulated under explicit assumptions. Final holdout boundaries remain locked.</div>
 </header>
 
@@ -257,7 +296,18 @@ ul.clean li{margin-bottom:4px;font-size:12.5px}
     </div>
 
     <div class="card">
-      <h3>Historical Demand &amp; 28-Day Causal Forecasts (Origin Day 1885)</h3>
+      <h3 id="fcHeading">Demand and forecast comparison</h3>
+      <div class="controls" id="fcControls">
+        <div class="ctrl"><label for="fcMain">Primary model</label><select id="fcMain"></select></div>
+        <div class="ctrl"><label for="fcOther">Compare with</label><select id="fcOther"></select></div>
+        <div class="ctrl"><label for="fcDays">Forecast horizon</label><select id="fcDays">
+          <option value="7">7 days</option><option value="14">14 days</option><option value="28" selected>28 days</option>
+        </select></div>
+        <div class="ctrl"><label for="fcPast">History</label><select id="fcPast">
+          <option value="14">14 days</option><option value="28">28 days</option><option value="56" selected>56 days</option>
+        </select></div>
+      </div>
+      <div class="sub" id="fcScores" aria-live="polite"></div>
       <div id="bFcChart" class="chart"></div>
       <div class="info-banner" id="bProtExplain" style="margin-top:12px;margin-bottom:0"></div>
       <details class="tech-details" id="bMathDetails">
@@ -409,7 +459,7 @@ ul.clean li{margin-bottom:4px;font-size:12.5px}
       <div class="card" style="margin-top:12px;background:var(--surface3)">
         <h4>Calibration Method Comparison, Winkler Score &amp; Downstream Fold 4 Inventory Cost</h4>
         <div class="table-wrap"><table id="eCalTable"></table></div>
-        <div id="eCalConclusion" class="sub" style="margin-top:8px;color:#cbd5e1"></div>
+        <div id="eCalConclusion" class="sub" style="margin-top:8px;color:var(--h4-fg)"></div>
       </div>
       <div style="margin-top:14px">
         <h4>Baseline Block-Bootstrap Undercoverage Segmentation</h4>
@@ -753,13 +803,122 @@ const BIND_LAB = {
   cycle_service_level_only: "Target Cycle SL Only"
 };
 
-const LAYOUT = {
-  paper_bgcolor:"#162033", plot_bgcolor:"#0f172a",
-  font:{color:"#e6edf7",size:11},
-  margin:{l:62,r:28,t:44,b:52},
-  legend:{orientation:"h",y:1.03,yanchor:"bottom",x:0,xanchor:"left"},
-  xaxis:{automargin:true,gridcolor:"#1e2d45"}, yaxis:{automargin:true,gridcolor:"#1e2d45"}
+const THEME_KEY = "optidemand-lab-theme";
+function currentTheme(){ return document.documentElement.getAttribute("data-theme")==="dark" ? "dark" : "light"; }
+const THEME_LAYOUTS = {
+  light: {
+    paper_bgcolor:"#ffffff", plot_bgcolor:"#f9fbfd",
+    font:{color:"#17283c",size:11},
+    margin:{l:62,r:28,t:44,b:52},
+    legend:{orientation:"h",y:1.03,yanchor:"bottom",x:0,xanchor:"left"},
+    xaxis:{automargin:true,gridcolor:"#e1e9ef"}, yaxis:{automargin:true,gridcolor:"#e1e9ef"}
+  },
+  dark: {
+    paper_bgcolor:"#162033", plot_bgcolor:"#0f172a",
+    font:{color:"#e6edf7",size:11},
+    margin:{l:62,r:28,t:44,b:52},
+    legend:{orientation:"h",y:1.03,yanchor:"bottom",x:0,xanchor:"left"},
+    xaxis:{automargin:true,gridcolor:"#1e2d45"}, yaxis:{automargin:true,gridcolor:"#1e2d45"}
+  }
 };
+const LAYOUT = {...THEME_LAYOUTS[currentTheme()]};
+let LAST_FC_DATA = null;
+const SUN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const MOON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+function updateThemeButton(){
+  const btn = document.getElementById("themeToggle");
+  if(!btn) return;
+  const dark = currentTheme()==="dark";
+  btn.innerHTML = (dark ? SUN_SVG : MOON_SVG) + (dark ? "<span>Light</span>" : "<span>Dark</span>");
+  btn.setAttribute("aria-pressed", dark ? "true" : "false");
+  btn.title = dark ? "Switch to Light theme" : "Switch to Dark theme";
+}
+function applyTheme(mode){
+  if(mode==="dark") document.documentElement.setAttribute("data-theme","dark");
+  else document.documentElement.removeAttribute("data-theme");
+  try{ localStorage.setItem(THEME_KEY, mode); }catch(_){}
+  Object.assign(LAYOUT, THEME_LAYOUTS[mode]);
+  updateThemeButton();
+  document.querySelectorAll(".js-plotly-plot").forEach(el=>{
+    try{
+      Plotly.relayout(el, {
+        paper_bgcolor: LAYOUT.paper_bgcolor,
+        plot_bgcolor: LAYOUT.plot_bgcolor,
+        "font.color": LAYOUT.font.color,
+        "xaxis.gridcolor": LAYOUT.xaxis.gridcolor,
+        "yaxis.gridcolor": LAYOUT.yaxis.gridcolor,
+      });
+    }catch(_){}
+  });
+  if(LAST_FC_DATA && document.getElementById("bFcChart")?.classList.contains("js-plotly-plot")){
+    setupForecastComparison(LAST_FC_DATA);
+  }
+}
+function setupForecastComparison(d){
+  LAST_FC_DATA = d;
+  const el=id=>document.getElementById(id);
+  const main=el("fcMain"), other=el("fcOther"), days=el("fcDays"), past=el("fcPast");
+  const f=d.forecasts_28d, h=d.history_56d;
+  const dark=currentTheme()==="dark";
+  const names={lgbm:"LightGBM Tweedie",snaive7:"Seasonal Naive 7",stsb7:"Seasonal TSB-7",ma28:"Moving Average 28",tsb:"TSB Intermittent"};
+  const palette=dark
+    ? ["#38bdf8","#fbbf24","#a78bfa","#34d399","#f472b6"]
+    : ["#00796b","#b45309","#7343b8","#0369a1","#be185d"];
+  const dashes=["solid","dash","dot","dashdot","longdash"];
+  const keys=Object.keys(names).filter(k=>Array.isArray(f[k]) && f[k].length===f.days.length);
+  const previous=main.value, compare=other.value||"snaive7";
+  main.replaceChildren(...keys.map(k=>new Option(names[k],k)));
+  if(keys.includes(previous)) main.value=previous;
+  function choices(wanted){
+    other.replaceChildren(
+      new Option("None","none"),
+      ...keys.filter(k=>k!==main.value).map(k=>new Option(names[k],k)),
+      new Option("All available models","all")
+    );
+    other.value=Array.from(other.options).some(o=>o.value===wanted)?wanted:"none";
+  }
+  choices(compare);
+  function draw(){
+    const n=Number(days.value), m=Number(past.value), x=f.days.slice(0,n), y=f.actual.slice(0,n);
+    const origin=h.days.at(-1), split=(origin+x[0])/2;
+    const selected=other.value==="all"?[main.value,...keys.filter(k=>k!==main.value)]:
+      [main.value,...(other.value==="none"?[]:[other.value])];
+    const lines=[{type:"scatter",mode:"lines",name:"Actual sales",x:h.days.slice(-m).concat(x),
+      y:h.actual.slice(-m).concat(y),connectgaps:false,line:{color:dark?"#e2e8f0":"#18263b",width:2}}];
+    const scores=[];
+    selected.forEach((k,i)=>{
+      const values=f[k].slice(0,n);
+      const pairs=values.map((v,j)=>Number.isFinite(v)&&Number.isFinite(y[j])?v-y[j]:null).filter(Number.isFinite);
+      const mae=pairs.length?pairs.reduce((t,e)=>t+Math.abs(e),0)/pairs.length:null;
+      const rmse=pairs.length?Math.sqrt(pairs.reduce((t,e)=>t+e*e,0)/pairs.length):null;
+      const bias=pairs.length?pairs.reduce((t,e)=>t+e,0)/pairs.length:null;
+      scores.push(
+        names[k]+": MAE "+(mae===null?"n/a":mae.toFixed(2))+
+        " · RMSE "+(rmse===null?"n/a":rmse.toFixed(2))+
+        " · Bias "+(bias===null?"n/a":(bias>=0?"+":"")+bias.toFixed(2))+
+        (pairs.length===n?"":" ("+pairs.length+"/"+n+"d)")
+      );
+      lines.push({type:"scatter",mode:"lines",name:names[k],x,y:values,connectgaps:false,
+        line:{color:palette[i%palette.length],width:i?2:2.6,dash:dashes[i%dashes.length]}});
+    });
+    el("fcHeading").textContent=d.sku.store_id+" / "+d.sku.item_id+" · "+n+"-day forecast";
+    el("fcScores").textContent=scores.join("   |   ");
+    Plotly.newPlot("bFcChart",lines,{...LAYOUT,height:window.innerWidth<600?440:390,hovermode:"x unified",
+      margin:{l:52,r:16,t:68,b:56},legend:{orientation:"h",y:-0.22,x:0,yanchor:"top"},
+      xaxis:{...LAYOUT.xaxis,title:"M5 day",nticks:window.innerWidth<600?5:12},
+      yaxis:{...LAYOUT.yaxis,title:"Units / day",rangemode:"tozero"},
+      shapes:[{type:"rect",layer:"below",xref:"x",yref:"paper",x0:split,x1:x.at(-1)+0.5,y0:0,y1:1,
+        fillcolor:dark?"rgba(56,189,248,0.10)":"rgba(13,148,136,0.07)",line:{width:0}},
+        {type:"line",xref:"x",yref:"paper",x0:split,x1:split,y0:0,y1:1,line:{color:dark?"#f87171":"#be3540",dash:"dash",width:1.5}}],
+      annotations:[{xref:"x",yref:"paper",x:split,y:1.04,xanchor:"right",yanchor:"bottom",showarrow:false,
+        text:"Forecast starts · day "+x[0],font:{color:dark?"#fca5a5":"#9f2539",size:11}}]},PLOT_CFG);
+  }
+  main.onchange=()=>{choices(other.value===main.value?main.dataset.last:other.value);main.dataset.last=main.value;draw()};
+  main.dataset.last=main.value;
+  days.onchange=past.onchange=other.onchange=draw;
+  el("fcControls").hidden=false;
+  draw();
+}
 const PLOT_CFG = {responsive:true,displaylogo:false};
 const fmt$ = v => v==null?"—":"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const fmtP = v => v==null?"—":(Number(v)*100).toFixed(2)+"%";
@@ -866,15 +1025,15 @@ function renderAttributionSection(){
   const eObs = eKeys.map(k => ef[k].observed_diff_dollars);
   const eErrP = eKeys.map(k => ef[k].ci95_high_dollars - ef[k].observed_diff_dollars);
   const eErrM = eKeys.map(k => ef[k].observed_diff_dollars - ef[k].ci95_low_dollars);
-  const eCols = eKeys.map(k => ef[k].ci95_high_dollars < 0 ? "#22c55e" : (ef[k].ci95_low_dollars > 0 ? "#ef4444" : "#94a3b8"));
+  const eCols = eKeys.map(k => ef[k].ci95_high_dollars < 0 ? "#087955" : (ef[k].ci95_low_dollars > 0 ? "#b52d3c" : "#54677a"));
   Plotly.newPlot("dForestChart",[{
     type:"scatter",mode:"markers",y:eNames,x:eObs,
     marker:{color:eCols,size:10},
-    error_x:{type:"data",symmetric:false,array:eErrP,arrayminus:eErrM,color:"#cbd5e1",thickness:2},
+    error_x:{type:"data",symmetric:false,array:eErrP,arrayminus:eErrM,color:currentTheme()==="dark"?"#cbd5e1":"#334b62",thickness:2},
     customdata:eKeys.map(k => [ef[k].ci95_low_dollars, ef[k].ci95_high_dollars, (ef[k].prob_a_cheaper*100).toFixed(1)]),
     hovertemplate:"%{y}<br>Delta: $%{x:,.2f}<br>95% MBB CI: [$%{customdata[0]:,.2f}, $%{customdata[1]:,.2f}]<br>P(cheaper): %{customdata[2]}%<extra></extra>"
   }],{...LAYOUT,height:390,xaxis:{title:"Paired Relevant Cost Difference ($) — Negative = Cheaper",automargin:true},yaxis:{automargin:true,autorange:"reversed"},
-    shapes:[{type:"line",x0:0,x1:0,y0:0,y1:1,yref:"paper",line:{color:"#f59e0b",width:2,dash:"dash"}}]},PLOT_CFG);
+    shapes:[{type:"line",x0:0,x1:0,y0:0,y1:1,yref:"paper",line:{color:"#a45107",width:2,dash:"dash"}}]},PLOT_CFG);
 
   // Ordering-fee sensitivity curves
   const fs = at.fixed_order_fee_sensitivity || [];
@@ -949,7 +1108,7 @@ function drawWaterfall(){
   }
   Plotly.newPlot("dWaterfallChart",[{
     type:"waterfall",x:labels,y:vals,measure:meas,
-    decreasing:{marker:{color:"#22c55e"}},increasing:{marker:{color:"#ef4444"}},totals:{marker:{color:"#38bdf8"}},
+    decreasing:{marker:{color:"#087955"}},increasing:{marker:{color:"#b52d3c"}},totals:{marker:{color:"#036a91"}},
     connector:{line:{color:"#64748b"}},
     text:vals.map((v,i)=>i===0||i===vals.length-1?fmt$(v):(v>=0?"+":"")+fmt$(v)),
     textposition:"outside"
@@ -965,16 +1124,16 @@ function drawShapleyCube(){
   const vs = ks.map(k => cube.shapley_values_dollars[k]);
   Plotly.newPlot("dShapleyChart",[{
     type:"bar",orientation:"h",y:ks.map(k=>PLAYER_LAB[k]||k),x:vs,
-    marker:{color:vs.map(v=>v<0?"#22c55e":"#ef4444")},
+    marker:{color:vs.map(v=>v<0?"#087955":"#b52d3c")},
     customdata:ks.map(k=>cube.shapley_share_of_abs_sum_pct[k]),
     hovertemplate:"%{y}<br>Shapley Value: $%{x:,.2f}<br>Share of |sum|: %{customdata}%<extra></extra>"
   }],{...LAYOUT,height:270,margin:{l:62,r:24,t:34,b:48},
     xaxis:{title:"Shapley Contribution ($) — Negative Reduces Cost",automargin:true},
     yaxis:{automargin:true,autorange:"reversed"},
-    shapes:[{type:"line",x0:0,x1:0,y0:0,y1:1,yref:"paper",line:{color:"#f59e0b",width:2,dash:"dash"}}]},PLOT_CFG);
+    shapes:[{type:"line",x0:0,x1:0,y0:0,y1:1,yref:"paper",line:{color:"#a45107",width:2,dash:"dash"}}]},PLOT_CFG);
   document.getElementById("dShapleyPills").innerHTML = ks.map(k => {
     const val = cube.shapley_values_dollars[k];
-    const col = val < 0 ? "#86efac" : "#fca5a5";
+    const col = val < 0 ? "var(--b-good-fg)" : "var(--b-bad-fg)";
     return `<div class="kpi" style="padding:8px 10px"><div class="label">${esc(PLAYER_LAB[k]||k)}</div><div class="val" style="font-size:16px;color:${col}">${val>=0?"+":""}${fmt$(val)}</div><div class="hint">${cube.shapley_share_of_abs_sum_pct[k]}% of Σ|φ|</div></div>`;
   }).join("");
 }
@@ -1023,19 +1182,19 @@ function renderFold4Validation(){
   const fullRows = cal.method_comparison.filter(r=>r.p10_p90_coverage!=null);
   const mNames = cal.method_comparison.map(r=>r.method);
   Plotly.newPlot("eCovChart",[
-    {type:"bar",name:"P10–P90 (80% target)",x:mNames,y:cal.method_comparison.map(r=>r.p10_p90_coverage!=null?r.p10_p90_coverage*100:null),marker:{color:"#38bdf8"}},
-    {type:"bar",name:"P90 (90% target)",x:mNames,y:cal.method_comparison.map(r=>r.p90_coverage!=null?r.p90_coverage*100:null),marker:{color:"#22c55e"}},
-    {type:"bar",name:"P95 (95% target)",x:mNames,y:cal.method_comparison.map(r=>r.p95_coverage!=null?r.p95_coverage*100:null),marker:{color:"#a78bfa"}},
+    {type:"bar",name:"P10–P90 (80% target)",x:mNames,y:cal.method_comparison.map(r=>r.p10_p90_coverage!=null?r.p10_p90_coverage*100:null),marker:{color:"#036a91"}},
+    {type:"bar",name:"P90 (90% target)",x:mNames,y:cal.method_comparison.map(r=>r.p90_coverage!=null?r.p90_coverage*100:null),marker:{color:"#087955"}},
+    {type:"bar",name:"P95 (95% target)",x:mNames,y:cal.method_comparison.map(r=>r.p95_coverage!=null?r.p95_coverage*100:null),marker:{color:"#7043b5"}},
   ],{...LAYOUT,barmode:"group",height:340,yaxis:{title:"Empirical Coverage (%)",range:[0,105],automargin:true},xaxis:{automargin:true},
     shapes:[
-      {type:"line",x0:0,x1:1,xref:"paper",y0:80,y1:80,line:{color:"#38bdf8",dash:"dot",width:1.5}},
-      {type:"line",x0:0,x1:1,xref:"paper",y0:90,y1:90,line:{color:"#22c55e",dash:"dot",width:1.5}},
-      {type:"line",x0:0,x1:1,xref:"paper",y0:95,y1:95,line:{color:"#a78bfa",dash:"dot",width:1.5}},
+      {type:"line",x0:0,x1:1,xref:"paper",y0:80,y1:80,line:{color:"#036a91",dash:"dot",width:1.5}},
+      {type:"line",x0:0,x1:1,xref:"paper",y0:90,y1:90,line:{color:"#087955",dash:"dot",width:1.5}},
+      {type:"line",x0:0,x1:1,xref:"paper",y0:95,y1:95,line:{color:"#7043b5",dash:"dot",width:1.5}},
     ]},PLOT_CFG);
 
   Plotly.newPlot("eWidthChart",[
-    {type:"bar",orientation:"h",name:"Mean P90 Level (units)",y:mNames,x:cal.method_comparison.map(r=>r.mean_p90),marker:{color:"#f59e0b"}},
-    {type:"bar",orientation:"h",name:"Mean P10–P90 Width (units)",y:mNames,x:cal.method_comparison.map(r=>r.mean_p10_p90_width),marker:{color:"#38bdf8"}},
+    {type:"bar",orientation:"h",name:"Mean P90 Level (units)",y:mNames,x:cal.method_comparison.map(r=>r.mean_p90),marker:{color:"#a45107"}},
+    {type:"bar",orientation:"h",name:"Mean P10–P90 Width (units)",y:mNames,x:cal.method_comparison.map(r=>r.mean_p10_p90_width),marker:{color:"#036a91"}},
   ],{...LAYOUT,barmode:"group",height:340,xaxis:{title:"Cumulative 13-Day Units",automargin:true},yaxis:{automargin:true,autorange:"reversed"}},PLOT_CFG);
 
   let ch = "<thead><tr><th>Method</th><th>P10–P90 Cov</th><th>Gap (pp)</th><th>P90 Cov</th><th>P95 Cov</th><th>Width</th><th>Winkler</th><th>Pinball Avg</th><th>P50 Bias</th><th>Fold 4 (R, S) Cost</th><th>Fold 4 (R, s, S) Cost</th></tr></thead><tbody>";
@@ -1059,11 +1218,11 @@ function drawSegValidation(){
   const rows = cal.segmentation_block_bootstrap_raw[CURRENT_SEG] || [];
   const gs = rows.map(r=>r.group);
   Plotly.newPlot("eSegChart",[
-    {type:"bar",name:"P10–P90 (80% target)",x:gs,y:rows.map(r=>r.p10_p90_coverage*100),marker:{color:"#38bdf8"}},
-    {type:"bar",name:"P90 (90% target)",x:gs,y:rows.map(r=>r.p90_coverage*100),marker:{color:"#22c55e"}},
-    {type:"bar",name:"P95 (95% target)",x:gs,y:rows.map(r=>r.p95_coverage*100),marker:{color:"#a78bfa"}},
+    {type:"bar",name:"P10–P90 (80% target)",x:gs,y:rows.map(r=>r.p10_p90_coverage*100),marker:{color:"#036a91"}},
+    {type:"bar",name:"P90 (90% target)",x:gs,y:rows.map(r=>r.p90_coverage*100),marker:{color:"#087955"}},
+    {type:"bar",name:"P95 (95% target)",x:gs,y:rows.map(r=>r.p95_coverage*100),marker:{color:"#7043b5"}},
   ],{...LAYOUT,barmode:"group",height:300,yaxis:{title:"Empirical Coverage (%)",range:[0,105],automargin:true},xaxis:{automargin:true},
-    shapes:[{type:"line",x0:0,x1:1,xref:"paper",y0:80,y1:80,line:{color:"#38bdf8",dash:"dot",width:1.5}},{type:"line",x0:0,x1:1,xref:"paper",y0:90,y1:90,line:{color:"#22c55e",dash:"dot",width:1.5}}]},PLOT_CFG);
+    shapes:[{type:"line",x0:0,x1:1,xref:"paper",y0:80,y1:80,line:{color:"#036a91",dash:"dot",width:1.5}},{type:"line",x0:0,x1:1,xref:"paper",y0:90,y1:90,line:{color:"#087955",dash:"dot",width:1.5}}]},PLOT_CFG);
 
   let sh = "<thead><tr><th>Segment</th><th>SKUs</th><th>P10–P90 Cov</th><th>Gap (pp)</th><th>P90 Cov</th><th>P95 Cov</th><th>Width</th><th>Winkler</th><th>P50 Bias</th></tr></thead><tbody>";
   rows.forEach(r=>{
@@ -1100,7 +1259,7 @@ function renderFullScaleProgress(){
     `Disk free: ${diskFree!=null?diskFree+" GB":"Not measured"}` +
     (peakMb ? ` • Peak worker RSS: ${(peakMb/1024).toFixed(2)} GB` : "") +
     (elapsedSec ? ` • Elapsed: ${(elapsedSec/60).toFixed(1)} min` : "") +
-    (stObj.blocker ? ` • <span style="color:#fca5a5">${esc(stObj.blocker)}</span>` : "") +
+    (stObj.blocker ? ` • <span class="txt-bad">${esc(stObj.blocker)}</span>` : "") +
     `</div>`;
 
   // Also show full 10-store comparison card on Overview once complete!
@@ -1254,14 +1413,14 @@ function renderOverview(){
   const pKeys = entries.map(e=>e[0]);
   const pNames = pKeys.map(k=>PLAB[k]||k);
   Plotly.newPlot("ovCostChart",[
-    {type:"bar",orientation:"h",name:"Holding ($)",y:pNames,x:pKeys.map(k=>ls[k].holding_cost),marker:{color:"#38bdf8"}},
-    {type:"bar",orientation:"h",name:"Ordering ($)",y:pNames,x:pKeys.map(k=>ls[k].ordering_cost),marker:{color:"#818cf8"}},
-    {type:"bar",orientation:"h",name:"Shortage ($)",y:pNames,x:pKeys.map(k=>ls[k].stockout_cost),marker:{color:"#f87171"}},
+    {type:"bar",orientation:"h",name:"Holding ($)",y:pNames,x:pKeys.map(k=>ls[k].holding_cost),marker:{color:"#036a91"}},
+    {type:"bar",orientation:"h",name:"Ordering ($)",y:pNames,x:pKeys.map(k=>ls[k].ordering_cost),marker:{color:"#5046be"}},
+    {type:"bar",orientation:"h",name:"Shortage ($)",y:pNames,x:pKeys.map(k=>ls[k].stockout_cost),marker:{color:"#b83244"}},
   ],{...LAYOUT,barmode:"stack",height:420,xaxis:{title:"Simulated Cost ($)",automargin:true},yaxis:{automargin:true,autorange:"reversed"}},PLOT_CFG);
 
   Plotly.newPlot("ovServiceChart",[
-    {type:"bar",orientation:"h",name:"Fill Rate (%)",y:pNames,x:pKeys.map(k=>ls[k].fill_rate*100),marker:{color:"#22c55e"}},
-    {type:"bar",orientation:"h",name:"Cycle SL (%)",y:pNames,x:pKeys.map(k=>ls[k].cycle_service_level*100),marker:{color:"#fbbf24"}},
+    {type:"bar",orientation:"h",name:"Fill Rate (%)",y:pNames,x:pKeys.map(k=>ls[k].fill_rate*100),marker:{color:"#087955"}},
+    {type:"bar",orientation:"h",name:"Cycle SL (%)",y:pNames,x:pKeys.map(k=>ls[k].cycle_service_level*100),marker:{color:"#b45309"}},
   ],{...LAYOUT,barmode:"group",height:420,xaxis:{title:"Service Level (%)",range:[0,105],automargin:true},yaxis:{automargin:true,autorange:"reversed"}},PLOT_CFG);
 
   renderPolicyTable("ovTable", ls, cmp);
@@ -1358,6 +1517,9 @@ async function loadSkus(){
     document.getElementById("bStatus").textContent = "No matching products — clear the search filter.";
     document.getElementById("bHeroQty").textContent = "—";
     document.getElementById("bKpis").innerHTML = "";
+    document.getElementById("fcControls").hidden=true;
+    document.getElementById("fcScores").textContent="";
+    document.getElementById("fcHeading").textContent="Demand and forecast comparison";
     ["bCompChart","bFcChart","bLtdChart","cTimelineChart"].forEach(id=>Plotly.purge(id));
     setTableHtml("cLedgerTable", "");
   }
@@ -1395,6 +1557,9 @@ async function runSkuPlan(){
     document.getElementById("bHeroQty").textContent = "—";
     document.getElementById("bHeroSub").textContent = st.textContent;
     document.getElementById("bKpis").innerHTML = "";
+    document.getElementById("fcControls").hidden=true;
+    document.getElementById("fcScores").textContent="";
+    document.getElementById("fcHeading").textContent="Demand and forecast comparison";
     ["bCompChart","bFcChart","bLtdChart","cTimelineChart"].forEach(id=>Plotly.purge(id));
     return;
   }
@@ -1419,11 +1584,11 @@ async function runSkuPlan(){
 
   // Interactive Inventory Composition chart
   Plotly.newPlot("bCompChart",[
-    {type:"bar",name:"On-Hand Stock",x:["Current + Order","Target Requirement"],y:[body.current_inventory,0],marker:{color:"#38bdf8"}},
-    {type:"bar",name:"On-Order Pipeline",x:["Current + Order","Target Requirement"],y:[body.outstanding_orders,0],marker:{color:"#818cf8"}},
-    {type:"bar",name:"Recommended Order",x:["Current + Order","Target Requirement"],y:[pl.recommended_order_qty,0],marker:{color:"#22c55e"}},
-    {type:"bar",name:"Expected Demand (P)",x:["Current + Order","Target Requirement"],y:[0,pl.expected_protection_demand],marker:{color:"#f59e0b"}},
-    {type:"bar",name:"Safety Stock Buffer",x:["Current + Order","Target Requirement"],y:[0,pl.safety_stock],marker:{color:"#ef4444"}},
+    {type:"bar",name:"On-Hand Stock",x:["Current + Order","Target Requirement"],y:[body.current_inventory,0],marker:{color:"#036a91"}},
+    {type:"bar",name:"On-Order Pipeline",x:["Current + Order","Target Requirement"],y:[body.outstanding_orders,0],marker:{color:"#5046be"}},
+    {type:"bar",name:"Recommended Order",x:["Current + Order","Target Requirement"],y:[pl.recommended_order_qty,0],marker:{color:"#087955"}},
+    {type:"bar",name:"Expected Demand (P)",x:["Current + Order","Target Requirement"],y:[0,pl.expected_protection_demand],marker:{color:"#a45107"}},
+    {type:"bar",name:"Safety Stock Buffer",x:["Current + Order","Target Requirement"],y:[0,pl.safety_stock],marker:{color:"#b52d3c"}},
   ],{...LAYOUT,barmode:"stack",height:290,yaxis:{title:"Units",automargin:true},xaxis:{automargin:true}},PLOT_CFG);
 
   // Step-by-step constraint adjustments flow
@@ -1437,25 +1602,19 @@ async function runSkuPlan(){
 
   const h = d.ltd_histogram, mids = h.counts.map((_,i)=>(h.edges[i]+h.edges[i+1])/2);
   Plotly.newPlot("bLtdChart",[
-    {type:"bar",name:"Bootstrap Frequency",x:mids,y:h.counts,marker:{color:"#38bdf8"}},
+    {type:"bar",name:"Bootstrap Frequency",x:mids,y:h.counts,marker:{color:"#036a91"}},
   ],{...LAYOUT,height:345,xaxis:{title:`Cumulative ${d.protection_period_days}-day Demand (units)`,automargin:true},yaxis:{title:"Paths (of 1,000)",automargin:true},
     shapes:[
-      {type:"line",x0:pl.inventory_position,x1:pl.inventory_position,y0:0,y1:1,yref:"paper",line:{color:"#f87171",width:2,dash:"dash"}},
-      {type:"line",x0:pl.order_up_to_selected,x1:pl.order_up_to_selected,y0:0,y1:1,yref:"paper",line:{color:"#22c55e",width:2}},
+      {type:"line",x0:pl.inventory_position,x1:pl.inventory_position,y0:0,y1:1,yref:"paper",line:{color:currentTheme()==="dark"?"#f87171":"#b83244",width:2,dash:"dash"}},
+      {type:"line",x0:pl.order_up_to_selected,x1:pl.order_up_to_selected,y0:0,y1:1,yref:"paper",line:{color:currentTheme()==="dark"?"#4ade80":"#087955",width:2}},
     ],
     annotations:[
-      {x:pl.inventory_position,y:0.95,yref:"paper",text:"IP",showarrow:false,font:{color:"#f87171"}},
-      {x:pl.order_up_to_selected,y:0.85,yref:"paper",text:"Target S",showarrow:false,font:{color:"#22c55e"}},
+      {x:pl.inventory_position,y:0.95,yref:"paper",text:"IP",showarrow:false,font:{color:currentTheme()==="dark"?"#fca5a5":"#b83244"}},
+      {x:pl.order_up_to_selected,y:0.85,yref:"paper",text:"Target S",showarrow:false,font:{color:currentTheme()==="dark"?"#86efac":"#087955"}},
     ]
   },PLOT_CFG);
 
-  Plotly.newPlot("bFcChart",[
-    {type:"scatter",mode:"lines",name:"History (Days 1830–1885)",x:d.history_56d.days,y:d.history_56d.actual,line:{color:"#94a3b8",width:1.5}},
-    {type:"scatter",mode:"lines+markers",name:"Actual (Days 1886–1913)",x:d.forecasts_28d.days,y:d.forecasts_28d.actual,line:{color:"#f8fafc",width:2}},
-    {type:"scatter",mode:"lines",name:"LightGBM Tweedie",x:d.forecasts_28d.days,y:d.forecasts_28d.lgbm,line:{color:"#38bdf8",width:2.5}},
-    {type:"scatter",mode:"lines",name:"Seasonal Naive 7",x:d.forecasts_28d.days,y:d.forecasts_28d.snaive7,line:{color:"#fbbf24",dash:"dot"}},
-    {type:"scatter",mode:"lines",name:"Seasonal TSB-7",x:d.forecasts_28d.days,y:d.forecasts_28d.stsb7,line:{color:"#a78bfa",dash:"dash"}},
-  ],{...LAYOUT,height:320,yaxis:{title:"Units / Day",automargin:true},xaxis:{title:"M5 Day Index",automargin:true}},PLOT_CFG);
+  setupForecastComparison(d);
 
   document.getElementById("bProtExplain").innerHTML =
     `<strong>Protection Period (${d.protection_period_days} days):</strong> ${esc(d.protection_formula)}. ` +
@@ -1471,12 +1630,12 @@ async function runSkuPlan(){
 
   const led = d.ledger_56d, days = led.map(x=>x.day);
   Plotly.newPlot("cTimelineChart",[
-    {type:"scatter",mode:"lines",name:"Closing On-Hand",x:days,y:led.map(x=>x.close_oh),line:{color:"#38bdf8",width:2.5}},
-    {type:"scatter",mode:"lines",name:"Inventory Position",x:days,y:led.map(x=>x.inv_pos),line:{color:"#22c55e",dash:"dot"}},
+    {type:"scatter",mode:"lines",name:"Closing On-Hand",x:days,y:led.map(x=>x.close_oh),line:{color:"#036a91",width:2.5}},
+    {type:"scatter",mode:"lines",name:"Inventory Position",x:days,y:led.map(x=>x.inv_pos),line:{color:"#087955",dash:"dot"}},
     {type:"bar",name:"Demand",x:days,y:led.map(x=>x.demand),marker:{color:"rgba(148,163,184,0.45)"}},
-    {type:"scatter",mode:"markers",name:"PO Placed",x:days.filter((_,i)=>led[i].order_qty>0),y:led.filter(x=>x.order_qty>0).map(x=>x.order_qty),marker:{color:"#fbbf24",size:9,symbol:"triangle-up"}},
-    {type:"scatter",mode:"markers",name:"Receipts",x:days.filter((_,i)=>led[i].receipts>0),y:led.filter(x=>x.receipts>0).map(x=>x.receipts),marker:{color:"#a78bfa",size:8,symbol:"diamond"}},
-    {type:"scatter",mode:"markers",name:"Stockout / New BO",x:days.filter((_,i)=>led[i].lost_sales+led[i].new_bo>0),y:led.filter(x=>x.lost_sales+x.new_bo>0).map(x=>x.lost_sales+x.new_bo),marker:{color:"#ef4444",size:9,symbol:"x"}},
+    {type:"scatter",mode:"markers",name:"PO Placed",x:days.filter((_,i)=>led[i].order_qty>0),y:led.filter(x=>x.order_qty>0).map(x=>x.order_qty),marker:{color:"#b45309",size:9,symbol:"triangle-up"}},
+    {type:"scatter",mode:"markers",name:"Receipts",x:days.filter((_,i)=>led[i].receipts>0),y:led.filter(x=>x.receipts>0).map(x=>x.receipts),marker:{color:"#7043b5",size:8,symbol:"diamond"}},
+    {type:"scatter",mode:"markers",name:"Stockout / New BO",x:days.filter((_,i)=>led[i].lost_sales+led[i].new_bo>0),y:led.filter(x=>x.lost_sales+x.new_bo>0).map(x=>x.lost_sales+x.new_bo),marker:{color:"#b52d3c",size:9,symbol:"x"}},
   ],{...LAYOUT,height:400,yaxis:{title:"Units",automargin:true},xaxis:{title:"M5 Day Index",automargin:true}},PLOT_CFG);
 
   let lhtml = "<thead><tr><th>Day</th><th>Open OH</th><th>Receipts</th><th>Demand</th><th>Fulfilled Imm</th><th>Fulfilled BO</th><th>Lost</th><th>New BO</th><th>Order</th><th>Close OH</th><th>Close OO</th><th>Inv Pos</th><th>Hold</th><th>Order Fee</th><th>Shortage</th></tr></thead><tbody>";
@@ -1523,13 +1682,13 @@ async function runMc(){
     {type:"scatter",mode:"lines",name:"P10–P95",x:xs,y:fan.p10,fill:"tonexty",fillcolor:"rgba(56,189,248,0.16)",line:{width:0}},
     {type:"scatter",mode:"lines",name:"P75",x:xs,y:fan.p75,line:{width:0},showlegend:false},
     {type:"scatter",mode:"lines",name:"P25–P75",x:xs,y:fan.p25,fill:"tonexty",fillcolor:"rgba(56,189,248,0.30)",line:{width:0}},
-    {type:"scatter",mode:"lines",name:"P50 Median",x:xs,y:fan.p50,line:{color:"#38bdf8",width:2.5}},
+    {type:"scatter",mode:"lines",name:"P50 Median",x:xs,y:fan.p50,line:{color:"#036a91",width:2.5}},
   ],{...LAYOUT,yaxis:{title:"Closing On-Hand Units",automargin:true}},PLOT_CFG);
 
   Plotly.newPlot("eCostHist",[
-    {type:"histogram",name:"LGBM (R, S) Block",x:d.policies.lgbm_uncertainty_aware.cost_samples,opacity:0.70,marker:{color:"#38bdf8"}},
-    {type:"histogram",name:"Periodic (R, s, S) LGBM",x:d.policies.ss_policy.cost_samples,opacity:0.65,marker:{color:"#22c55e"}},
-    {type:"histogram",name:"Seasonal Naive 7",x:d.policies.seasonal_naive_7.cost_samples,opacity:0.45,marker:{color:"#fbbf24"}},
+    {type:"histogram",name:"LGBM (R, S) Block",x:d.policies.lgbm_uncertainty_aware.cost_samples,opacity:0.70,marker:{color:"#036a91"}},
+    {type:"histogram",name:"Periodic (R, s, S) LGBM",x:d.policies.ss_policy.cost_samples,opacity:0.65,marker:{color:"#087955"}},
+    {type:"histogram",name:"Seasonal Naive 7",x:d.policies.seasonal_naive_7.cost_samples,opacity:0.45,marker:{color:"#b45309"}},
   ],{...LAYOUT,barmode:"overlay",xaxis:{title:"28-day Relevant Cost ($)",automargin:true},yaxis:{title:"Paths",automargin:true}},PLOT_CFG);
 }
 
@@ -1624,9 +1783,9 @@ async function runOpt(){
     `Procurement Spend: <strong>${fmt$(ref.budget_utilized)}</strong> • ` +
     `Expected Fill Rate: <strong>${fmtP(ref.expected_fill_rate)}</strong> • ` +
     `Opening Stock (OH+OO): ${fmtN(d.opening_stock_sum)} units` +
-    (ref.additional_funding_required>0 ? ` • <span style="color:#fde68a">Additional funding required: <strong>${fmt$(ref.additional_funding_required)}</strong></span>` : "") +
-    (ref.capacity_excess_units>0 ? ` • <span style="color:#fca5a5">Capacity excess: <strong>${fmtN(ref.capacity_excess_units)} units</strong></span>` : "") +
-    (ref.fill_rate_shortfall>0 ? ` • <span style="color:#fca5a5">Fill shortfall: <strong>${fmtP(ref.fill_rate_shortfall)}</strong></span>` : "");
+    (ref.additional_funding_required>0 ? ` • <span class="txt-warn">Additional funding required: <strong>${fmt$(ref.additional_funding_required)}</strong></span>` : "") +
+    (ref.capacity_excess_units>0 ? ` • <span class="txt-bad">Capacity excess: <strong>${fmtN(ref.capacity_excess_units)} units</strong></span>` : "") +
+    (ref.fill_rate_shortfall>0 ? ` • <span class="txt-bad">Fill shortfall: <strong>${fmtP(ref.fill_rate_shortfall)}</strong></span>` : "");
 
   const zn = document.getElementById("fZeroNote");
   if(d.zero_procurement_explanation){
@@ -1662,7 +1821,7 @@ async function runOpt(){
 
   const cKeys = Object.keys(ms).filter(k=>k!=="unconstrained" && ms[k].expected_relevant_cost!=null);
   const cNames = cKeys.map(k=>MLAB[k]||k);
-  const cColors = cKeys.map(k=>!ms[k].is_feasible?"#ef4444":(k==="milp_highs"?"#22c55e":"#38bdf8"));
+  const cColors = cKeys.map(k=>!ms[k].is_feasible?"#b52d3c":(k==="milp_highs"?"#087955":"#036a91"));
 
   Plotly.newPlot("fCostChart", cKeys.length?[{
     type:"bar",orientation:"h",y:cNames,x:cKeys.map(k=>ms[k].expected_relevant_cost),
@@ -1673,32 +1832,32 @@ async function runOpt(){
   if(dKeys.length){
     Plotly.newPlot("fDeltaChart",[{
       type:"bar",orientation:"h",y:dKeys.map(k=>MLAB[k]||k),x:dKeys.map(k=>ms[k].cost_diff_vs_best_feasible),
-      marker:{color:dKeys.map(k=>ms[k].cost_diff_vs_best_feasible<=0.01?"#22c55e":"#f59e0b")},
+      marker:{color:dKeys.map(k=>ms[k].cost_diff_vs_best_feasible<=0.01?"#087955":"#a45107")},
       text:dKeys.map(k=>`+${fmt$(ms[k].cost_diff_vs_best_feasible)} (${ms[k].cost_diff_pct_vs_best_feasible}%)`),textposition:"auto",cliponaxis:false
     }],{...LAYOUT,height:290,xaxis:{title:"Extra Cost Above Best Feasible ($)",rangemode:"tozero",automargin:true},yaxis:{automargin:true,autorange:"reversed"}},PLOT_CFG);
   } else {
     Plotly.newPlot("fDeltaChart",[],{...LAYOUT,height:290,xaxis:{visible:false},yaxis:{visible:false},
-      annotations:[{text:"No feasible solution meets all requested constraints.",x:0.5,y:0.5,xref:"paper",yref:"paper",showarrow:false,font:{color:"#fca5a5",size:13}}]},PLOT_CFG);
+      annotations:[{text:"No feasible solution meets all requested constraints.",x:0.5,y:0.5,xref:"paper",yref:"paper",showarrow:false,font:{color:currentTheme()==="dark"?"#fca5a5":"#aa2030",size:13}}]},PLOT_CFG);
   }
 
   Plotly.newPlot("fBudgetChart", cKeys.length?[{
     type:"bar",orientation:"h",y:cNames,x:cKeys.map(k=>ms[k].budget_utilized),
     marker:{color:cColors},text:cKeys.map(k=>fmt$(ms[k].budget_utilized)),textposition:"auto"
   }]:[],{...LAYOUT,height:290,xaxis:{title:"Procurement Spend ($)",rangemode:"tozero",automargin:true},yaxis:{automargin:true,autorange:"reversed"},
-    shapes:[{type:"line",x0:inp.budget,x1:inp.budget,y0:0,y1:1,yref:"paper",line:{color:"#fbbf24",width:2,dash:"dash"}}]},PLOT_CFG);
+    shapes:[{type:"line",x0:inp.budget,x1:inp.budget,y0:0,y1:1,yref:"paper",line:{color:"#b45309",width:2,dash:"dash"}}]},PLOT_CFG);
 
   Plotly.newPlot("fFillChart", cKeys.length?[{
     type:"bar",orientation:"h",y:cNames,x:cKeys.map(k=>(ms[k].expected_fill_rate||0)*100),
     marker:{color:cColors},text:cKeys.map(k=>fmtP(ms[k].expected_fill_rate)),textposition:"auto"
   }]:[],{...LAYOUT,height:290,xaxis:{title:"Expected Fill Rate (%)",range:[0,105],automargin:true},yaxis:{automargin:true,autorange:"reversed"},
-    shapes:inp.min_fill_rate_pct!=null?[{type:"line",x0:inp.min_fill_rate_pct,x1:inp.min_fill_rate_pct,y0:0,y1:1,yref:"paper",line:{color:"#ef4444",width:2,dash:"dash"}}]:[]},PLOT_CFG);
+    shapes:inp.min_fill_rate_pct!=null?[{type:"line",x0:inp.min_fill_rate_pct,x1:inp.min_fill_rate_pct,y0:0,y1:1,yref:"paper",line:{color:"#b52d3c",width:2,dash:"dash"}}]:[]},PLOT_CFG);
 
   const tc = (d.budget_tradeoff_curve||[]).filter(p=>p.is_feasible);
   const tcCard = document.getElementById("fTradeoffCard");
   if(tc.length>=2){
     tcCard.style.display = "block";
-    Plotly.newPlot("fTradeCostChart",[{type:"scatter",mode:"lines+markers",name:"MILP Cost",x:tc.map(p=>p.budget),y:tc.map(p=>p.expected_relevant_cost),line:{color:"#38bdf8",width:2.5},marker:{size:7}}],{...LAYOUT,height:270,xaxis:{title:"Budget ($)",automargin:true},yaxis:{title:"Expected Relevant Cost ($)",automargin:true}},PLOT_CFG);
-    Plotly.newPlot("fTradeFillChart",[{type:"scatter",mode:"lines+markers",name:"MILP Fill",x:tc.map(p=>p.budget),y:tc.map(p=>p.expected_fill_rate*100),line:{color:"#22c55e",width:2.5},marker:{size:7}}],{...LAYOUT,height:270,xaxis:{title:"Budget ($)",automargin:true},yaxis:{title:"Expected Fill Rate (%)",range:[0,105],automargin:true}},PLOT_CFG);
+    Plotly.newPlot("fTradeCostChart",[{type:"scatter",mode:"lines+markers",name:"MILP Cost",x:tc.map(p=>p.budget),y:tc.map(p=>p.expected_relevant_cost),line:{color:"#036a91",width:2.5},marker:{size:7}}],{...LAYOUT,height:270,xaxis:{title:"Budget ($)",automargin:true},yaxis:{title:"Expected Relevant Cost ($)",automargin:true}},PLOT_CFG);
+    Plotly.newPlot("fTradeFillChart",[{type:"scatter",mode:"lines+markers",name:"MILP Fill",x:tc.map(p=>p.budget),y:tc.map(p=>p.expected_fill_rate*100),line:{color:"#087955",width:2.5},marker:{size:7}}],{...LAYOUT,height:270,xaxis:{title:"Budget ($)",automargin:true},yaxis:{title:"Expected Fill Rate (%)",range:[0,105],automargin:true}},PLOT_CFG);
   } else {
     tcCard.style.display = "none";
   }
@@ -1746,6 +1905,8 @@ document.getElementById("gRefreshProg").onclick = async ()=>{
   renderFullScaleProgress();
 };
 
+document.getElementById("themeToggle").onclick = ()=>applyTheme(currentTheme()==="dark"?"light":"dark");
+updateThemeButton();
 document.getElementById("bStore").onchange = loadSkus;
 document.getElementById("bCat").onchange = loadSkus;
 document.getElementById("bSearch").onchange = loadSkus;

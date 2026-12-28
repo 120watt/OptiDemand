@@ -179,6 +179,10 @@ def _load_state() -> dict[str, Any]:
     w_ma28 = np.load(roll_dir / "weekly_ma28.npy").astype(np.float64)
     w_sn7 = np.load(roll_dir / "weekly_snaive7.npy").astype(np.float64)
     w_stsb = np.load(roll_dir / "weekly_stsb7.npy").astype(np.float64)
+    tsb_path = roll_dir / "weekly_tsb.npy"
+    w_tsb = np.load(tsb_path).astype(np.float64) if tsb_path.exists() else None
+    if w_tsb is not None and w_tsb.shape != w_lgbm.shape:
+        w_tsb = None
     oof_lgbm_168 = np.load(roll_dir / "oof_lgbm_168.npy").astype(np.float64)
 
     pool_112 = CumulativeResidualPool(
@@ -208,6 +212,7 @@ def _load_state() -> dict[str, Any]:
         "w_ma28": w_ma28,
         "w_sn7": w_sn7,
         "w_stsb": w_stsb,
+        "w_tsb": w_tsb,
         "pool_112": pool_112,
         "pool_140": pool_140,
         "active_order": np.argsort(-hist_mean),
@@ -623,6 +628,11 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
             "snaive7": [round(float(x), 3) for x in st["w_sn7"][20, idx, :28]],
             "ma28": [round(float(x), 3) for x in st["w_ma28"][20, idx, :28]],
             "stsb7": [round(float(x), 3) for x in st["w_stsb"][20, idx, :28]],
+            **(
+                {"tsb": [round(float(x), 3) for x in st["w_tsb"][20, idx, :28]]}
+                if st.get("w_tsb") is not None
+                else {}
+            ),
         },
         "ltd_histogram": {"counts": [int(c) for c in hist_cnt], "edges": [round(float(e), 2) for e in hist_edges]},
         "plan": plan,
