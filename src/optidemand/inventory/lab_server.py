@@ -1,18 +1,19 @@
-"""Live local FastAPI backend for the Manual Checkpoint 3 Interactive Inventory Lab.
+"""Live local FastAPI backend for the Manual Checkpoint 3B Interactive Inventory Lab.
 
-Serves genuine, live-recomputed analytics across Sections A–G:
-  - GET  /                    -> Responsive single-page engineering dashboard (offline Plotly!)
-  - GET  /static/plotly.min.js -> Bundled Plotly JS from installed `plotly` wheel
-  - GET  /api/overview        -> Precomputed Phase 6A/6B/6C verified reports
-  - GET  /api/skus            -> Searchable 9,147-SKU catalog (CA_1, TX_2, WI_2)
-  - POST /api/sku-plan        -> Live Section B/C planner, LTD histogram, timeline & ledger
-  - POST /api/monte-carlo     -> Live Section E CRN Monte Carlo fan chart & cost histogram
-  - POST /api/optimize        -> Live Section F SciPy HiGHS MILP + heuristic comparison
+Phase 6D upgrades:
+  - Preserves exact deterministic behavior on verified scenarios (`CA_1, n=25, pack=2, moq=2`).
+  - Separates unconstrained reference vs constrained methods honestly (unrounded float64 checks!).
+  - Supports percentage fill-rate input (`min_fill_rate_pct` 0..100%) or decimal (`min_fill_rate` 0..1)
+    with explicit validation rejecting contradictory inputs.
+  - Exposes 7 presets (`GET /api/optimize/presets`), rich infeasibility diagnostics, binding
+    constraints & slack, tie recognition, same-grid budget trade-off curve, and Phase 6D
+    attribution & MC robustness reports in `/api/overview`.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -44,7 +45,80 @@ from optidemand.inventory.policies import (
     run_policy_backtest,
 )
 
-app = FastAPI(title="OptiDemand Checkpoint 3 Inventory Lab", version="0.6.0")
+app = FastAPI(title="OptiDemand Checkpoint 3B Inventory Lab", version="0.6.4")
+
+OPTIMIZE_PRESETS: dict[str, dict[str, Any]] = {
+    "zero_procurement": {
+        "label": "Zero Procurement ($0)",
+        "description": "Tests why ordering $0 remains feasible when no minimum fill floor is imposed.",
+        "payload": {"store_filter": "CA_1", "n_skus": 25, "budget": 0, "min_fill_rate_pct": None, "total_capacity": None, "case_pack_size": 2, "min_order_qty": 2},
+    },
+    "extremely_restrictive": {
+        "label": "Extremely Restrictive ($25)",
+        "description": "Verified tight-budget scenario (only ~$23.10 spend feasible under MOQ=2, pack=2).",
+        "payload": {"store_filter": "CA_1", "n_skus": 25, "budget": 25, "min_fill_rate_pct": None, "total_capacity": None, "case_pack_size": 2, "min_order_qty": 2},
+    },
+    "moderate_budget": {
+        "label": "Moderate Budget ($1,500)",
+        "description": "Verified mid-budget scenario (~20% of unconstrained spend).",
+        "payload": {"store_filter": "CA_1", "n_skus": 25, "budget": 1500, "min_fill_rate_pct": None, "total_capacity": None, "case_pack_size": 2, "min_order_qty": 2},
+    },
+    "generous_budget": {
+        "label": "Generous Budget ($8,000)",
+        "description": "Exceeds unconstrained spend ($7,323.29); budget is non-binding.",
+        "payload": {"store_filter": "CA_1", "n_skus": 25, "budget": 8000, "min_fill_rate_pct": None, "total_capacity": None, "case_pack_size": 2, "min_order_qty": 2},
+    },
+    "high_service": {
+        "label": "High Service (95% Fill)",
+        "description": "Enforces >=95% expected portfolio fill rate with adequate budget ($6,000).",
+        "payload": {"store_filter": "CA_1", "n_skus": 25, "budget": 6000, "min_fill_rate_pct": 95, "total_capacity": None, "case_pack_size": 2, "min_order_qty": 2},
+    },
+    "restrictive_capacity": {
+        "label": "Restrictive Capacity (4,500 units)",
+        "description": "Opening stock is 4,088 units — only 412 inbound units fit total warehouse capacity.",
+        "payload": {"store_filter": "CA_1", "n_skus": 25, "budget": 5000, "min_fill_rate_pct": None, "total_capacity": 4500, "case_pack_size": 2, "min_order_qty": 2},
+    },
+    "infeasible_scenario": {
+        "label": "Demonstrably Infeasible ($25 + 95% Fill)",
+        "description": "Verified infeasible scenario triggering minimum-budget & max-attainable-fill diagnostics.",
+        "payload": {"store_filter": "CA_1", "n_skus": 25, "budget": 25, "min_fill_rate_pct": 95, "total_capacity": None, "case_pack_size": 2, "min_order_qty": 2},
+    },
+}
+
+
+_LOG = logging.getLogger(__name__)
+
+
+def _read_optional_json(path, errors: dict[str, str] | None = None) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Expected JSON object at root.")
+        return data
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        _LOG.warning("Failed to read optional report %s: %s", path.name, exc)
+        if errors is not None:
+            errors[path.name] = str(exc)
+        return None
+
+
+def _load_reports(bench_dir) -> tuple[dict[str, Any], dict[str, str]]:
+    errors: dict[str, str] = {}
+    reports = {
+        "phase6a": json.loads((bench_dir / "phase6a_inventory_simulation.json").read_text(encoding="utf-8")),
+        "phase6b": json.loads((bench_dir / "phase6b_monte_carlo.json").read_text(encoding="utf-8")),
+        "phase6c": json.loads((bench_dir / "phase6c_budget_optimization.json").read_text(encoding="utf-8")),
+        "resources": json.loads((bench_dir / "phase6_resources.json").read_text(encoding="utf-8")),
+        "phase6d_attribution": _read_optional_json(bench_dir / "phase6d_policy_attribution.json", errors),
+        "phase6d_mc_audit": _read_optional_json(bench_dir / "phase6d_mc_robustness_audit.json", errors),
+        "phase6d_full30k": (
+            _read_optional_json(bench_dir / "phase6d_full30k_112d.json", errors)
+            or _read_optional_json(bench_dir / "phase6d_full30k_112d_readiness.json", errors)
+        ),
+    }
+    return reports, errors
 
 
 @lru_cache(maxsize=1)
@@ -80,14 +154,6 @@ def _load_state() -> dict[str, Any]:
         for i in range(len(meta_df))
     }
 
-    p6a = json.loads((bench_dir / "phase6a_inventory_simulation.json").read_text(encoding="utf-8"))
-    p6b = json.loads((bench_dir / "phase6b_monte_carlo.json").read_text(encoding="utf-8"))
-    p6c = json.loads((bench_dir / "phase6c_budget_optimization.json").read_text(encoding="utf-8"))
-    p6r = json.loads((bench_dir / "phase6_resources.json").read_text(encoding="utf-8"))
-
-    # Pre-sort descending by origin mean for fast optimizer slicing
-    active_order = np.argsort(-hist_mean)
-
     return {
         "meta_df": meta_df,
         "key_map": key_map,
@@ -102,8 +168,8 @@ def _load_state() -> dict[str, Any]:
         "w_stsb": w_stsb,
         "pool_112": pool_112,
         "pool_140": pool_140,
-        "active_order": active_order,
-        "reports": {"phase6a": p6a, "phase6b": p6b, "phase6c": p6c, "resources": p6r},
+        "active_order": np.argsort(-hist_mean),
+        "bench_dir": bench_dir,
     }
 
 
@@ -119,7 +185,6 @@ def _make_sku_provider(weekly_arr: np.ndarray, idx: int, start_week: int = 16):
 
 
 def _make_frozen_origin_sku_provider(weekly_arr: np.ndarray, idx: int, origin_week: int = 20):
-    """Frozen single-origin 28-day forecast slice provider (zero future weekly refresh leak in MC!)."""
     arr = weekly_arr[origin_week, idx : idx + 1, :28]
     h_max = arr.shape[1]
 
@@ -185,9 +250,11 @@ class MonteCarloRequest(BaseModel):
         eff_lt = self.lead_time_days + self.lead_time_delta_days
         if eff_lt < 0:
             raise ValueError(f"Effective lead time (L + delta = {eff_lt}) must be >= 0.")
-        p_days = compute_protection_days(eff_lt, self.review_period_days)
+        max_delay = 3 if self.variable_delay else 0
+        p_days = compute_protection_days(eff_lt + max_delay, self.review_period_days)
         if p_days > 28:
-            raise ValueError(f"Effective protection period P = {p_days} exceeds 28-day forecast horizon.")
+            suffix = " including max variable delay (+3d)" if self.variable_delay else ""
+            raise ValueError(f"Max realizable protection period P = {p_days}{suffix} exceeds 28-day forecast horizon.")
         return self
 
 
@@ -195,7 +262,9 @@ class OptimizeRequest(BaseModel):
     budget: float = Field(default=2500.0, ge=0.0)
     n_skus: int = Field(default=100, ge=5, le=1000)
     total_capacity: float | None = Field(default=None, ge=0.0)
-    min_fill_rate: float | None = Field(default=None, gt=0.05, le=1.0)
+    # Accept EITHER percentage (preferred UI input 0..100) OR decimal (0..1 API compatibility)
+    min_fill_rate_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    min_fill_rate: float | None = Field(default=None, ge=0.0, le=1.0)
     lead_time_days: int = Field(default=7, ge=0, le=21)
     review_period_days: int = Field(default=7, ge=1, le=14)
     fixed_ordering_cost: float = Field(default=2.0, ge=0.0)
@@ -205,11 +274,21 @@ class OptimizeRequest(BaseModel):
     store_filter: Literal["ALL", "CA_1", "TX_2", "WI_2"] = "ALL"
 
     @model_validator(mode="after")
-    def _check_protection_horizon(self) -> OptimizeRequest:
+    def _validate_all(self) -> OptimizeRequest:
         p_days = compute_protection_days(self.lead_time_days, self.review_period_days)
         if p_days > 28:
             raise ValueError(f"Protection period P = {p_days} exceeds 28-day forecast horizon.")
+        if self.min_fill_rate is not None and self.min_fill_rate_pct is not None:
+            if abs(self.min_fill_rate * 100.0 - self.min_fill_rate_pct) > 1e-4:
+                raise ValueError("Provide either min_fill_rate_pct (0-100) or min_fill_rate (0-1), not conflicting values.")
         return self
+
+    def resolved_min_fill_rate(self) -> float | None:
+        if self.min_fill_rate_pct is not None:
+            return float(self.min_fill_rate_pct) / 100.0
+        if self.min_fill_rate is not None:
+            return float(self.min_fill_rate)
+        return None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -226,7 +305,15 @@ def plotly_js() -> Response:
 @app.get("/api/overview")
 def api_overview() -> dict[str, Any]:
     st = _load_state()
-    return st["reports"]
+    reports, report_errors = _load_reports(st["bench_dir"])
+    if report_errors:
+        reports["report_errors"] = report_errors
+    return reports
+
+
+@app.get("/api/optimize/presets")
+def api_optimize_presets() -> dict[str, Any]:
+    return {"presets": OPTIMIZE_PRESETS}
 
 
 @app.get("/api/skus")
@@ -247,7 +334,6 @@ def api_skus(
         ql = q.strip().upper()
         mask &= np.array([ql in str(x).upper() for x in df["item_id"].to_numpy()])
     idxs = np.flatnonzero(mask)
-    # Sort descending by origin demand so highest-interest SKUs surface first
     idxs = idxs[np.argsort(-st["hist_mean"][idxs])][:limit]
     items = [
         {
@@ -275,7 +361,7 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
     idx = st["key_map"][key]
 
     params = InventoryPolicyParams(
-        mode=req.mode,  # type: ignore[arg-type]
+        mode=req.mode,
         lead_time_days=req.lead_time_days,
         review_period_days=req.review_period_days,
         review_offset=0,
@@ -292,7 +378,6 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
     p_days = compute_protection_days(req.lead_time_days, req.review_period_days)
     costs = derive_sku_costs(float(st["prices"][idx]), params)
 
-    # Forecast origin = d_1885 (week 20 = start of Fold 4 evaluation window d_1886..d_1913)
     w_start = 20
     pool = st["pool_140"]
     yhat_p_all = np.sum(np.maximum(st["w_lgbm"][w_start, :, :p_days], 0.0), axis=1)
@@ -308,7 +393,6 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
         min_order_qty=req.min_order_qty,
         case_pack_size=req.case_pack_size,
     )
-    # Apply max_storage_capacity constraint identically to simulator on displayed recommendation!
     rec_pre_cap = float(plan["recommended_order_qty"])
     rec_post_cap = float(
         apply_order_constraints(
@@ -328,10 +412,8 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
         else ("Within storage capacity." if req.max_storage_capacity is not None else "No storage cap set.")
     )
 
-    # Empirical histogram of P-day demand distribution
     hist_cnt, hist_edges = np.histogram(d_samp_sku, bins=24)
 
-    # Live 56-day simulation over d_1858..d_1913 (Fold 3 + Fold 4, weeks 16..23)
     d_56 = st["y_sim"][idx : idx + 1, 112:168]
     providers = {
         "ma28": _make_sku_provider(st["w_ma28"], idx, start_week=16),
@@ -341,7 +423,6 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
     }
 
     def _emp_ss_sku(t: int, pdays: int, sl: float) -> np.ndarray:
-        # Strictly causal: t < 28 (d_1858..d_1885) uses pool_112 (<= d_1857); t >= 28 uses pool_140 (<= d_1885)
         active_pool = st["pool_112"] if t < 28 else st["pool_140"]
         yc = np.sum(np.maximum(providers["lgbm"](t, pdays), 0.0), axis=1)
         return np.array([active_pool.empirical_safety_stock_quantile(pdays, sl, np.where(np.arange(len(yhat_p_all)) == idx, yc[0], yhat_p_all))[idx]])
@@ -417,10 +498,7 @@ def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
             "ma28": [round(float(x), 3) for x in st["w_ma28"][20, idx, :28]],
             "stsb7": [round(float(x), 3) for x in st["w_stsb"][20, idx, :28]],
         },
-        "ltd_histogram": {
-            "counts": [int(c) for c in hist_cnt],
-            "edges": [round(float(e), 2) for e in hist_edges],
-        },
+        "ltd_histogram": {"counts": [int(c) for c in hist_cnt], "edges": [round(float(e), 2) for e in hist_edges]},
         "plan": plan,
         "sim_metrics": sim_res["metrics"],
         "final_thresholds": sim_res["final_thresholds"],
@@ -436,7 +514,7 @@ def api_monte_carlo(req: MonteCarloRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"SKU {key} not found.")
     idx = st["key_map"][key]
     params = InventoryPolicyParams(
-        mode=req.mode,  # type: ignore[arg-type]
+        mode=req.mode,
         lead_time_days=req.lead_time_days,
         review_period_days=req.review_period_days,
         target_service_level=req.target_service_level,
@@ -464,15 +542,14 @@ def api_monte_carlo(req: MonteCarloRequest) -> dict[str, Any]:
         store_ids=[req.store_id],
         regimes=[str(st["regimes"][idx])],
     )
-    # Strictly freeze week-20 (d_1885 origin) forecasts across MC paths — zero future Fold 4 leak!
     prov = {
         "ma28": _make_frozen_origin_sku_provider(st["w_ma28"], idx, origin_week=20),
         "snaive7": _make_frozen_origin_sku_provider(st["w_sn7"], idx, origin_week=20),
         "lgbm": _make_frozen_origin_sku_provider(st["w_lgbm"], idx, origin_week=20),
         "stsb7": _make_frozen_origin_sku_provider(st["w_stsb"], idx, origin_week=20),
     }
-    res = run_mc_policy_comparison(
-        policies=("seasonal_naive_7", "lgbm_forecast_driven", "lgbm_uncertainty_aware"),
+    return run_mc_policy_comparison(
+        policies=("seasonal_naive_7", "lgbm_forecast_driven", "lgbm_uncertainty_aware", "ss_policy"),
         yhat_daily=st["w_lgbm"][20, idx : idx + 1, :28],
         retail_prices=np.array([float(st["prices"][idx])]),
         base_params=params,
@@ -487,7 +564,6 @@ def api_monte_carlo(req: MonteCarloRequest) -> dict[str, Any]:
         initial_on_hand=np.array([float(req.current_inventory)]),
         record_fan_sku_idx=0,
     )
-    return res
 
 
 @app.post("/api/optimize")
@@ -502,7 +578,6 @@ def api_optimize(req: OptimizeRequest) -> dict[str, Any]:
 
     p_days = compute_protection_days(req.lead_time_days, req.review_period_days)
     yh_p = np.sum(np.maximum(st["w_lgbm"][20, :, :p_days], 0.0), axis=1)
-    # Build samples for selected slice quickly via own residuals
     sub_pool = CumulativeResidualPool(
         st["y_sim"][pool_idx, :140],
         st["pool_140"].yhat_daily[pool_idx, :140],
@@ -522,20 +597,23 @@ def api_optimize(req: OptimizeRequest) -> dict[str, Any]:
         case_pack_size=req.case_pack_size,
     )
     cats = [str(df.iloc[i]["cat_id"]) for i in pool_idx]
+    min_fill = req.resolved_min_fill_rate()
     grid = build_candidate_grid(d_samp, ip, ip, st["prices"][pool_idx], params, categories=cats, max_candidates_per_sku=8)
     comp = compare_allocation_methods(
         grid,
         budget=req.budget,
         total_capacity=req.total_capacity,
-        min_portfolio_fill_rate=req.min_fill_rate,
+        min_portfolio_fill_rate=min_fill,
         time_limit_sec=15.0,
         mip_rel_gap=0.001,
+        include_tradeoff_curve=(len(pool_idx) <= 250),
     )
 
     milp_raw = comp["raw_results"]["milp_highs"]
     rec_orders = []
     deferred_list = []
-    if "selected_q" in milp_raw:
+    recommendations_suppressed_reason: str | None = None
+    if milp_raw.get("user_constraints_satisfied") and "selected_q" in milp_raw:
         sq = milp_raw["selected_q"]
         sk = milp_raw["selected_k"]
         for pos_i, g_idx in enumerate(pool_idx):
@@ -555,14 +633,36 @@ def api_optimize(req: OptimizeRequest) -> dict[str, Any]:
                 rec_orders.append(item_info)
             else:
                 deferred_list.append(item_info)
+    elif "selected_q" in milp_raw:
+        recommendations_suppressed_reason = (
+            f"Solver incumbent rejected by final unrounded user-constraint audit: "
+            f"{', '.join(milp_raw.get('violated_constraints', [])) or 'constraint_violation'}."
+        )
     rec_orders.sort(key=lambda x: -x["spend"])
     deferred_list.sort(key=lambda x: -x["expected_shortage"])
 
     return {
+        "submitted_inputs": {
+            "budget": req.budget,
+            "n_skus": len(pool_idx),
+            "store_filter": req.store_filter,
+            "min_fill_rate": min_fill,
+            "min_fill_rate_pct": round(min_fill * 100.0, 2) if min_fill is not None else None,
+            "total_capacity": req.total_capacity,
+            "case_pack_size": req.case_pack_size,
+            "min_order_qty": req.min_order_qty,
+        },
+        "opening_stock_sum": round(float(np.sum(ip)), 2),
         "n_skus": len(pool_idx),
         "budget": req.budget,
         "protection_period_days": p_days,
+        "best_feasible_methods": comp["best_feasible_methods"],
+        "has_tie_for_best_feasible": comp["has_tie_for_best_feasible"],
+        "zero_procurement_explanation": comp["zero_procurement_explanation"],
+        "infeasibility_diagnostics": comp["infeasibility_diagnostics"],
+        "budget_tradeoff_curve": comp["budget_tradeoff_curve"],
         "methods": comp["methods"],
+        "recommendations_suppressed_reason": recommendations_suppressed_reason,
         "top_recommended_orders": rec_orders[:30],
         "top_deferred_skus": deferred_list[:20],
     }
