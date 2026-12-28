@@ -1,0 +1,568 @@
+"""Live local FastAPI backend for the Manual Checkpoint 3 Interactive Inventory Lab.
+
+Serves genuine, live-recomputed analytics across Sections A–G:
+  - GET  /                    -> Responsive single-page engineering dashboard (offline Plotly!)
+  - GET  /static/plotly.min.js -> Bundled Plotly JS from installed `plotly` wheel
+  - GET  /api/overview        -> Precomputed Phase 6A/6B/6C verified reports
+  - GET  /api/skus            -> Searchable 9,147-SKU catalog (CA_1, TX_2, WI_2)
+  - POST /api/sku-plan        -> Live Section B/C planner, LTD histogram, timeline & ledger
+  - POST /api/monte-carlo     -> Live Section E CRN Monte Carlo fan chart & cost histogram
+  - POST /api/optimize        -> Live Section F SciPy HiGHS MILP + heuristic comparison
+"""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from typing import Any, Literal
+
+import numpy as np
+import pandas as pd
+import plotly.offline
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse, Response
+from pydantic import BaseModel, Field, model_validator
+
+from optidemand.data.config import load_data_config
+from optidemand.inventory.config import (
+    InventoryPolicyParams,
+    apply_order_constraints,
+    derive_sku_costs,
+)
+from optidemand.inventory.lab_ui import render_inventory_lab_html
+from optidemand.inventory.monte_carlo import (
+    CumulativeResidualPool,
+    StressScenario,
+    compute_sku_protection_plan,
+    run_mc_policy_comparison,
+)
+from optidemand.inventory.optimizer import build_candidate_grid, compare_allocation_methods
+from optidemand.inventory.policies import (
+    POLICY_NAMES,
+    PolicyDecisionConfig,
+    compute_protection_days,
+    run_policy_backtest,
+)
+
+app = FastAPI(title="OptiDemand Checkpoint 3 Inventory Lab", version="0.6.0")
+
+
+@lru_cache(maxsize=1)
+def _load_state() -> dict[str, Any]:
+    cfg = load_data_config()
+    roll_dir = cfg.root / "data" / "interim" / "phase6_rolling"
+    bench_dir = cfg.benchmarks_dir
+
+    meta_df = pd.read_parquet(roll_dir / "meta_sub3.parquet").reset_index(drop=True)
+    y_sim = np.load(roll_dir / "y_sim_168.npy").astype(np.float64)
+    prices = np.load(roll_dir / "origin_prices_d1745.npy").astype(np.float64)
+    hist_mean = np.load(roll_dir / "hist_mean_d1745.npy").astype(np.float64)
+    hist_std = np.load(roll_dir / "hist_std_d1745.npy").astype(np.float64)
+    regimes = np.load(roll_dir / "regimes_d1745.npy", allow_pickle=False).astype(str)
+    w_lgbm = np.load(roll_dir / "weekly_lgbm.npy").astype(np.float64)
+    w_ma28 = np.load(roll_dir / "weekly_ma28.npy").astype(np.float64)
+    w_sn7 = np.load(roll_dir / "weekly_snaive7.npy").astype(np.float64)
+    w_stsb = np.load(roll_dir / "weekly_stsb7.npy").astype(np.float64)
+    oof_lgbm_168 = np.load(roll_dir / "oof_lgbm_168.npy").astype(np.float64)
+
+    pool_112 = CumulativeResidualPool(
+        y_sim[:, :112], oof_lgbm_168[:, :112],
+        store_ids=meta_df["store_id"].to_numpy(),
+        regimes=regimes,
+    )
+    pool_140 = CumulativeResidualPool(
+        y_sim[:, :140], oof_lgbm_168[:, :140],
+        store_ids=meta_df["store_id"].to_numpy(),
+        regimes=regimes,
+    )
+    key_map = {
+        (str(meta_df.iloc[i]["store_id"]), str(meta_df.iloc[i]["item_id"])): i
+        for i in range(len(meta_df))
+    }
+
+    p6a = json.loads((bench_dir / "phase6a_inventory_simulation.json").read_text(encoding="utf-8"))
+    p6b = json.loads((bench_dir / "phase6b_monte_carlo.json").read_text(encoding="utf-8"))
+    p6c = json.loads((bench_dir / "phase6c_budget_optimization.json").read_text(encoding="utf-8"))
+    p6r = json.loads((bench_dir / "phase6_resources.json").read_text(encoding="utf-8"))
+
+    # Pre-sort descending by origin mean for fast optimizer slicing
+    active_order = np.argsort(-hist_mean)
+
+    return {
+        "meta_df": meta_df,
+        "key_map": key_map,
+        "y_sim": y_sim,
+        "prices": prices,
+        "hist_mean": hist_mean,
+        "hist_std": hist_std,
+        "regimes": regimes,
+        "w_lgbm": w_lgbm,
+        "w_ma28": w_ma28,
+        "w_sn7": w_sn7,
+        "w_stsb": w_stsb,
+        "pool_112": pool_112,
+        "pool_140": pool_140,
+        "active_order": active_order,
+        "reports": {"phase6a": p6a, "phase6b": p6b, "phase6c": p6c, "resources": p6r},
+    }
+
+
+def _make_sku_provider(weekly_arr: np.ndarray, idx: int, start_week: int = 16):
+    def _prov(t: int, h: int) -> np.ndarray:
+        w = min(max(start_week + (t // 7), 0), weekly_arr.shape[0] - 1)
+        mat = weekly_arr[w, idx : idx + 1, :]
+        if h <= mat.shape[1]:
+            return mat[:, :h]
+        return np.tile(mat[:, -7:], (1, int(np.ceil(h / 7))))[:, :h]
+
+    return _prov
+
+
+def _make_frozen_origin_sku_provider(weekly_arr: np.ndarray, idx: int, origin_week: int = 20):
+    """Frozen single-origin 28-day forecast slice provider (zero future weekly refresh leak in MC!)."""
+    arr = weekly_arr[origin_week, idx : idx + 1, :28]
+    h_max = arr.shape[1]
+
+    def _prov(t: int, h: int) -> np.ndarray:
+        rem = h_max - t
+        if rem >= h:
+            return arr[:, t : t + h]
+        parts = []
+        if rem > 0:
+            parts.append(arr[:, t:])
+        need = h - max(rem, 0)
+        parts.append(np.tile(arr[:, -7:], (1, int(np.ceil(need / 7))))[:, :need])
+        return np.concatenate(parts, axis=1)
+
+    return _prov
+
+
+class SkuPlanRequest(BaseModel):
+    store_id: Literal["CA_1", "TX_2", "WI_2"] = "CA_1"
+    item_id: str
+    policy_name: str = "lgbm_uncertainty_aware"
+    mode: Literal["lost_sales", "backorder"] = "lost_sales"
+    current_inventory: float = Field(default=25.0, ge=0.0)
+    outstanding_orders: float = Field(default=0.0, ge=0.0)
+    lead_time_days: int = Field(default=7, ge=0, le=21)
+    review_period_days: int = Field(default=7, ge=1, le=14)
+    target_service_level: float = Field(default=0.90, gt=0.01, lt=0.999)
+    target_fill_rate: float | None = Field(default=0.95, gt=0.01, lt=0.999)
+    assumed_gross_margin: float = Field(default=0.30, ge=0.05, lt=0.90)
+    annual_holding_rate: float = Field(default=0.25, ge=0.0, le=2.0)
+    fixed_ordering_cost: float = Field(default=2.0, ge=0.0)
+    lost_margin_multiplier: float = Field(default=1.0, ge=0.0, le=10.0)
+    min_order_qty: int = Field(default=0, ge=0)
+    case_pack_size: int = Field(default=1, ge=1)
+    max_storage_capacity: float | None = Field(default=None, ge=0.0)
+
+    @model_validator(mode="after")
+    def _check_protection_horizon(self) -> SkuPlanRequest:
+        p_days = compute_protection_days(self.lead_time_days, self.review_period_days)
+        if p_days > 28:
+            raise ValueError(f"Protection period P = R + max(L-1, 0) = {p_days} exceeds 28-day forecast horizon.")
+        return self
+
+
+class MonteCarloRequest(BaseModel):
+    store_id: Literal["CA_1", "TX_2", "WI_2"] = "CA_1"
+    item_id: str
+    mode: Literal["lost_sales", "backorder"] = "lost_sales"
+    current_inventory: float = Field(default=25.0, ge=0.0)
+    lead_time_days: int = Field(default=7, ge=0, le=21)
+    review_period_days: int = Field(default=7, ge=1, le=14)
+    target_service_level: float = Field(default=0.90, gt=0.01, lt=0.999)
+    demand_multiplier: float = Field(default=1.0, gt=0.1, le=3.0)
+    lead_time_delta_days: int = Field(default=0, ge=-5, le=14)
+    variable_delay: bool = False
+    holding_cost_multiplier: float = Field(default=1.0, ge=0.1, le=5.0)
+    shortage_penalty_multiplier: float = Field(default=1.0, ge=0.1, le=5.0)
+    n_paths: int = Field(default=200, ge=20, le=1000)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+
+    @model_validator(mode="after")
+    def _check_effective_protection(self) -> MonteCarloRequest:
+        eff_lt = self.lead_time_days + self.lead_time_delta_days
+        if eff_lt < 0:
+            raise ValueError(f"Effective lead time (L + delta = {eff_lt}) must be >= 0.")
+        p_days = compute_protection_days(eff_lt, self.review_period_days)
+        if p_days > 28:
+            raise ValueError(f"Effective protection period P = {p_days} exceeds 28-day forecast horizon.")
+        return self
+
+
+class OptimizeRequest(BaseModel):
+    budget: float = Field(default=2500.0, ge=0.0)
+    n_skus: int = Field(default=100, ge=5, le=1000)
+    total_capacity: float | None = Field(default=None, ge=0.0)
+    min_fill_rate: float | None = Field(default=None, gt=0.05, le=1.0)
+    lead_time_days: int = Field(default=7, ge=0, le=21)
+    review_period_days: int = Field(default=7, ge=1, le=14)
+    fixed_ordering_cost: float = Field(default=2.0, ge=0.0)
+    min_order_qty: int = Field(default=2, ge=0)
+    case_pack_size: int = Field(default=2, ge=1)
+    assumed_gross_margin: float = Field(default=0.30, ge=0.05, lt=0.90)
+    store_filter: Literal["ALL", "CA_1", "TX_2", "WI_2"] = "ALL"
+
+    @model_validator(mode="after")
+    def _check_protection_horizon(self) -> OptimizeRequest:
+        p_days = compute_protection_days(self.lead_time_days, self.review_period_days)
+        if p_days > 28:
+            raise ValueError(f"Protection period P = {p_days} exceeds 28-day forecast horizon.")
+        return self
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    return HTMLResponse(render_inventory_lab_html())
+
+
+@app.get("/static/plotly.min.js")
+def plotly_js() -> Response:
+    js = plotly.offline.get_plotlyjs()
+    return Response(content=js, media_type="application/javascript")
+
+
+@app.get("/api/overview")
+def api_overview() -> dict[str, Any]:
+    st = _load_state()
+    return st["reports"]
+
+
+@app.get("/api/skus")
+def api_skus(
+    store: str = Query("CA_1"),
+    cat: str = Query("ALL"),
+    q: str = Query(""),
+    limit: int = Query(150, ge=10, le=500),
+) -> dict[str, Any]:
+    st = _load_state()
+    df = st["meta_df"]
+    mask = np.ones(len(df), dtype=bool)
+    if store != "ALL":
+        mask &= df["store_id"].to_numpy() == store
+    if cat != "ALL":
+        mask &= df["cat_id"].to_numpy() == cat
+    if q.strip():
+        ql = q.strip().upper()
+        mask &= np.array([ql in str(x).upper() for x in df["item_id"].to_numpy()])
+    idxs = np.flatnonzero(mask)
+    # Sort descending by origin demand so highest-interest SKUs surface first
+    idxs = idxs[np.argsort(-st["hist_mean"][idxs])][:limit]
+    items = [
+        {
+            "store_id": str(df.iloc[i]["store_id"]),
+            "item_id": str(df.iloc[i]["item_id"]),
+            "dept_id": str(df.iloc[i]["dept_id"]),
+            "cat_id": str(df.iloc[i]["cat_id"]),
+            "regime": str(st["regimes"][i]),
+            "mean_daily_90d": round(float(st["hist_mean"][i]), 3),
+            "retail_price": round(float(st["prices"][i]), 2),
+        }
+        for i in idxs
+    ]
+    return {"count": int(np.sum(mask)), "items": items}
+
+
+@app.post("/api/sku-plan")
+def api_sku_plan(req: SkuPlanRequest) -> dict[str, Any]:
+    st = _load_state()
+    key = (req.store_id, req.item_id)
+    if key not in st["key_map"]:
+        raise HTTPException(status_code=404, detail=f"SKU {key} not found in 3-store panel.")
+    if req.policy_name not in POLICY_NAMES:
+        raise HTTPException(status_code=400, detail=f"Invalid policy_name: {req.policy_name}")
+    idx = st["key_map"][key]
+
+    params = InventoryPolicyParams(
+        mode=req.mode,  # type: ignore[arg-type]
+        lead_time_days=req.lead_time_days,
+        review_period_days=req.review_period_days,
+        review_offset=0,
+        target_service_level=req.target_service_level,
+        assumed_gross_margin=req.assumed_gross_margin,
+        annual_holding_rate=req.annual_holding_rate,
+        fixed_ordering_cost=req.fixed_ordering_cost,
+        lost_margin_multiplier=req.lost_margin_multiplier,
+        min_order_qty=req.min_order_qty,
+        case_pack_size=req.case_pack_size,
+        max_storage_capacity=req.max_storage_capacity,
+        warm_up_days=0,
+    )
+    p_days = compute_protection_days(req.lead_time_days, req.review_period_days)
+    costs = derive_sku_costs(float(st["prices"][idx]), params)
+
+    # Forecast origin = d_1885 (week 20 = start of Fold 4 evaluation window d_1886..d_1913)
+    w_start = 20
+    pool = st["pool_140"]
+    yhat_p_all = np.sum(np.maximum(st["w_lgbm"][w_start, :, :p_days], 0.0), axis=1)
+    d_samples_all = pool.sample_protection_demand(yhat_p_all, protection_days=p_days, n_paths=1000, seed=42)
+    d_samp_sku = d_samples_all[idx]
+
+    inv_pos = float(req.current_inventory) + float(req.outstanding_orders)
+    plan = compute_sku_protection_plan(
+        d_samp_sku,
+        inventory_position=inv_pos,
+        target_cycle_sl=req.target_service_level,
+        target_fill_rate=req.target_fill_rate,
+        min_order_qty=req.min_order_qty,
+        case_pack_size=req.case_pack_size,
+    )
+    # Apply max_storage_capacity constraint identically to simulator on displayed recommendation!
+    rec_pre_cap = float(plan["recommended_order_qty"])
+    rec_post_cap = float(
+        apply_order_constraints(
+            np.array([plan["raw_recommended_order_qty"]], dtype=np.float64),
+            np.array([float(req.current_inventory)], dtype=np.float64),
+            np.array([float(req.outstanding_orders)], dtype=np.float64),
+            np.array([0.0], dtype=np.float64),
+            params,
+        )[0]
+    )
+    plan["recommended_order_qty_pre_capacity"] = round(rec_pre_cap, 4)
+    plan["recommended_order_qty"] = round(rec_post_cap, 4)
+    plan["capacity_clamped"] = bool(rec_post_cap < rec_pre_cap - 1e-9)
+    plan["capacity_note"] = (
+        f"Clamped from {rec_pre_cap:.1f} to {rec_post_cap:.1f} due to storage cap ({req.max_storage_capacity})."
+        if plan["capacity_clamped"]
+        else ("Within storage capacity." if req.max_storage_capacity is not None else "No storage cap set.")
+    )
+
+    # Empirical histogram of P-day demand distribution
+    hist_cnt, hist_edges = np.histogram(d_samp_sku, bins=24)
+
+    # Live 56-day simulation over d_1858..d_1913 (Fold 3 + Fold 4, weeks 16..23)
+    d_56 = st["y_sim"][idx : idx + 1, 112:168]
+    providers = {
+        "ma28": _make_sku_provider(st["w_ma28"], idx, start_week=16),
+        "snaive7": _make_sku_provider(st["w_sn7"], idx, start_week=16),
+        "lgbm": _make_sku_provider(st["w_lgbm"], idx, start_week=16),
+        "stsb7": _make_sku_provider(st["w_stsb"], idx, start_week=16),
+    }
+
+    def _emp_ss_sku(t: int, pdays: int, sl: float) -> np.ndarray:
+        # Strictly causal: t < 28 (d_1858..d_1885) uses pool_112 (<= d_1857); t >= 28 uses pool_140 (<= d_1885)
+        active_pool = st["pool_112"] if t < 28 else st["pool_140"]
+        yc = np.sum(np.maximum(providers["lgbm"](t, pdays), 0.0), axis=1)
+        return np.array([active_pool.empirical_safety_stock_quantile(pdays, sl, np.where(np.arange(len(yhat_p_all)) == idx, yc[0], yhat_p_all))[idx]])
+
+    init_pipe = None
+    if req.outstanding_orders > 0:
+        arr_d = min(max(1, req.lead_time_days // 2), 14)
+        init_pipe = np.zeros((1, arr_d + 1), dtype=np.float64)
+        init_pipe[0, arr_d] = float(req.outstanding_orders)
+
+    sim_res = run_policy_backtest(
+        policy_name=req.policy_name,
+        demand=d_56,
+        retail_prices=np.array([float(st["prices"][idx])]),
+        params=params,
+        hist_daily_mean=np.array([float(st["hist_mean"][idx])]),
+        hist_daily_std=np.array([float(st["hist_std"][idx])]),
+        forecast_providers=providers,
+        cum_error_quantile_fn=_emp_ss_sku,
+        initial_on_hand=np.array([float(req.current_inventory)]),
+        initial_pipeline=init_pipe,
+        decision_cfg=PolicyDecisionConfig(policy_name=req.policy_name),
+        record_sku_traces=True,
+    )
+    tr = sim_res["traces"]
+    ledger = [
+        {
+            "day": int(1858 + t),
+            "open_oh": round(float(tr["opening_on_hand"][0, t]), 2),
+            "receipts": round(float(tr["receipts_scheduled"][0, t] + tr["receipts_same_day"][0, t]), 2),
+            "demand": round(float(tr["demand"][0, t]), 2),
+            "fulfilled_imm": round(float(tr["fulfilled_immediate"][0, t]), 2),
+            "fulfilled_bo": round(float(tr["fulfilled_backorder"][0, t]), 2),
+            "lost_sales": round(float(tr["lost_sales"][0, t]), 2),
+            "new_bo": round(float(tr["new_backorder"][0, t]), 2),
+            "order_qty": round(float(tr["order_qty"][0, t]), 2),
+            "close_oh": round(float(tr["closing_on_hand"][0, t]), 2),
+            "close_oo": round(float(tr["closing_on_order"][0, t]), 2),
+            "close_bo": round(float(tr["closing_backorder"][0, t]), 2),
+            "inv_pos": round(float(tr["inventory_position_post"][0, t]), 2),
+            "hold_cost": round(float(tr["holding_cost"][0, t]), 3),
+            "ord_cost": round(float(tr["ordering_cost"][0, t]), 2),
+            "short_cost": round(float(tr["shortage_cost"][0, t] + tr["backorder_cost"][0, t]), 2),
+        }
+        for t in range(56)
+    ]
+
+    row = st["meta_df"].iloc[idx]
+    return {
+        "sku": {
+            "store_id": str(row["store_id"]),
+            "item_id": str(row["item_id"]),
+            "dept_id": str(row["dept_id"]),
+            "cat_id": str(row["cat_id"]),
+            "regime": str(st["regimes"][idx]),
+            "retail_price": round(float(st["prices"][idx]), 2),
+            "assumed_unit_cost": round(float(costs.unit_cost[0]), 2),
+            "holding_per_unit_day": round(float(costs.holding_per_day[0]), 5),
+            "lost_sale_penalty": round(float(costs.lost_sale_penalty[0]), 3),
+        },
+        "protection_period_days": p_days,
+        "protection_formula": f"P = R + max(L - 1, 0) = {req.review_period_days} + max({req.lead_time_days} - 1, 0) = {p_days} days",
+        "origin_d": 1885,
+        "history_56d": {
+            "days": list(range(1830, 1886)),
+            "actual": [round(float(x), 2) for x in st["y_sim"][idx, 84:140]],
+        },
+        "forecasts_28d": {
+            "days": list(range(1886, 1914)),
+            "actual": [round(float(x), 2) for x in st["y_sim"][idx, 140:168]],
+            "lgbm": [round(float(x), 3) for x in st["w_lgbm"][20, idx, :28]],
+            "snaive7": [round(float(x), 3) for x in st["w_sn7"][20, idx, :28]],
+            "ma28": [round(float(x), 3) for x in st["w_ma28"][20, idx, :28]],
+            "stsb7": [round(float(x), 3) for x in st["w_stsb"][20, idx, :28]],
+        },
+        "ltd_histogram": {
+            "counts": [int(c) for c in hist_cnt],
+            "edges": [round(float(e), 2) for e in hist_edges],
+        },
+        "plan": plan,
+        "sim_metrics": sim_res["metrics"],
+        "final_thresholds": sim_res["final_thresholds"],
+        "ledger_56d": ledger,
+    }
+
+
+@app.post("/api/monte-carlo")
+def api_monte_carlo(req: MonteCarloRequest) -> dict[str, Any]:
+    st = _load_state()
+    key = (req.store_id, req.item_id)
+    if key not in st["key_map"]:
+        raise HTTPException(status_code=404, detail=f"SKU {key} not found.")
+    idx = st["key_map"][key]
+    params = InventoryPolicyParams(
+        mode=req.mode,  # type: ignore[arg-type]
+        lead_time_days=req.lead_time_days,
+        review_period_days=req.review_period_days,
+        target_service_level=req.target_service_level,
+        warm_up_days=0,
+    )
+    scen = StressScenario(
+        name="custom_interactive",
+        description="User-configured live stress scenario",
+        synthetic_stress=(
+            req.demand_multiplier != 1.0
+            or req.lead_time_delta_days != 0
+            or req.variable_delay
+            or req.holding_cost_multiplier != 1.0
+            or req.shortage_penalty_multiplier != 1.0
+        ),
+        demand_multiplier=req.demand_multiplier,
+        lead_time_delta_days=req.lead_time_delta_days,
+        variable_delay_probs=((0, 0.50), (1, 0.25), (2, 0.15), (3, 0.10)) if req.variable_delay else None,
+        holding_cost_multiplier=req.holding_cost_multiplier,
+        shortage_penalty_multiplier=req.shortage_penalty_multiplier,
+    )
+    sub_pool = CumulativeResidualPool(
+        st["y_sim"][idx : idx + 1, :140],
+        st["pool_140"].yhat_daily[idx : idx + 1, :140],
+        store_ids=[req.store_id],
+        regimes=[str(st["regimes"][idx])],
+    )
+    # Strictly freeze week-20 (d_1885 origin) forecasts across MC paths — zero future Fold 4 leak!
+    prov = {
+        "ma28": _make_frozen_origin_sku_provider(st["w_ma28"], idx, origin_week=20),
+        "snaive7": _make_frozen_origin_sku_provider(st["w_sn7"], idx, origin_week=20),
+        "lgbm": _make_frozen_origin_sku_provider(st["w_lgbm"], idx, origin_week=20),
+        "stsb7": _make_frozen_origin_sku_provider(st["w_stsb"], idx, origin_week=20),
+    }
+    res = run_mc_policy_comparison(
+        policies=("seasonal_naive_7", "lgbm_forecast_driven", "lgbm_uncertainty_aware"),
+        yhat_daily=st["w_lgbm"][20, idx : idx + 1, :28],
+        retail_prices=np.array([float(st["prices"][idx])]),
+        base_params=params,
+        hist_daily_mean=np.array([float(st["hist_mean"][idx])]),
+        hist_daily_std=np.array([float(st["hist_std"][idx])]),
+        pool=sub_pool,
+        forecast_providers=prov,
+        n_paths=req.n_paths,
+        batch_size=100,
+        seed=req.seed,
+        scenario=scen,
+        initial_on_hand=np.array([float(req.current_inventory)]),
+        record_fan_sku_idx=0,
+    )
+    return res
+
+
+@app.post("/api/optimize")
+def api_optimize(req: OptimizeRequest) -> dict[str, Any]:
+    st = _load_state()
+    df = st["meta_df"]
+    if req.store_filter != "ALL":
+        pool_idx = np.flatnonzero(df["store_id"].to_numpy() == req.store_filter)
+        pool_idx = pool_idx[np.argsort(-st["hist_mean"][pool_idx])][: req.n_skus]
+    else:
+        pool_idx = st["active_order"][: req.n_skus]
+
+    p_days = compute_protection_days(req.lead_time_days, req.review_period_days)
+    yh_p = np.sum(np.maximum(st["w_lgbm"][20, :, :p_days], 0.0), axis=1)
+    # Build samples for selected slice quickly via own residuals
+    sub_pool = CumulativeResidualPool(
+        st["y_sim"][pool_idx, :140],
+        st["pool_140"].yhat_daily[pool_idx, :140],
+        store_ids=df["store_id"].to_numpy()[pool_idx],
+        regimes=st["regimes"][pool_idx],
+    )
+    d_samp = sub_pool.sample_protection_demand(yh_p[pool_idx], p_days, n_paths=120, seed=42)
+    ip = np.round(st["hist_mean"][pool_idx] * 7.0)
+    params = InventoryPolicyParams(
+        mode="lost_sales",
+        lead_time_days=req.lead_time_days,
+        review_period_days=req.review_period_days,
+        target_service_level=0.90,
+        assumed_gross_margin=req.assumed_gross_margin,
+        fixed_ordering_cost=req.fixed_ordering_cost,
+        min_order_qty=req.min_order_qty,
+        case_pack_size=req.case_pack_size,
+    )
+    cats = [str(df.iloc[i]["cat_id"]) for i in pool_idx]
+    grid = build_candidate_grid(d_samp, ip, ip, st["prices"][pool_idx], params, categories=cats, max_candidates_per_sku=8)
+    comp = compare_allocation_methods(
+        grid,
+        budget=req.budget,
+        total_capacity=req.total_capacity,
+        min_portfolio_fill_rate=req.min_fill_rate,
+        time_limit_sec=15.0,
+        mip_rel_gap=0.001,
+    )
+
+    milp_raw = comp["raw_results"]["milp_highs"]
+    rec_orders = []
+    deferred_list = []
+    if "selected_q" in milp_raw:
+        sq = milp_raw["selected_q"]
+        sk = milp_raw["selected_k"]
+        for pos_i, g_idx in enumerate(pool_idx):
+            q_val = float(sq[pos_i])
+            item_info = {
+                "store_id": str(df.iloc[g_idx]["store_id"]),
+                "item_id": str(df.iloc[g_idx]["item_id"]),
+                "cat_id": str(df.iloc[g_idx]["cat_id"]),
+                "expected_demand_p": round(float(grid.expected_demands[pos_i]), 2),
+                "opening_ip": round(float(ip[pos_i]), 2),
+                "unit_cost": round(float(grid.unit_costs[pos_i]), 2),
+                "order_qty": round(q_val, 2),
+                "spend": round(float(grid.spends[pos_i][sk[pos_i]]), 2),
+                "expected_shortage": round(float(grid.expected_shortages[pos_i][sk[pos_i]]), 2),
+            }
+            if q_val > 0:
+                rec_orders.append(item_info)
+            else:
+                deferred_list.append(item_info)
+    rec_orders.sort(key=lambda x: -x["spend"])
+    deferred_list.sort(key=lambda x: -x["expected_shortage"])
+
+    return {
+        "n_skus": len(pool_idx),
+        "budget": req.budget,
+        "protection_period_days": p_days,
+        "methods": comp["methods"],
+        "top_recommended_orders": rec_orders[:30],
+        "top_deferred_skus": deferred_list[:20],
+    }
