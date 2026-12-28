@@ -242,3 +242,151 @@ class ResourceMonitor:
             self.metrics.cpu_peak_percent = round(max(self._cpu_samples), 1)
         if self.metrics.processed_rows > 0:
             self.metrics.rows_per_sec = round(self.metrics.processed_rows / duration, 1)
+
+
+def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically write JSON via sibling temp file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+
+
+@dataclass(frozen=True)
+class WorkerAdmissionDecision:
+    admitted: bool
+    status: str  # "admitted" | "insufficient_ram" | "insufficient_disk"
+    estimated_worker_rss_gb: float
+    os_headroom_gb: float
+    required_ram_gb: float
+    available_ram_gb: float
+    required_disk_gb: float
+    disk_free_gb: float
+    reason: str
+    recommended_wait_sec: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def estimate_worker_rss_gb(
+    historical_peaks_mb: list[float],
+    fallback_gb: float = 6.2,
+    safety_factor: float = 1.10,
+) -> tuple[float, str]:
+    """Estimate worker peak RSS from genuine measured historical peaks.
+
+    Uses max observed peak RSS × safety_factor (never fabricates measurements).
+    Falls back explicitly to ``fallback_gb`` when no measured peaks exist yet.
+    """
+    valid = [float(x) for x in historical_peaks_mb if x is not None and float(x) > 0.0]
+    if valid:
+        est_gb = round((max(valid) / 1024.0) * safety_factor, 2)
+        return est_gb, f"max_historical_peak_mb={max(valid):.1f}x{safety_factor:.2f}(n={len(valid)})"
+    return round(float(fallback_gb) * safety_factor, 2), f"fallback_estimate_gb={fallback_gb:.2f}x{safety_factor:.2f}"
+
+
+def check_worker_admission(
+    disk_path: Path,
+    *,
+    estimated_worker_rss_gb: float,
+    os_headroom_gb: float = 1.5,
+    min_free_disk_gb: float = 5.0,
+    snapshot: SystemSnapshot | None = None,
+) -> WorkerAdmissionDecision:
+    """Decide whether a heavy worker can safely start without exhausting RAM/disk."""
+    snap = snapshot if snapshot is not None else take_system_snapshot(disk_path)
+    required_ram_gb = round(float(estimated_worker_rss_gb) + float(os_headroom_gb), 2)
+    required_disk_gb = round(float(min_free_disk_gb), 2)
+
+    if snap.disk_free_gb < required_disk_gb:
+        return WorkerAdmissionDecision(
+            admitted=False,
+            status="insufficient_disk",
+            estimated_worker_rss_gb=round(float(estimated_worker_rss_gb), 2),
+            os_headroom_gb=round(float(os_headroom_gb), 2),
+            required_ram_gb=required_ram_gb,
+            available_ram_gb=snap.available_ram_gb,
+            required_disk_gb=required_disk_gb,
+            disk_free_gb=snap.disk_free_gb,
+            reason=(
+                f"Free disk {snap.disk_free_gb:.2f} GB < required {required_disk_gb:.2f} GB "
+                f"at {disk_path}."
+            ),
+            recommended_wait_sec=30.0,
+        )
+
+    if snap.available_ram_gb < required_ram_gb:
+        deficit = required_ram_gb - snap.available_ram_gb
+        return WorkerAdmissionDecision(
+            admitted=False,
+            status="insufficient_ram",
+            estimated_worker_rss_gb=round(float(estimated_worker_rss_gb), 2),
+            os_headroom_gb=round(float(os_headroom_gb), 2),
+            required_ram_gb=required_ram_gb,
+            available_ram_gb=snap.available_ram_gb,
+            required_disk_gb=required_disk_gb,
+            disk_free_gb=snap.disk_free_gb,
+            reason=(
+                f"Available RAM {snap.available_ram_gb:.2f} GB < required {required_ram_gb:.2f} GB "
+                f"(est worker {estimated_worker_rss_gb:.2f} GB + OS headroom {os_headroom_gb:.2f} GB; "
+                f"shortfall {deficit:.2f} GB)."
+            ),
+            recommended_wait_sec=15.0,
+        )
+
+    return WorkerAdmissionDecision(
+        admitted=True,
+        status="admitted",
+        estimated_worker_rss_gb=round(float(estimated_worker_rss_gb), 2),
+        os_headroom_gb=round(float(os_headroom_gb), 2),
+        required_ram_gb=required_ram_gb,
+        available_ram_gb=snap.available_ram_gb,
+        required_disk_gb=required_disk_gb,
+        disk_free_gb=snap.disk_free_gb,
+        reason=(
+            f"Admitted: RAM {snap.available_ram_gb:.2f} GB >= {required_ram_gb:.2f} GB; "
+            f"disk {snap.disk_free_gb:.2f} GB >= {required_disk_gb:.2f} GB."
+        ),
+        recommended_wait_sec=0.0,
+    )
+
+
+def wait_for_worker_admission(
+    disk_path: Path,
+    *,
+    estimated_worker_rss_gb: float,
+    os_headroom_gb: float = 1.5,
+    min_free_disk_gb: float = 5.0,
+    max_wait_sec: float = 0.0,
+    poll_interval_sec: float = 5.0,
+    on_wait=None,
+    should_stop=None,
+) -> WorkerAdmissionDecision:
+    """Check admission and optionally wait cooperatively up to ``max_wait_sec``."""
+    deadline = time.monotonic() + max(0.0, float(max_wait_sec))
+    while True:
+        dec = check_worker_admission(
+            disk_path,
+            estimated_worker_rss_gb=estimated_worker_rss_gb,
+            os_headroom_gb=os_headroom_gb,
+            min_free_disk_gb=min_free_disk_gb,
+        )
+        if dec.admitted:
+            return dec
+        if should_stop is not None and should_stop():
+            return dec
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.0:
+            return dec
+        if on_wait is not None:
+            on_wait(dec, remaining)
+        time.sleep(min(max(0.1, poll_interval_sec), remaining))

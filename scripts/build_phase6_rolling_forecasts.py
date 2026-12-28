@@ -45,7 +45,7 @@ from optidemand.features.splits import (
 from optidemand.forecasting.baselines import predict_baseline
 from optidemand.forecasting.hurdle import seasonal_tsb_7
 from optidemand.utils.logging_config import configure_logging
-from optidemand.utils.resources import ResourceMonitor
+from optidemand.utils.resources import ResourceMonitor, atomic_write_json, take_system_snapshot
 
 SUB3_STORES: tuple[str, ...] = ("CA_1", "TX_2", "WI_2")
 RETRAIN_ORIGINS: tuple[int, ...] = (1745, 1773, 1801, 1829, 1857, 1885)
@@ -81,84 +81,121 @@ def _worker_store_bucket(store_id: str, bucket_name: str, out_dir: Path) -> None
     cols = ["d_num", "sales"] + list(FEATURE_COLS)
 
     out_path = out_dir / f"lgbm_{store_id}_{bucket.name}.npy"
+    meta_path = out_dir / f"meta_{store_id}_{bucket.name}.json"
     if out_path.exists():
         logger.info("Shard %s already exists; skipping.", out_path.name)
         return
 
-    with ResourceMonitor(f"roll_{store_id}_{bucket.name}", sample_interval_sec=0.5) as mon:
-        df = pl.scan_parquet(pq_path).filter(pl.col("d_num") <= TRAIN_END_D).select(cols).collect()
-        d_all = df["d_num"].to_numpy().astype(np.int16)
-        item_all = df["item_idx"].to_numpy().astype(np.int16)
-        y_all = df["sales"].to_numpy().astype(np.float32)
-        X_all = df.select(list(FEATURE_COLS)).to_numpy().astype(np.float32)
-        del df
-        gc.collect()
+    started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    snap_start = take_system_snapshot(out_dir)
+    atomic_write_json(
+        meta_path,
+        {
+            "store_id": store_id,
+            "bucket": bucket.name,
+            "status": "running",
+            "started_at_utc": started_utc,
+            "available_ram_start_gb": snap_start.available_ram_gb,
+            "disk_free_start_gb": snap_start.disk_free_gb,
+            "train_counts": [],
+            "resource_metrics": None,
+            "error": None,
+        },
+    )
 
-        # Verify causal feature availability strictly <= TRAIN_END_D
-        if int(d_all.max()) > TRAIN_END_D:
-            raise PermissionError(f"Holdout row leaked into {pq_path}: max d={d_all.max()}")
-
-        step_len = bucket.h_max - bucket.h_min + 1
-        preds = np.zeros((len(WEEKLY_ORIGINS), n_items, step_len), dtype=np.float32)
-        train_counts: list[dict[str, int]] = []
-
-        for k, o_d in enumerate(RETRAIN_ORIGINS):
-            tr_mask = d_all <= o_d
-            n_tr = int(np.sum(tr_mask))
-            dtrain = lgb.Dataset(
-                X_all[tr_mask],
-                label=y_all[tr_mask],
-                feature_name=list(FEATURE_COLS),
-                categorical_feature=CAT_IDX,
-                free_raw_data=True,
-            )
-            bst = lgb.train(params, dtrain, num_boost_round=num_rounds)
-            del dtrain
+    train_counts: list[dict[str, int]] = []
+    status = "failed"
+    err_msg: str | None = None
+    shard_bytes: int | None = None
+    try:
+        with ResourceMonitor(f"roll_{store_id}_{bucket.name}", sample_interval_sec=0.5, temp_dir=out_dir) as mon:
+            df = pl.scan_parquet(pq_path).filter(pl.col("d_num") <= TRAIN_END_D).select(cols).collect()
+            d_all = df["d_num"].to_numpy().astype(np.int16)
+            item_all = df["item_idx"].to_numpy().astype(np.int16)
+            y_all = df["sales"].to_numpy().astype(np.float32)
+            X_all = df.select(list(FEATURE_COLS)).to_numpy().astype(np.float32)
+            del df
             gc.collect()
-            train_counts.append({"origin_d": int(o_d), "train_rows": n_tr})
 
-            # Score the 4 weekly origins belonging to this monthly retrain cycle
-            for w_off in range(4):
-                w_idx = k * 4 + w_off
-                r_origin = WEEKLY_ORIGINS[w_idx]
-                for step_i, h in enumerate(range(bucket.h_min, bucket.h_max + 1)):
-                    tgt_d = r_origin + h
-                    assert_valid_horizon_routing(r_origin, tgt_d, bucket)
-                    if tgt_d > TRAIN_END_D:
-                        # Strictly no access to holdout d > 1913; mark NaN so aggregator fills causally
-                        preds[w_idx, :, step_i] = np.nan
-                        continue
-                    sel = d_all == tgt_d
-                    if not np.any(sel):
-                        continue
-                    p_vals = np.maximum(bst.predict(X_all[sel]), 0.0).astype(np.float32)
-                    preds[w_idx, item_all[sel], step_i] = p_vals
-            del bst
+            # Verify causal feature availability strictly <= TRAIN_END_D
+            if int(d_all.max()) > TRAIN_END_D:
+                raise PermissionError(f"Holdout row leaked into {pq_path}: max d={d_all.max()}")
+
+            step_len = bucket.h_max - bucket.h_min + 1
+            preds = np.zeros((len(WEEKLY_ORIGINS), n_items, step_len), dtype=np.float32)
+
+            for k, o_d in enumerate(RETRAIN_ORIGINS):
+                tr_mask = d_all <= o_d
+                n_tr = int(np.sum(tr_mask))
+                dtrain = lgb.Dataset(
+                    X_all[tr_mask],
+                    label=y_all[tr_mask],
+                    feature_name=list(FEATURE_COLS),
+                    categorical_feature=CAT_IDX,
+                    free_raw_data=True,
+                )
+                bst = lgb.train(params, dtrain, num_boost_round=num_rounds)
+                del dtrain
+                gc.collect()
+                train_counts.append({"origin_d": int(o_d), "train_rows": n_tr})
+
+                # Score the 4 weekly origins belonging to this monthly retrain cycle
+                for w_off in range(4):
+                    w_idx = k * 4 + w_off
+                    r_origin = WEEKLY_ORIGINS[w_idx]
+                    for step_i, h in enumerate(range(bucket.h_min, bucket.h_max + 1)):
+                        tgt_d = r_origin + h
+                        assert_valid_horizon_routing(r_origin, tgt_d, bucket)
+                        if tgt_d > TRAIN_END_D:
+                            # Strictly no access to holdout d > 1913; mark NaN so aggregator fills causally
+                            preds[w_idx, :, step_i] = np.nan
+                            continue
+                        sel = d_all == tgt_d
+                        if not np.any(sel):
+                            continue
+                        p_vals = np.maximum(bst.predict(X_all[sel]), 0.0).astype(np.float32)
+                        preds[w_idx, item_all[sel], step_i] = p_vals
+                del bst
+                gc.collect()
+                logger.info("Finished %s %s origin O_%d=%d (train_rows=%d)", store_id, bucket.name, k, o_d, n_tr)
+
+            del X_all, y_all, d_all, item_all
             gc.collect()
-            logger.info("Finished %s %s origin O_%d=%d (train_rows=%d)", store_id, bucket.name, k, o_d, n_tr)
 
-        del X_all, y_all, d_all, item_all
-        gc.collect()
-
-        tmp = out_path.with_name(f"{out_path.stem}.tmp.npy")
-        with open(tmp, "wb") as fh:
-            np.save(fh, preds)
-        tmp.replace(out_path)
-        mon.set_work_counts(processed_rows=int(preds.size), output_bytes=out_path.stat().st_size)
-
-    meta_path = out_dir / f"meta_{store_id}_{bucket.name}.json"
-    meta_path.write_text(
-        json.dumps(
+            tmp = out_path.with_name(f"{out_path.stem}.tmp.npy")
+            with open(tmp, "wb") as fh:
+                np.save(fh, preds)
+            tmp.replace(out_path)
+            shard_bytes = out_path.stat().st_size
+            mon.set_work_counts(processed_rows=int(preds.size), output_bytes=shard_bytes)
+        status = "complete"
+    except KeyboardInterrupt:
+        status = "interrupted"
+        err_msg = "Worker interrupted by signal."
+        raise
+    except BaseException as exc:
+        status = "failed"
+        err_msg = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        snap_end = take_system_snapshot(out_dir)
+        rm = mon.metrics.to_dict() if "mon" in locals() else None
+        atomic_write_json(
+            meta_path,
             {
                 "store_id": store_id,
                 "bucket": bucket.name,
+                "status": status,
+                "started_at_utc": started_utc,
+                "completed_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "shard_bytes": shard_bytes,
+                "disk_free_end_gb": snap_end.disk_free_gb,
+                "available_ram_end_gb": snap_end.available_ram_gb,
                 "train_counts": train_counts,
-                "resource_metrics": mon.metrics.to_dict(),
+                "resource_metrics": rm,
+                "error": err_msg,
             },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+        )
 
 
 def _assemble_and_build_baselines(cfg, out_dir: Path, logger) -> dict[str, Any]:

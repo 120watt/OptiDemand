@@ -14,6 +14,7 @@ Separates forecast quality, policy structure ((R,S) vs (R,s,S)), safety-stock me
 from __future__ import annotations
 
 import json
+import math
 import time
 from typing import Any
 
@@ -177,7 +178,7 @@ def _exact_shapley_3(v: dict[tuple[int, int, int], float], names: tuple[str, str
             acc += w * (v[tuple(s_with)] - v[s_bits])
         phi[p_name] = round(acc, 2)
     phi_sum = round(sum(phi.values()), 2)
-    if abs(phi_sum - total) > 0.05:
+    if not math.isfinite(phi_sum) or not math.isfinite(total) or abs(phi_sum - total) > 0.05:
         raise ValueError(f"Shapley efficiency check failed: {phi_sum} != {total}")
     return {
         "players": list(names),

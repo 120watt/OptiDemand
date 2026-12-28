@@ -141,3 +141,128 @@ def test_shapley_synthetic_symmetry_null_and_efficiency():
     assert res["shapley_values_dollars"]["B"] == 12.5
     assert res["shapley_values_dollars"]["Null"] == 0.0
     assert res["shapley_sum_dollars"] == 25.0
+
+
+def test_capacity_adjusted_expected_shortage_matches_without_order():
+    client = TestClient(app)
+    sp_cap = client.post("/api/sku-plan", json={
+        "store_id": "CA_1",
+        "item_id": "FOODS_3_090",
+        "current_inventory": 25.0,
+        "outstanding_orders": 0.0,
+        "max_storage_capacity": 25.0,
+    })
+    assert sp_cap.status_code == 200
+    pc = sp_cap.json()["plan"]
+    assert pc["capacity_clamped"] is True
+    assert pc["recommended_order_qty"] == 0.0
+    assert pc["expected_shortage_after_order"] == pc["expected_shortage_without_order"]
+    assert pc["expected_shortage_after_order"] > pc["expected_shortage_after_order_pre_cap"]
+    assert pc["shortage_prob_after_order"] == pc["shortage_prob_without_order"]
+
+
+def test_asymmetric_multiplicative_calibration_scales_are_independent():
+    import importlib.util
+
+    import numpy as np
+
+    spec = importlib.util.spec_from_file_location("ltd_cal_asym", Path("scripts/run_phase6e_ltd_calibration.py"))
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    p10 = np.array([6.0])
+    p50 = np.array([10.0])
+    p90 = np.array([14.0])
+    p95 = np.array([16.0])
+    lo, mid, hi, p95_out, cross = mod.apply_asymmetric_mult_calibration(
+        p10, p50, p90, p95, mult_lo_10=1.25, mult_hi_90=2.0, mult_hi_95=3.0,
+    )
+    assert cross == 0
+    assert np.isclose(lo[0], 10.0 - 4.0 * 1.25)   # 5.0 (uses mult_lo_10 ONLY)
+    assert np.isclose(mid[0], 10.0)
+    assert np.isclose(hi[0], 10.0 + 4.0 * 2.0)    # 18.0 (uses mult_hi_90 ONLY)
+    assert np.isclose(p95_out[0], 10.0 + 6.0 * 3.0)  # 28.0 (uses mult_hi_95 ONLY)
+
+
+def test_seven_origin_quantile_fallback_selection():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ltd_cal_qsel", Path("scripts/run_phase6e_ltd_calibration.py"))
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    # Case 1: None attains 90% across all 7 origins -> MUST pick closest attainable max (NOT silently Q90!)
+    low_grid = [
+        {"q_lo": 0.10, "q_hi": 0.90, "n_origins": 7, "cal_cov_hi": 0.81},
+        {"q_lo": 0.065, "q_hi": 0.935, "n_origins": 7, "cal_cov_hi": 0.84},
+        {"q_lo": 0.035, "q_hi": 0.965, "n_origins": 7, "cal_cov_hi": 0.87},
+    ]
+    picked_fb = mod.select_empirical_quantile_level(low_grid, target_hi=0.90)
+    assert picked_fb["q_hi"] == 0.965
+
+    # Case 2: Multiple qualify -> MUST pick narrowest qualifying row
+    qual_grid = [
+        {"q_lo": 0.10, "q_hi": 0.90, "n_origins": 7, "cal_cov_hi": 0.88},
+        {"q_lo": 0.065, "q_hi": 0.935, "n_origins": 7, "cal_cov_hi": 0.91},
+        {"q_lo": 0.035, "q_hi": 0.965, "n_origins": 7, "cal_cov_hi": 0.95},
+    ]
+    picked_q = mod.select_empirical_quantile_level(qual_grid, target_hi=0.90)
+    assert picked_q["q_hi"] == 0.935
+
+
+def test_shapley_value_error_guards_hold_under_python_O():
+    import subprocess
+    import sys
+
+    code = (
+        "import importlib.util; from pathlib import Path; "
+        "s=importlib.util.spec_from_file_location('a', Path('scripts/run_phase6d_attribution.py')); "
+        "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+        "raised=False\n"
+        "try: m._exact_shapley_3({(0,0,0):0.0}, ('A','B','C'))\n"
+        "except ValueError: raised=True\n"
+        "assert raised, 'expected ValueError on incomplete cube'\n"
+        "raised2=False\n"
+        "try: m._exact_shapley_3({(0,0,0):0.0,(1,0,0):1.0,(0,1,0):1.0,(0,0,1):1.0,(1,1,0):1.0,(1,0,1):1.0,(0,1,1):1.0,(1,1,1):float('nan')}, ('A','B','C'))\n"
+        "except ValueError: raised2=True\n"
+        "assert raised2, 'expected ValueError on NaN efficiency failure'\n"
+        "print('OK_PY_O')"
+    )
+    proc = subprocess.run([sys.executable, "-O", "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    assert "OK_PY_O" in proc.stdout
+
+
+def test_worker_admission_and_atomic_write(tmp_path: Path):
+    from optidemand.utils.resources import (
+        SystemSnapshot,
+        atomic_write_json,
+        check_worker_admission,
+        estimate_worker_rss_gb,
+    )
+
+    est_gb, prov = estimate_worker_rss_gb([6000.0, 6332.0], safety_factor=1.10)
+    assert "max_historical_peak_mb=6332.0" in prov
+    assert abs(est_gb - 6.8) < 0.05
+
+    est_fb, prov_fb = estimate_worker_rss_gb([], fallback_gb=5.0, safety_factor=1.10)
+    assert "fallback_estimate_gb" in prov_fb and est_fb == 5.5
+
+    low_ram = SystemSnapshot(23.1, 4.0, 82.7, 70.0, 200.0, 10.0, 200.0, 12, 24)
+    d1 = check_worker_admission(tmp_path, estimated_worker_rss_gb=6.8, os_headroom_gb=1.5, min_free_disk_gb=5.0, snapshot=low_ram)
+    assert d1.admitted is False and d1.status == "insufficient_ram"
+
+    low_disk = SystemSnapshot(23.1, 14.0, 39.0, 2.0, 200.0, 10.0, 200.0, 12, 24)
+    d2 = check_worker_admission(tmp_path, estimated_worker_rss_gb=6.8, os_headroom_gb=1.5, min_free_disk_gb=5.0, snapshot=low_disk)
+    assert d2.admitted is False and d2.status == "insufficient_disk"
+
+    ok = SystemSnapshot(23.1, 12.0, 48.0, 70.0, 200.0, 10.0, 200.0, 12, 24)
+    d3 = check_worker_admission(tmp_path, estimated_worker_rss_gb=6.8, os_headroom_gb=1.5, min_free_disk_gb=5.0, snapshot=ok)
+    assert d3.admitted is True and d3.status == "admitted"
+
+    target = tmp_path / "telemetry.json"
+    atomic_write_json(target, {"status": "complete", "peak_rss_mb": 1234.5})
+    assert json.loads(target.read_text(encoding="utf-8"))["status"] == "complete"
+    assert not list(tmp_path.glob("*.tmp"))

@@ -42,7 +42,13 @@ from optidemand.inventory.policies import (
 )
 from optidemand.inventory.simulator import simulate_panel_vectorized
 from optidemand.utils.logging_config import configure_logging
-from optidemand.utils.resources import ResourceMonitor, take_system_snapshot
+from optidemand.utils.resources import (
+    ResourceMonitor,
+    atomic_write_json,
+    estimate_worker_rss_gb,
+    take_system_snapshot,
+    wait_for_worker_admission,
+)
 
 ALL_STORES: tuple[str, ...] = ("CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3")
 RETRAIN_ORIGINS: tuple[int, ...] = (1745, 1773, 1801, 1829, 1857, 1885)
@@ -321,6 +327,11 @@ def main() -> None:
     mode_grp = parser.add_mutually_exclusive_group()
     mode_grp.add_argument("--run", action="store_true", help="Execute full 10-store 112d study (resumable).")
     mode_grp.add_argument("--check-only", action="store_true", help="Assess feasibility and save status JSON.")
+    parser.add_argument("--os-headroom-gb", type=float, default=1.5, help="Required OS RAM headroom above estimated worker peak RSS.")
+    parser.add_argument("--min-free-disk-gb", type=float, default=5.0, help="Minimum free disk required before launching workers.")
+    parser.add_argument("--max-wait-sec", type=float, default=0.0, help="Seconds to wait cooperatively for resources before pausing safely.")
+    parser.add_argument("--admission-poll-sec", type=float, default=10.0, help="Polling interval while waiting for resource headroom.")
+    parser.add_argument("--rss-safety-factor", type=float, default=1.10, help="Multiplier applied to max historical worker peak RSS.")
     args = parser.parse_args()
 
     cfg = load_data_config()
@@ -429,22 +440,69 @@ def main() -> None:
             "blocker": blocker,
         })
 
+    # Pre-seed historical peak RSS measurements from genuine existing meta_*.json sidecars
+    existing_peaks_mb: list[float] = []
+    for sid in ALL_STORES:
+        for b in HORIZON_BUCKETS:
+            mp = roll_dir / f"meta_{sid}_{b.name}.json"
+            if mp.exists():
+                try:
+                    mj = json.loads(mp.read_text(encoding="utf-8"))
+                    rm = mj.get("resource_metrics") or {}
+                    pk = rm.get("process_rss_peak_mb")
+                    if pk is not None and float(pk) > 0.0:
+                        existing_peaks_mb.append(float(pk))
+                except Exception:
+                    pass
+    shard_rss_list: list[float] = list(existing_peaks_mb)
+
     _write_progress("starting", "init", len(valid_eval_stores))
     with ResourceMonitor("phase6d_full30k_112d", sample_interval_sec=2.0) as mon:
         for sid, bname in missing_shards:
-            # Guard system memory before launching each isolated worker
-            sn_pre = take_system_snapshot(cfg.root)
-            if sn_pre.available_ram_gb < 1.8:
-                gc.collect()
-                time.sleep(5.0)
-                sn_pre = take_system_snapshot(cfg.root)
-            if sn_pre.available_ram_gb < 1.5:
-                msg = f"Paused safely before {sid} {bname}: available RAM {sn_pre.available_ram_gb:.2f} GB < 1.50 GB safety floor."
+            est_worker_gb, est_prov_live = estimate_worker_rss_gb(
+                shard_rss_list,
+                fallback_gb=est_peak_rss_mb / 1024.0,
+                safety_factor=args.rss_safety_factor,
+            )
+
+            def _on_wait(dec, remaining, _sid=sid, _b=bname):
+                _write_progress(
+                    "waiting_resources",
+                    f"{_sid}_{_b}",
+                    len(valid_eval_stores),
+                    status="waiting_resources",
+                    blocker=f"{dec.reason} (waiting up to {remaining:.0f}s more)",
+                )
+
+            gc.collect()
+            adm = wait_for_worker_admission(
+                cfg.root,
+                estimated_worker_rss_gb=est_worker_gb,
+                os_headroom_gb=args.os_headroom_gb,
+                min_free_disk_gb=args.min_free_disk_gb,
+                max_wait_sec=args.max_wait_sec,
+                poll_interval_sec=args.admission_poll_sec,
+                on_wait=_on_wait,
+            )
+            if not adm.admitted:
+                msg = (
+                    f"Paused safely before {sid} {bname} ({adm.status}): {adm.reason} "
+                    f"[estimate source: {est_prov_live}]"
+                )
                 logger.warning(msg)
-                _write_progress("paused_low_ram", f"{sid}_{bname}", len(valid_eval_stores), status="paused_low_ram", blocker=msg)
+                _write_progress(
+                    "paused_insufficient_resources",
+                    f"{sid}_{bname}",
+                    len(valid_eval_stores),
+                    status="paused_insufficient_resources",
+                    blocker=msg,
+                )
                 raise SystemExit(2)
 
-            logger.info("Building missing shard %s %s (%d/%d done, RAM free %.2f GB) ...", sid, bname, completed_shards_now, total_shards, sn_pre.available_ram_gb)
+            logger.info(
+                "Building missing shard %s %s (%d/%d done; %s; est=%.2f GB [%s]) ...",
+                sid, bname, completed_shards_now, total_shards, adm.reason, est_worker_gb, est_prov_live,
+            )
             _write_progress("forecast_shard", f"{sid}_{bname}", len(valid_eval_stores))
             ts = time.perf_counter()
             rc = subprocess.call([sys.executable, str(worker_script), "--worker", "--store", sid, "--bucket", bname])
@@ -516,7 +574,7 @@ def main() -> None:
         "lgbm_rs_minus_snaive7_rs": _paired_block_ci(daily_3["lgbm_rs_block"], daily_3["snaive7_rs"]),
     }
 
-    # Collect per-shard resource stats across ALL 30 meta_*.json files
+    # Collect per-shard resource stats across ALL 30 meta_*.json files (preserve None for missing historical fields)
     all_shard_stats = []
     for sid in ALL_STORES:
         for b in HORIZON_BUCKETS:
@@ -524,15 +582,24 @@ def main() -> None:
             if mp.exists():
                 try:
                     mj = json.loads(mp.read_text(encoding="utf-8"))
-                    rm = mj["resource_metrics"]
+                    rm = mj.get("resource_metrics") or {}
+                    if not rm:
+                        continue
                     all_shard_stats.append({
-                        "store_id": sid, "bucket": b.name,
-                        "duration_sec": rm["duration_sec"],
-                        "peak_rss_mb": rm["process_rss_peak_mb"],
-                        "output_bytes": rm["output_bytes"],
+                        "store_id": sid,
+                        "bucket": b.name,
+                        "status": mj.get("status", "complete"),
+                        "duration_sec": rm.get("duration_sec"),
+                        "peak_rss_mb": rm.get("process_rss_peak_mb"),
+                        "available_ram_min_gb": rm.get("available_ram_min_gb"),
+                        "cpu_avg_percent": rm.get("cpu_avg_percent"),
+                        "cpu_peak_percent": rm.get("cpu_peak_percent"),
+                        "disk_free_end_gb": mj.get("disk_free_end_gb"),
+                        "output_bytes": rm.get("output_bytes"),
                     })
                 except Exception:
                     pass
+    _ = atomic_write_json  # exported helper reused for checkpoint writes
 
     # Strip large daily arrays from final top-level per_store summary while keeping store checkpoints intact
     per_store_compact = {

@@ -59,6 +59,39 @@ def _enforce_non_crossing(p10: np.ndarray, p50: np.ndarray, p90: np.ndarray, p95
     return p10, c50, c90, c95, cross
 
 
+def apply_asymmetric_mult_calibration(
+    p10: np.ndarray,
+    p50: np.ndarray,
+    p90: np.ndarray,
+    p95: np.ndarray,
+    mult_lo_10: float,
+    mult_hi_90: float,
+    mult_hi_95: float,
+    min_half_width: float = 0.25,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]:
+    """Scale lower P10, upper P90, and upper P95 wings independently around P50."""
+    half_lo = np.maximum(p50 - p10, min_half_width)
+    half_hi = np.maximum(p90 - p50, min_half_width)
+    half_95 = np.maximum(p95 - p50, min_half_width)
+    return _enforce_non_crossing(
+        np.maximum(p50 - half_lo * float(mult_lo_10), 0.0),
+        np.asarray(p50, dtype=np.float64).copy(),
+        np.maximum(p50 + half_hi * float(mult_hi_90), 0.0),
+        np.maximum(p50 + half_95 * float(mult_hi_95), 0.0),
+    )
+
+
+def select_empirical_quantile_level(
+    cal_grid_rows: list[dict[str, Any]],
+    target_hi: float = 0.90,
+) -> dict[str, Any]:
+    """Select smallest grid row meeting ``target_hi``, else closest attainable maximum."""
+    if not cal_grid_rows:
+        raise ValueError("cal_grid_rows must not be empty.")
+    qualifying = [row for row in cal_grid_rows if row["cal_cov_hi"] >= target_hi]
+    return qualifying[0] if qualifying else max(cal_grid_rows, key=lambda r: r["cal_cov_hi"])
+
+
 def _pinball(y: np.ndarray, q_pred: np.ndarray, alpha: float) -> float:
     err = y - q_pred
     return float(np.mean(np.maximum(alpha * err, (alpha - 1.0) * err)))
@@ -259,8 +292,7 @@ def main() -> None:
             "cal_cov_10_90": round(float(np.mean(cov_1090_all)), 5),
             "cal_cov_hi": round(float(np.mean(cov_hi_all)), 5),
         })
-    qualifying = [row for row in cal_grid_rows if row["cal_cov_hi"] >= 0.90]
-    chosen_qrow = qualifying[0] if qualifying else max(cal_grid_rows, key=lambda r: r["cal_cov_hi"])
+    chosen_qrow = select_empirical_quantile_level(cal_grid_rows, target_hi=0.90)
     best_q_lo = chosen_qrow["q_lo"]
     best_q_hi = chosen_qrow["q_hi"]
 
@@ -297,14 +329,8 @@ def main() -> None:
     )
 
     # 5. Separate lower/upper multiplicative conformal scaling around P50 (independent P95!)
-    half_lo_f4 = np.maximum(b_p50 - b_p10, 0.25)
-    half_hi_f4 = np.maximum(b_p90 - b_p50, 0.25)
-    half_95_f4 = np.maximum(b_p95 - b_p50, 0.25)
-    cm_p10, cm_p50, cm_p90, cm_p95, cm_cross = _enforce_non_crossing(
-        np.maximum(b_p50 - half_lo_f4 * mult_lo_10, 0.0),
-        b_p50.copy(),
-        np.maximum(b_p50 + half_hi_f4 * mult_hi_90, 0.0),
-        np.maximum(b_p50 + half_95_f4 * mult_hi_95, 0.0),
+    cm_p10, cm_p50, cm_p90, cm_p95, cm_cross = apply_asymmetric_mult_calibration(
+        b_p10, b_p50, b_p90, b_p95, mult_lo_10, mult_hi_90, mult_hi_95,
     )
 
     # 6. Pre-Fold-4 Quantile-Level Recalibrated Block Bootstrap across ALL 7 origins
