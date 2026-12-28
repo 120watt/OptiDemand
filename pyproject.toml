@@ -39,6 +39,12 @@ api = [
     "uvicorn[standard]>=0.32",
     "pydantic>=2.9",
     "pydantic-settings>=2.5",
+    "python-multipart>=0.0.12",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+]
+postgres = [
+    "psycopg[binary]>=3.2",
 ]
 dev = [
     "pytest>=8.3",
@@ -65,3 +71,6 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "B", "UP"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/optidemand/api/routers/*.py" = ["B008"]

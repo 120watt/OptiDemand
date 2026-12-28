@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "required_columns": [
+    "date",
+    "store_id",
+    "item_id",
+    "units_sold"
+  ],
+  "optional_columns": [
+    "unit_price",
+    "promo_flag",
+    "holiday_flag",
+    "category",
+    "region"
+  ],
+  "column_types": {
+    "date": "ISO-8601 date string (YYYY-MM-DD)",
+    "store_id": "string identifier",
+    "item_id": "string identifier",
+    "units_sold": "non-negative numeric demand/sales quantity",
+    "unit_price": "optional positive retail selling price (proxy only \u2014 NOT wholesale cost)",
+    "promo_flag": "optional binary 0/1 indicator known at forecast origin",
+    "holiday_flag": "optional binary 0/1 indicator known at forecast origin",
+    "category": "optional grouping label",
+    "region": "optional store region label"
+  },
+  "default_column_mapping": {
+    "date": "date",
+    "store_id": "store_id",
+    "item_id": "item_id",
+    "quantity": "units_sold",
+    "price": "unit_price",
+    "promo": "promo_flag",
+    "holiday": "holiday_flag",
+    "category": "category"
+  },
+  "missing_date_policy": "Dates absent inside a series observed span are tracked as missing_calendar_dates, NEVER silently treated as confirmed zero sales or stockouts.",
+  "sample_rows": 1918,
+  "sample_series": 12,
+  "sample_days": 160,
+  "note": "Synthetic non-M5 sample dataset using independent identifiers (STORE_NORTH/SOUTH, ACME_SKU_001..006) for API testing and schema reference."
+}
