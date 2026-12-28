@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "required_columns": [
     "date",
     "store_id",
@@ -15,14 +15,14 @@
   ],
   "column_types": {
     "date": "ISO-8601 date string (YYYY-MM-DD)",
-    "store_id": "string identifier",
-    "item_id": "string identifier",
-    "units_sold": "non-negative numeric demand/sales quantity",
-    "unit_price": "optional positive retail selling price (proxy only \u2014 NOT wholesale cost)",
-    "promo_flag": "optional binary 0/1 indicator known at forecast origin",
-    "holiday_flag": "optional binary 0/1 indicator known at forecast origin",
-    "category": "optional grouping label",
-    "region": "optional store region label"
+    "store_id": "string identifier (store-scoped composite key with item_id)",
+    "item_id": "string identifier (may repeat across stores)",
+    "units_sold": "non-negative finite numeric demand/sales quantity",
+    "unit_price": "optional positive finite retail selling price (cost proxy only via assumed_gross_margin — NOT wholesale cost)",
+    "promo_flag": "optional binary 0/1 indicator stored for EDA & causal feature tables",
+    "holiday_flag": "optional binary 0/1 indicator stored for EDA & causal feature tables",
+    "category": "optional grouping label (defaults to 'GENERAL' when absent or excluded)",
+    "region": "optional store region label (defaults to 'UNKNOWN' when absent or excluded)"
   },
   "default_column_mapping": {
     "date": "date",
@@ -32,9 +32,26 @@
     "price": "unit_price",
     "promo": "promo_flag",
     "holiday": "holiday_flag",
-    "category": "category"
+    "category": "category",
+    "region": "region"
   },
-  "missing_date_policy": "Dates absent inside a series observed span are tracked as missing_calendar_dates, NEVER silently treated as confirmed zero sales or stockouts.",
+  "auto_detect_aliases": {
+    "price": ["unit_price", "price"],
+    "promo": ["promo_flag", "promo"],
+    "holiday": ["holiday_flag", "holiday"],
+    "category": ["category"],
+    "region": ["region"]
+  },
+  "intentional_exclusion_rule": "Omitted optional keys in column_mapping_json are auto-detected from canonical names/aliases above. Pass explicit null (e.g. {\"price\": null}) to intentionally exclude a column present in the file.",
+  "forecast_model_usage_disclosure": {
+    "lgbm_tweedie_features_used": [
+      "lag_1", "lag_7", "lag_14", "rmean_7", "rmean_28", "rstd_28",
+      "zero_prop_28", "dow", "is_weekend", "horizon_step", "group_code (store_id|category)"
+    ],
+    "preserved_but_not_consumed_by_custom_lgbm": ["promo", "holiday", "price", "region"],
+    "note": "promo, holiday, price, and region are validated, preserved in canonical Parquet, surfaced in EDA and causal feature tables, and price feeds inventory unit-cost proxies via assumed_gross_margin. They are NOT fed into custom lgbm_tweedie because future covariates are not collected on upload."
+  },
+  "missing_date_policy": "Dates absent inside a series observed span are tracked as missing_calendar_dates_in_span, masked False in forecasting panels, and NEVER silently treated as confirmed zero sales or stockouts.",
   "sample_rows": 1918,
   "sample_series": 12,
   "sample_days": 160,

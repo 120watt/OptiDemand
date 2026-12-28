@@ -27,7 +27,7 @@ from optidemand.api.schemas.forecasting import (
 from optidemand.api.security import resolve_owner, validate_safe_id
 from optidemand.api.services.forecasting import (
     load_custom_panel,
-    load_or_fallback_forecast,
+    load_forecast_with_metadata,
     run_custom_backtest,
     train_and_evaluate_custom_models,
 )
@@ -182,6 +182,8 @@ def get_dataset_forecasts(
     version: int | None = Query(None, ge=1),
     model_name: str | None = Query(None),
     horizon_days: int = Query(14, ge=1, le=28),
+    strict_model: bool = Query(False, description="When true, return HTTP 422 instead of falling back if model_name is unavailable."),
+    strict_horizon: bool = Query(False, description="When true, return HTTP 422 if horizon_days exceeds trained_horizon_days."),
     store_id: str | None = Query(None),
     item_id: str | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
@@ -197,11 +199,24 @@ def get_dataset_forecasts(
     vdir = storage.dataset_version_dir(owner_id, ds_id, ver.version)
     models_dir = resolve_published_models_dir(storage, exp_repo, owner_id, ds_id, ver.version, model_name, vdir / "models")
     panel = load_custom_panel(storage.resolve_safe(ver.parquet_relpath))
-    preds, used_model, fallback = load_or_fallback_forecast(panel, models_dir, model_name, horizon_days)
+    fc_res = load_forecast_with_metadata(
+        panel, models_dir, model_name, horizon_days, strict_model=strict_model, strict_horizon=strict_horizon
+    )
 
-    # Pull empirical residual quantiles from registered model if available
-    latest = exp_repo.get_latest_model(owner_id, ds_id, ver.version, model_name=used_model)
+    # Validate explicit store_id / item_id filters exist (avoid silently returning empty list!)
+    if store_id is not None or item_id is not None:
+        mask = np.ones(len(panel.meta_df), dtype=bool)
+        if store_id is not None:
+            mask &= panel.meta_df["store_id"].to_numpy() == store_id
+        if item_id is not None:
+            mask &= panel.meta_df["item_id"].to_numpy() == item_id
+        if not np.any(mask):
+            raise APIError(404, "sku_not_found", f"No matching series for store_id={store_id!r}, item_id={item_id!r}.")
+
+    # Pull empirical residual quantiles ONLY when directly predicted (never calibrate extrapolated tail!)
+    latest = exp_repo.get_latest_model(owner_id, ds_id, ver.version, model_name=fc_res.model_used)
     rq = ((latest.metrics_json or {}).get("calibration") or {}).get("residual_quantiles") if latest else None
+    direct_d = fc_res.directly_predicted_days
 
     rows = []
     for i, r in enumerate(panel.meta_df.itertuples(index=False)):
@@ -209,30 +224,48 @@ def get_dataset_forecasts(
             continue
         if item_id and r.item_id != item_id:
             continue
-        pv = np.round(preds[i, :horizon_days], 3)
+        pv = np.round(fc_res.preds[i, :horizon_days], 3)
         entry: dict[str, Any] = {
             "store_id": str(r.store_id),
             "item_id": str(r.item_id),
             "category": str(r.category),
             "point_forecast": pv.tolist(),
         }
-        if rq:
-            lo = np.round(np.maximum(preds[i, :horizon_days] + float(rq["q10"]), 0.0), 3)
-            hi = np.round(np.maximum(preds[i, :horizon_days] + float(rq["q90"]), lo), 3)
-            entry["p10"] = lo.tolist()
-            entry["p90"] = hi.tolist()
+        if rq and direct_d > 0:
+            lo_list: list[float | None] = []
+            hi_list: list[float | None] = []
+            for h_i in range(horizon_days):
+                if h_i < direct_d:
+                    lo_v = round(max(float(fc_res.preds[i, h_i]) + float(rq["q10"]), 0.0), 3)
+                    hi_v = round(max(float(fc_res.preds[i, h_i]) + float(rq["q90"]), lo_v), 3)
+                    lo_list.append(lo_v)
+                    hi_list.append(hi_v)
+                else:
+                    # Do NOT present extrapolated tail days as independently calibrated intervals!
+                    lo_list.append(None)
+                    hi_list.append(None)
+            entry["p10"] = lo_list
+            entry["p90"] = hi_list
         rows.append(entry)
         if len(rows) >= limit:
             break
 
+    if not rq or direct_d == 0:
+        intervals_src = "unavailable_for_fallback"
+    elif fc_res.extrapolated_days > 0:
+        intervals_src = f"model_validation_residual_quantiles_direct_days_1_to_{direct_d}_only"
+    else:
+        intervals_src = "model_validation_residual_quantiles"
+
+    meta_out = fc_res.as_meta()
+    meta_out["interval_calibration_applicable"] = bool(fc_res.interval_calibration_applicable and rq and direct_d > 0)
     return {
         "dataset_scope": "custom_upload",
         "dataset_id": ds_id,
         "dataset_version": ver.version,
-        "model_used": used_model,
-        "fallback_used": fallback,
+        **meta_out,
         "horizon_days": horizon_days,
-        "intervals_source": "model_validation_residual_quantiles" if rq else "unavailable_for_fallback",
+        "intervals_source": intervals_src,
         "series": rows,
     }
 

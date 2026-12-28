@@ -158,6 +158,11 @@ def inventory_attribution_status(
 def export_result(
     result_id: str,
     fmt: str = Query("json", pattern="^(json|csv)$"),
+    mode: str = Query(
+        "actionable",
+        pattern="^(actionable|diagnostic)$",
+        description="For infeasible optimization CSV exports, 'actionable' returns HTTP 409; pass 'diagnostic' for a clearly labelled non-actionable report.",
+    ),
     owner_id: str = Depends(resolve_owner),
     db: Session = Depends(_get_db),
 ) -> Response:
@@ -166,16 +171,59 @@ def export_result(
     if rec is None:
         raise APIError(404, "result_not_found", f"Result '{rid}' not found.")
 
+    summary = rec.summary_json or {}
+    # Fail-closed guard: legacy or unverified optimization records missing explicit flags are blocked!
+    is_infeasible_opt = rec.result_type == "budget_optimization" and not (
+        summary.get("solution_available") is True and summary.get("actionable_export_allowed") is True
+    )
+
     if fmt == "json":
         return Response(
-            content=json.dumps({"result_id": rec.id, "result_type": rec.result_type, "summary": rec.summary_json}, indent=2),
+            content=json.dumps(
+                {
+                    "result_id": rec.id,
+                    "result_type": rec.result_type,
+                    "export_mode": "DIAGNOSTIC_NOT_ACTIONABLE" if is_infeasible_opt else mode.upper(),
+                    "summary": summary,
+                },
+                indent=2,
+            ),
             media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="{rid}.json"'},
         )
 
+    if is_infeasible_opt and mode == "actionable":
+        raise APIError(
+            409,
+            "optimization_infeasible",
+            "Cannot export actionable order recommendations for an infeasible or unverified optimization result.",
+            {
+                "result_id": rid,
+                "feasibility_status": summary.get("feasibility_status"),
+                "diagnostics": summary.get("diagnostics"),
+                "suggestion": "Retry with ?fmt=csv&mode=diagnostic to download a clearly labelled non-actionable diagnostic CSV.",
+            },
+        )
+
     # Neutralize spreadsheet formula injection on string cells (Review 015 M9) while keeping numbers numeric!
-    summary = rec.summary_json or {}
-    if isinstance(summary.get("recommendations"), list) and summary["recommendations"]:
+    if is_infeasible_opt:
+        diag = summary.get("diagnostics") or {}
+        rows = [
+            {
+                "export_mode": "DIAGNOSTIC_NOT_ACTIONABLE",
+                "result_id": rec.id,
+                "feasibility_status": summary.get("feasibility_status"),
+                "infeasibility_class": diag.get("infeasibility_class"),
+                "solver_status": diag.get("solver_status"),
+                "violated_constraints": "; ".join(str(x) for x in (diag.get("violated_constraints") or [])),
+                "max_attainable_fill_rate_within_limits": diag.get("max_attainable_fill_rate_within_limits"),
+                "min_required_budget_for_requested_fill": diag.get("min_required_budget_for_requested_fill"),
+                "capacity_excess_units": diag.get("capacity_excess_units"),
+                "reason": diag.get("reason") or "",
+                "notes": "; ".join(str(x) for x in (diag.get("moq_case_pack_notes") or [])),
+            }
+        ]
+    elif isinstance(summary.get("recommendations"), list) and summary["recommendations"]:
         rows = summary["recommendations"]
     elif isinstance(summary.get("model_results"), list) and summary["model_results"]:
         rows = [
@@ -198,8 +246,9 @@ def export_result(
     writer.writeheader()
     for row in rows:
         writer.writerow({k: neutralize_csv_cell(v) for k, v in row.items()})
+    fname = f"{rid}_DIAGNOSTIC.csv" if is_infeasible_opt else f"{rid}.csv"
     return Response(
         content=buf.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{rid}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )

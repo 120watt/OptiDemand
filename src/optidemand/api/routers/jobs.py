@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from optidemand.api.db.base import as_utc
@@ -23,6 +24,8 @@ from optidemand.api.schemas.jobs import (
     JobListResponse,
     JobResponse,
     JobSubmitRequest,
+    format_pydantic_validation_errors,
+    validate_typed_job_payload,
 )
 from optidemand.api.security import resolve_owner, validate_safe_id
 
@@ -84,10 +87,28 @@ def submit_job(
         ds_ver = ver.version
 
     # Reject internal/debug payload keys outside test environment (Review 016 H6)
-    if request.app.state.settings.environment.lower() != "test":
+    is_test_env = request.app.state.settings.environment.lower() == "test"
+    if not is_test_env:
         bad_keys = [k for k in body.payload if str(k).startswith("_")]
         if bad_keys:
             raise APIError(422, "forbidden_payload_key", "Internal '_' payload keys are not permitted.")
+
+    # Strict typed nested payload validation (Phase 7G — rejects unknown fields like `min_fill_rate`!)
+    try:
+        validated_payload = validate_typed_job_payload(
+            body.job_type,
+            body.payload,
+            allow_test_debug_keys=is_test_env,
+        )
+    except ValidationError as exc:
+        clean_errs = format_pydantic_validation_errors(exc)
+        first_hint = next((e["hint"] for e in clean_errs if "hint" in e), None)
+        msg = (
+            f"Invalid payload for job_type='{body.job_type}': {first_hint}"
+            if first_hint
+            else f"Invalid payload for job_type='{body.job_type}'. Inspect error.details for accepted fields."
+        )
+        raise APIError(422, "invalid_job_payload", msg, clean_errs) from exc
 
     repo = JobRepository(db)
     job, created = repo.submit_job(
@@ -95,7 +116,7 @@ def submit_job(
         job_type=body.job_type,
         dataset_id=ds_id,
         dataset_version=ds_ver,
-        payload=body.payload,
+        payload=validated_payload,
         idempotency_key=body.idempotency_key,
         max_attempts=body.max_attempts,
     )

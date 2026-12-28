@@ -188,9 +188,10 @@ def _build_direct_lgbm_matrix(
     for origin_t in range(max(t_start, 7), t_end):
         sh = panel.sales_wide[:, :origin_t]
         ah = panel.active_wide[:, :origin_t]
-        lag1 = sh[:, -1]
-        lag7 = sh[:, -7] if origin_t >= 7 else lag1
-        lag14 = sh[:, -14] if origin_t >= 14 else lag7
+        # Preserve missing calendar dates as NaN (NEVER feed gap zeros into LightGBM!)
+        lag1 = np.where(ah[:, -1], sh[:, -1], np.nan)
+        lag7 = np.where(ah[:, -7], sh[:, -7], np.nan) if origin_t >= 7 else lag1
+        lag14 = np.where(ah[:, -14], sh[:, -14], np.nan) if origin_t >= 14 else lag7
         w7_cnt = np.maximum(np.sum(ah[:, -7:], axis=1), 1.0)
         rmean7 = np.sum(np.where(ah[:, -7:], sh[:, -7:], 0.0), axis=1) / w7_cnt
         w28 = min(28, origin_t)
@@ -198,7 +199,11 @@ def _build_direct_lgbm_matrix(
         w28_cnt = np.maximum(np.sum(ah[:, -w28:], axis=1), 1.0)
         rmean28 = np.sum(np.where(ah[:, -w28:], sh[:, -w28:], 0.0), axis=1) / w28_cnt
         with np.errstate(all="ignore"):
-            rstd28 = np.nan_to_num(np.nanstd(w28_s, axis=1), nan=0.0)
+            rstd28 = np.zeros(n_skus, dtype=np.float64)
+            cnt_fin = np.sum(np.isfinite(w28_s), axis=1)
+            has_fin = cnt_fin >= 2
+            if np.any(has_fin):
+                rstd28[has_fin] = np.nan_to_num(np.nanstd(w28_s[has_fin], axis=1), nan=0.0)
         zero_p = 1.0 - (np.sum(np.where(ah[:, -w28:], (sh[:, -w28:] > 0).astype(np.float64), 0.0), axis=1) / w28_cnt)
 
         for h in range(1, horizon + 1):
@@ -236,9 +241,10 @@ def _predict_lgbm_origin(
     dates_dt = pd.to_datetime(panel.dates)
     sh = panel.sales_wide[:, :origin_t]
     ah = panel.active_wide[:, :origin_t]
-    lag1 = sh[:, -1]
-    lag7 = sh[:, -7] if origin_t >= 7 else lag1
-    lag14 = sh[:, -14] if origin_t >= 14 else lag7
+    # Identical missing-date NaN lag masking at inference for strict train/serve feature parity!
+    lag1 = np.where(ah[:, -1], sh[:, -1], np.nan)
+    lag7 = np.where(ah[:, -7], sh[:, -7], np.nan) if origin_t >= 7 else lag1
+    lag14 = np.where(ah[:, -14], sh[:, -14], np.nan) if origin_t >= 14 else lag7
     w7_cnt = np.maximum(np.sum(ah[:, -7:], axis=1), 1.0)
     rmean7 = np.sum(np.where(ah[:, -7:], sh[:, -7:], 0.0), axis=1) / w7_cnt
     w28 = min(28, origin_t)
@@ -246,7 +252,11 @@ def _predict_lgbm_origin(
     w28_cnt = np.maximum(np.sum(ah[:, -w28:], axis=1), 1.0)
     rmean28 = np.sum(np.where(ah[:, -w28:], sh[:, -w28:], 0.0), axis=1) / w28_cnt
     with np.errstate(all="ignore"):
-        rstd28 = np.nan_to_num(np.nanstd(w28_s, axis=1), nan=0.0)
+        rstd28 = np.zeros(n_skus, dtype=np.float64)
+        cnt_fin = np.sum(np.isfinite(w28_s), axis=1)
+        has_fin = cnt_fin >= 2
+        if np.any(has_fin):
+            rstd28[has_fin] = np.nan_to_num(np.nanstd(w28_s[has_fin], axis=1), nan=0.0)
     zero_p = 1.0 - (np.sum(np.where(ah[:, -w28:], (sh[:, -w28:] > 0).astype(np.float64), 0.0), axis=1) / w28_cnt)
 
     last_dt = dates_dt[-1]
@@ -298,15 +308,14 @@ def train_and_evaluate_custom_models(
     panel = load_custom_panel(parquet_path)
     n_skus, t_len = panel.sales_wide.shape
     val_days = min(int(validation_days), max(t_len // 3, 1))
-    origin_t = t_len - val_days
+    eval_h = min(int(horizon_days), val_days)
+    # Align validation window strictly to the FINAL `eval_h` days so simulate_custom_inventory(..., eval_days=eval_h) matches!
+    origin_t = t_len - eval_h
     if origin_t < 1:
         raise ValueError("Dataset must contain at least 2 distinct calendar days for chronological evaluation.")
 
-    y_val = panel.sales_wide[:, origin_t:t_len]
-    m_val = panel.active_wide[:, origin_t:t_len]
-    eval_h = min(int(horizon_days), val_days)
-    y_eval = y_val[:, :eval_h]
-    m_eval = m_val[:, :eval_h]
+    y_eval = panel.sales_wide[:, origin_t:t_len]
+    m_eval = panel.active_wide[:, origin_t:t_len]
 
     model_results: list[dict[str, Any]] = []
     forecasts_saved: dict[str, str] = {}
@@ -375,6 +384,14 @@ def train_and_evaluate_custom_models(
         # Evaluate strictly on observed (non-missing-calendar-date!) validation cells
         yt_flat = y_eval[m_eval]
         yp_flat = val_pred[m_eval]
+        if yt_flat.size == 0:
+            model_results.append({
+                "model_name": mname,
+                "status": "skipped_empty_validation",
+                "reason": "Selected validation window contains zero observed (non-missing) demand rows.",
+                "metrics": None,
+            })
+            continue
         pts = compute_point_metrics(yt_flat, yp_flat)
 
         # Residual-based prediction intervals (empirical quantiles of signed validation residuals)
@@ -406,7 +423,20 @@ def train_and_evaluate_custom_models(
         _save_npy_atomic(fut_path, fut_pred.astype(np.float32))
         val_path = models_dir / f"val_pred_{mname}.npy"
         _save_npy_atomic(val_path, val_pred.astype(np.float32))
-        # Persist exact date alignment metadata so historical simulation never uses mismatched fortnights (Review 017 H)
+        # Persist exact date alignment metadata & future horizon metadata (Review 017 H / Phase 7G)
+        (models_dir / f"forecast_{mname}_meta.json").write_text(
+            _json.dumps(
+                {
+                    "model_name": mname,
+                    "n_skus": int(n_skus),
+                    "origin_date": panel.dates[t_len - 1],
+                    "trained_horizon_days": int(fut_pred.shape[1]),
+                    "validation_days": int(eval_h),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
         (models_dir / f"val_pred_{mname}_meta.json").write_text(
             _json.dumps(
                 {
@@ -447,14 +477,27 @@ def train_and_evaluate_custom_models(
     ranked = sorted(trained, key=lambda r: r["metrics"]["rmse"])
     best_model = ranked[0]["model_name"] if ranked else None
 
+    from optidemand.api.services.ingestion import FORECAST_FEATURE_USAGE_DISCLOSURE
+
     return {
         "dataset_scope": "custom_upload",
         "n_skus": n_skus,
         "total_calendar_days": t_len,
         "train_origin_day_index": origin_t,
+        "train_origin_date": panel.dates[origin_t - 1],
+        "forecast_origin_date": panel.dates[t_len - 1],
+        "requested_validation_days": int(validation_days),
         "validation_days": eval_h,
+        "validation_days_note": (
+            f"Validation window capped to {eval_h}d (min of horizon_days={horizon_days}, validation_days={validation_days}, and available history)."
+            if eval_h != int(validation_days)
+            else None
+        ),
         "horizon_days": horizon_days,
+        "ranking_criterion": "rmse",
+        "ranking_note": "best_model_by_rmse minimizes validation RMSE; lowest simulated inventory cost or WMAPE may differ.",
         "best_model_by_rmse": best_model,
+        "feature_usage_disclosure": FORECAST_FEATURE_USAGE_DISCLOSURE,
         "model_results": model_results,
         "artifacts": artifacts_to_register,
         "forecasts_saved": forecasts_saved,
@@ -503,36 +546,188 @@ def run_custom_backtest(
     }
 
 
+@dataclass(frozen=True)
+class ForecastLoadResult:
+    """Explicit forecast provenance and horizon-integrity metadata (Phase 7G)."""
+
+    preds: np.ndarray
+    model_requested: str | None
+    model_used: str
+    trained_horizon_days: int | None
+    requested_horizon_days: int
+    directly_predicted_days: int
+    extrapolated_days: int
+    extension_method: str
+    fallback_used: bool
+    fallback_reason: str | None
+    forecast_provenance: str
+    interval_calibration_applicable: bool
+    origin_date: str | None
+
+    def as_meta(self) -> dict[str, Any]:
+        return {
+            "model_requested": self.model_requested,
+            "model_used": self.model_used,
+            "trained_horizon_days": self.trained_horizon_days,
+            "requested_horizon_days": self.requested_horizon_days,
+            "directly_predicted_days": self.directly_predicted_days,
+            "extrapolated_days": self.extrapolated_days,
+            "extension_method": self.extension_method,
+            "fallback_used": self.fallback_used,
+            "fallback_reason": self.fallback_reason,
+            "forecast_provenance": self.forecast_provenance,
+            "interval_calibration_applicable": self.interval_calibration_applicable,
+            "forecast_origin_date": self.origin_date,
+        }
+
+
+def load_forecast_with_metadata(
+    panel: CustomPanel,
+    models_dir: Path,
+    requested_model: str | None,
+    horizon_days: int,
+    *,
+    strict_model: bool = False,
+    strict_horizon: bool = False,
+) -> ForecastLoadResult:
+    """Load saved custom forecast with strict, transparent horizon integrity (NO pickle!).
+
+    Never silently repeats forecast tails with `fallback_used=False`.
+    When `requested_horizon_days > trained_horizon_days`:
+      - `strict_horizon=True`: raises HTTP 422 `horizon_not_trained`.
+      - `strict_horizon=False`: explicitly sets `fallback_used=True`, `extrapolated_days > 0`,
+        `extension_method='periodic_7d_tail_repeat'`, `interval_calibration_applicable=False`.
+    """
+    import json as _json
+
+    if requested_model is not None and requested_model not in SUPPORTED_MODELS:
+        raise APIError(400, "unsupported_model", f"Unsupported model '{requested_model}'. Allowed: {list(SUPPORTED_MODELS)}.")
+    candidates = [requested_model] if requested_model else ["lgbm_tweedie", "seasonal_tsb_7", "seasonal_naive_7"]
+    mdir_res = models_dir.resolve()
+    req_h = int(horizon_days)
+    for m in candidates:
+        if not m or m not in SUPPORTED_MODELS:
+            continue
+        fp = (models_dir / f"forecast_{m}.npy").resolve()
+        fm = (models_dir / f"forecast_{m}_meta.json").resolve()
+        try:
+            fp.relative_to(mdir_res)
+            fm.relative_to(mdir_res)
+        except ValueError as exc:
+            raise APIError(400, "invalid_path", "Unsafe model artifact path.") from exc
+        if fp.exists():
+            arr = np.load(fp, allow_pickle=False).astype(np.float64)
+            origin_dt: str | None = panel.dates[-1] if panel.dates else None
+            if fm.exists():
+                try:
+                    meta_f = _json.loads(fm.read_text(encoding="utf-8"))
+                    if isinstance(meta_f, dict) and isinstance(meta_f.get("origin_date"), str):
+                        origin_dt = meta_f["origin_date"]
+                except (ValueError, OSError):
+                    pass
+            if arr.shape[0] == len(panel.meta_df) and arr.shape[1] > 0 and np.all(np.isfinite(arr)):
+                trained_h = int(arr.shape[1])
+                if trained_h >= req_h:
+                    return ForecastLoadResult(
+                        preds=np.maximum(arr[:, :req_h], 0.0),
+                        model_requested=requested_model,
+                        model_used=m,
+                        trained_horizon_days=trained_h,
+                        requested_horizon_days=req_h,
+                        directly_predicted_days=req_h,
+                        extrapolated_days=0,
+                        extension_method="none",
+                        fallback_used=False,
+                        fallback_reason=None,
+                        forecast_provenance="saved_direct_model_forecast",
+                        interval_calibration_applicable=True,
+                        origin_date=origin_dt,
+                    )
+                if strict_horizon:
+                    raise APIError(
+                        422,
+                        "horizon_not_trained",
+                        f"Model '{m}' was trained for {trained_h} day(s), but {req_h} day(s) were requested.",
+                        {
+                            "model_name": m,
+                            "trained_horizon_days": trained_h,
+                            "requested_horizon_days": req_h,
+                            "suggestion": f"Retrain with horizon_days >= {req_h} or pass strict_horizon=false.",
+                        },
+                    )
+                repeat_period = min(7, trained_h)
+                tail = arr[:, -repeat_period:]
+                need = req_h - trained_h
+                reps = int(np.ceil(need / repeat_period))
+                ext = np.tile(tail, (1, reps))[:, :need]
+                return ForecastLoadResult(
+                    preds=np.maximum(np.concatenate([arr, ext], axis=1), 0.0),
+                    model_requested=requested_model,
+                    model_used=m,
+                    trained_horizon_days=trained_h,
+                    requested_horizon_days=req_h,
+                    directly_predicted_days=trained_h,
+                    extrapolated_days=need,
+                    extension_method=f"periodic_{repeat_period}d_tail_repeat",
+                    fallback_used=True,
+                    fallback_reason=(
+                        f"Saved model '{m}' only covers {trained_h} direct forecast day(s); "
+                        f"days {trained_h + 1}..{req_h} repeat the final {repeat_period} predicted day(s) (not calibrated)."
+                    ),
+                    forecast_provenance="saved_model_with_tail_extrapolation",
+                    interval_calibration_applicable=False,
+                    origin_date=origin_dt,
+                )
+
+    if strict_horizon:
+        raise APIError(
+            422,
+            "horizon_not_trained",
+            f"No saved direct forecast artifact available covering {req_h} day(s) for model {requested_model!r}.",
+            {
+                "model_requested": requested_model,
+                "requested_horizon_days": req_h,
+                "suggestion": f"Train a model with horizon_days >= {req_h} or pass strict_horizon=false.",
+            },
+        )
+
+    if strict_model and requested_model is not None:
+        raise APIError(
+            422,
+            "model_not_available",
+            f"Requested model '{requested_model}' has no valid saved forecast artifact for this dataset version.",
+            {"model_requested": requested_model, "suggestion": "Train the requested model via POST /train first or set strict_model=false."},
+        )
+
+    fb = _predict_baseline_model("seasonal_naive_7", panel, origin_t=panel.sales_wide.shape[1], horizon=req_h)
+    reason = (
+        f"No saved forecast artifact found for requested model '{requested_model}'; used causal seasonal_naive_7."
+        if requested_model
+        else "No saved forecast artifact found for this dataset version; used causal seasonal_naive_7."
+    )
+    return ForecastLoadResult(
+        preds=fb,
+        model_requested=requested_model,
+        model_used="seasonal_naive_7",
+        trained_horizon_days=None,
+        requested_horizon_days=req_h,
+        directly_predicted_days=0,
+        extrapolated_days=req_h,
+        extension_method="causal_seasonal_naive_7_fallback",
+        fallback_used=True,
+        fallback_reason=reason,
+        forecast_provenance="causal_seasonal_naive_7_fallback",
+        interval_calibration_applicable=False,
+        origin_date=panel.dates[-1] if panel.dates else None,
+    )
+
+
 def load_or_fallback_forecast(
     panel: CustomPanel,
     models_dir: Path,
     requested_model: str | None,
     horizon_days: int,
 ) -> tuple[np.ndarray, str, bool]:
-    """Load allowlisted saved custom forecast (no pickle!) or causal seasonal_naive_7 fallback."""
-    if requested_model is not None and requested_model not in SUPPORTED_MODELS:
-        raise APIError(400, "unsupported_model", f"Unsupported model '{requested_model}'. Allowed: {list(SUPPORTED_MODELS)}.")
-    candidates = [requested_model] if requested_model else ["lgbm_tweedie", "seasonal_tsb_7", "seasonal_naive_7"]
-    mdir_res = models_dir.resolve()
-    for m in candidates:
-        if not m or m not in SUPPORTED_MODELS:
-            continue
-        fp = (models_dir / f"forecast_{m}.npy").resolve()
-        try:
-            fp.relative_to(mdir_res)
-        except ValueError as exc:
-            raise APIError(400, "invalid_path", "Unsafe model artifact path.") from exc
-        if fp.exists():
-            arr = np.load(fp, allow_pickle=False).astype(np.float64)
-            if arr.shape[0] == len(panel.meta_df) and arr.shape[1] > 0:
-                if arr.shape[1] >= horizon_days:
-                    return np.maximum(arr[:, :horizon_days], 0.0), m, False
-                # Preserve existing first days and extend ONLY the missing tail (Review 016 H9!)
-                tail = arr[:, -min(7, arr.shape[1]) :]
-                need = horizon_days - arr.shape[1]
-                reps = int(np.ceil(need / tail.shape[1]))
-                ext = np.tile(tail, (1, reps))[:, :need]
-                return np.maximum(np.concatenate([arr, ext], axis=1), 0.0), m, False
-    # Honest causal fallback when no trained forecast artifact exists yet
-    fb = _predict_baseline_model("seasonal_naive_7", panel, origin_t=panel.sales_wide.shape[1], horizon=horizon_days)
-    return fb, "seasonal_naive_7", True
+    """Compatibility wrapper returning (preds, model_used, fallback_used)."""
+    res = load_forecast_with_metadata(panel, models_dir, requested_model, horizon_days)
+    return res.preds, res.model_used, res.fallback_used

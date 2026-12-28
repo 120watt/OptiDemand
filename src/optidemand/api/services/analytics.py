@@ -94,6 +94,7 @@ def compute_dataset_eda(parquet_path: Path) -> dict[str, Any]:
         "unique_series_count": int(len(grp)),
         "stores": sorted(df["store_id"].unique().tolist()),
         "categories": sorted(df["category"].unique().tolist()),
+        "regions": sorted(df["region"].unique().tolist()) if "region" in df.columns else ["UNKNOWN"],
         "total_quantity": round(float(np.sum(qty)), 2),
         "mean_quantity": round(float(np.mean(qty)), 4),
         "median_quantity": round(float(np.median(qty)), 4),

@@ -1,0 +1,5362 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OptiDemand API",
+    "description": "Production-oriented REST API for retail demand forecasting, probabilistic uncertainty, inventory optimization, and persistent background job orchestration. Customer-uploaded datasets are isolated strictly from official read-only M5 benchmarks.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Health",
+        "operationId": "health_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Ready",
+        "operationId": "ready_api_v1_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/capabilities": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Capabilities",
+        "description": "Expose upload/panel/history limits, supported models/jobs & worker availability for clients.",
+        "operationId": "capabilities_api_v1_capabilities_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/sample": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Download Sample Dataset",
+        "operationId": "download_sample_dataset_api_v1_datasets_sample_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/schema": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Get Dataset Schema",
+        "operationId": "get_dataset_schema_api_v1_datasets_schema_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/upload": {
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Upload Dataset",
+        "description": "Upload & validate a CSV or Parquet demand dataset (creates new dataset or next version).",
+        "operationId": "upload_dataset_api_v1_datasets_upload_post",
+        "parameters": [
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_dataset_api_v1_datasets_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "List Datasets",
+        "operationId": "list_datasets_api_v1_datasets_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Get Dataset",
+        "operationId": "get_dataset_api_v1_datasets__dataset_id__get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Delete Dataset",
+        "operationId": "delete_dataset_api_v1_datasets__dataset_id__delete",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "List Dataset Versions",
+        "operationId": "list_dataset_versions_api_v1_datasets__dataset_id__versions_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DatasetVersionResponse"
+                  },
+                  "title": "Response List Dataset Versions Api V1 Datasets  Dataset Id  Versions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/eda": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Get Dataset Eda",
+        "operationId": "get_dataset_eda_api_v1_datasets__dataset_id__eda_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dataset Eda Api V1 Datasets  Dataset Id  Eda Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/features": {
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Generate Features",
+        "operationId": "generate_features_api_v1_datasets__dataset_id__features_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeatureBuildRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/train": {
+      "post": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "Train Models",
+        "operationId": "train_models_api_v1_datasets__dataset_id__train_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/backtest": {
+      "post": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "Backtest Dataset",
+        "operationId": "backtest_dataset_api_v1_datasets__dataset_id__backtest_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BacktestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Backtest Dataset Api V1 Datasets  Dataset Id  Backtest Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/models": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "List Dataset Models",
+        "operationId": "list_dataset_models_api_v1_datasets__dataset_id__models_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ModelArtifactResponse"
+                  },
+                  "title": "Response List Dataset Models Api V1 Datasets  Dataset Id  Models Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/forecasts": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "Get Dataset Forecasts",
+        "operationId": "get_dataset_forecasts_api_v1_datasets__dataset_id__forecasts_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "model_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Name"
+            }
+          },
+          {
+            "name": "horizon_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 28,
+              "minimum": 1,
+              "default": 14,
+              "title": "Horizon Days"
+            }
+          },
+          {
+            "name": "strict_model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "When true, return HTTP 422 instead of falling back if model_name is unavailable.",
+              "default": false,
+              "title": "Strict Model"
+            },
+            "description": "When true, return HTTP 422 instead of falling back if model_name is unavailable."
+          },
+          {
+            "name": "strict_horizon",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "When true, return HTTP 422 if horizon_days exceeds trained_horizon_days.",
+              "default": false,
+              "title": "Strict Horizon"
+            },
+            "description": "When true, return HTTP 422 if horizon_days exceeds trained_horizon_days."
+          },
+          {
+            "name": "store_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store Id"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dataset Forecasts Api V1 Datasets  Dataset Id  Forecasts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/calibration": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "Get Dataset Calibration",
+        "operationId": "get_dataset_calibration_api_v1_datasets__dataset_id__calibration_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dataset Calibration Api V1 Datasets  Dataset Id  Calibration Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/benchmarks/m5/summary": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "M5 Summary",
+        "operationId": "m5_summary_api_v1_benchmarks_m5_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response M5 Summary Api V1 Benchmarks M5 Summary Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/benchmarks/m5/attribution": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "M5 Attribution",
+        "operationId": "m5_attribution_api_v1_benchmarks_m5_attribution_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response M5 Attribution Api V1 Benchmarks M5 Attribution Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/benchmarks/m5/calibration": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "M5 Calibration",
+        "operationId": "m5_calibration_api_v1_benchmarks_m5_calibration_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response M5 Calibration Api V1 Benchmarks M5 Calibration Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/benchmarks/m5/full-scale": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "M5 Full Scale",
+        "operationId": "m5_full_scale_api_v1_benchmarks_m5_full_scale_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response M5 Full Scale Api V1 Benchmarks M5 Full Scale Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/inventory/recommend": {
+      "post": {
+        "tags": [
+          "Inventory & Exports"
+        ],
+        "summary": "Inventory Recommend",
+        "operationId": "inventory_recommend_api_v1_datasets__dataset_id__inventory_recommend_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkuRecommendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inventory Recommend Api V1 Datasets  Dataset Id  Inventory Recommend Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/inventory/simulate": {
+      "post": {
+        "tags": [
+          "Inventory & Exports"
+        ],
+        "summary": "Inventory Simulate",
+        "operationId": "inventory_simulate_api_v1_datasets__dataset_id__inventory_simulate_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomSimulateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inventory Simulate Api V1 Datasets  Dataset Id  Inventory Simulate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/inventory/monte-carlo": {
+      "post": {
+        "tags": [
+          "Inventory & Exports"
+        ],
+        "summary": "Inventory Monte Carlo",
+        "operationId": "inventory_monte_carlo_api_v1_datasets__dataset_id__inventory_monte_carlo_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomMonteCarloRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inventory Monte Carlo Api V1 Datasets  Dataset Id  Inventory Monte Carlo Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/inventory/optimize": {
+      "post": {
+        "tags": [
+          "Inventory & Exports"
+        ],
+        "summary": "Inventory Optimize",
+        "operationId": "inventory_optimize_api_v1_datasets__dataset_id__inventory_optimize_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomOptimizeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inventory Optimize Api V1 Datasets  Dataset Id  Inventory Optimize Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/inventory/attribution": {
+      "get": {
+        "tags": [
+          "Inventory & Exports"
+        ],
+        "summary": "Inventory Attribution Status",
+        "operationId": "inventory_attribution_status_api_v1_datasets__dataset_id__inventory_attribution_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inventory Attribution Status Api V1 Datasets  Dataset Id  Inventory Attribution Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exports/{result_id}": {
+      "get": {
+        "tags": [
+          "Inventory & Exports"
+        ],
+        "summary": "Export Result",
+        "operationId": "export_result_api_v1_exports__result_id__get",
+        "parameters": [
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Result Id"
+            }
+          },
+          {
+            "name": "fmt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(json|csv)$",
+              "default": "json",
+              "title": "Fmt"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(actionable|diagnostic)$",
+              "description": "For infeasible optimization CSV exports, 'actionable' returns HTTP 409; pass 'diagnostic' for a clearly labelled non-actionable report.",
+              "default": "actionable",
+              "title": "Mode"
+            },
+            "description": "For infeasible optimization CSV exports, 'actionable' returns HTTP 409; pass 'diagnostic' for a clearly labelled non-actionable report."
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs": {
+      "post": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Submit Job",
+        "operationId": "submit_job_api_v1_jobs_post",
+        "parameters": [
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobSubmitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "List Jobs",
+        "operationId": "list_jobs_api_v1_jobs_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "dataset_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Get Job",
+        "operationId": "get_job_api_v1_jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/events": {
+      "get": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Stream Job Events",
+        "description": "SSE live event stream supporting Last-Event-ID replay without holding DB transactions open.",
+        "operationId": "stream_job_events_api_v1_jobs__job_id__events_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "after_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "After Seq"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/logs": {
+      "get": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Download Job Logs",
+        "operationId": "download_job_logs_api_v1_jobs__job_id__logs_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Cancel Job",
+        "operationId": "cancel_job_api_v1_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/pause": {
+      "post": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Pause Job",
+        "operationId": "pause_job_api_v1_jobs__job_id__pause_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/resume": {
+      "post": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Resume Job",
+        "operationId": "resume_job_api_v1_jobs__job_id__resume_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Retry Job",
+        "operationId": "retry_job_api_v1_jobs__job_id__retry_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/result": {
+      "get": {
+        "tags": [
+          "Background Jobs"
+        ],
+        "summary": "Get Job Result",
+        "operationId": "get_job_result_api_v1_jobs__job_id__result_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Job Result Api V1 Jobs  Job Id  Result Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BacktestRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "models": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "last_value_naive",
+                "seasonal_naive_7",
+                "moving_average_28",
+                "croston_sba",
+                "tsb_intermittent",
+                "seasonal_tsb_7",
+                "lgbm_tweedie"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Models",
+            "description": "Unique list of supported models. Note: lgbm_tweedie uses /train for multi-step evaluation."
+          },
+          "horizon_days": {
+            "type": "integer",
+            "maximum": 28.0,
+            "minimum": 1.0,
+            "title": "Horizon Days",
+            "description": "Forecast horizon per fold in days (1-28).",
+            "default": 14
+          },
+          "n_folds": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "N Folds",
+            "description": "Number of rolling chronological folds (1-4).",
+            "default": 2
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BacktestRequest",
+        "description": "Chronological rolling-origin backtest request for baseline models."
+      },
+      "Body_upload_dataset_api_v1_datasets_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "column_mapping_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Mapping Json"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "name"
+        ],
+        "title": "Body_upload_dataset_api_v1_datasets_upload_post"
+      },
+      "CapabilitiesResponse": {
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "title": "App Name"
+          },
+          "app_version": {
+            "type": "string",
+            "title": "App Version"
+          },
+          "api_prefix": {
+            "type": "string",
+            "title": "Api Prefix",
+            "default": "/api/v1"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment"
+          },
+          "supported_upload_formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Upload Formats"
+          },
+          "supported_models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Models"
+          },
+          "supported_job_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Job Types"
+          },
+          "upload_limits": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Upload Limits"
+          },
+          "panel_limits": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Panel Limits"
+          },
+          "history_requirements": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "History Requirements"
+          },
+          "defaults": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Defaults"
+          },
+          "auth_mode": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Auth Mode"
+          },
+          "workers": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Workers"
+          },
+          "feature_usage_disclosure": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Feature Usage Disclosure"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_name",
+          "app_version",
+          "environment",
+          "supported_upload_formats",
+          "supported_models",
+          "supported_job_types",
+          "upload_limits",
+          "panel_limits",
+          "history_requirements",
+          "defaults",
+          "auth_mode",
+          "workers",
+          "feature_usage_disclosure",
+          "notes"
+        ],
+        "title": "CapabilitiesResponse",
+        "description": "Machine-readable limits, supported models, history rules & worker state for frontend clients."
+      },
+      "CustomInventoryParams": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "lost_sales",
+              "backorder"
+            ],
+            "title": "Mode",
+            "description": "Shortage accounting regime.",
+            "default": "lost_sales"
+          },
+          "lead_time_days": {
+            "type": "integer",
+            "maximum": 21.0,
+            "minimum": 0.0,
+            "title": "Lead Time Days",
+            "description": "Supplier lead time L in days (0-21).",
+            "default": 7
+          },
+          "review_period_days": {
+            "type": "integer",
+            "maximum": 14.0,
+            "minimum": 1.0,
+            "title": "Review Period Days",
+            "description": "Review interval R in days (1-14).",
+            "default": 7
+          },
+          "target_service_level": {
+            "type": "number",
+            "exclusiveMaximum": 0.999,
+            "exclusiveMinimum": 0.05,
+            "title": "Target Service Level",
+            "description": "Cycle service level target as a DECIMAL in (0.05, 0.999), e.g. 0.90 for 90%.",
+            "default": 0.9
+          },
+          "target_fill_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 0.999,
+                "exclusiveMinimum": 0.05
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Fill Rate",
+            "description": "Fill-rate target as a DECIMAL in (0.05, 0.999), e.g. 0.95 for 95%.",
+            "default": 0.95
+          },
+          "assumed_gross_margin": {
+            "type": "number",
+            "exclusiveMaximum": 0.9,
+            "minimum": 0.05,
+            "title": "Assumed Gross Margin",
+            "description": "Assumed retail-to-wholesale gross margin fraction (unit_cost = retail_price * (1 - margin)).",
+            "default": 0.3
+          },
+          "annual_holding_rate": {
+            "type": "number",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Annual Holding Rate",
+            "description": "Annualized carrying cost fraction of unit cost.",
+            "default": 0.25
+          },
+          "fixed_ordering_cost": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Fixed Ordering Cost",
+            "description": "Fixed ordering fee per SKU-line PO ($).",
+            "default": 2.0
+          },
+          "lost_margin_multiplier": {
+            "type": "number",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Lost Margin Multiplier",
+            "description": "Multiplier on lost unit margin for shortage penalty.",
+            "default": 1.0
+          },
+          "default_retail_price": {
+            "type": "number",
+            "maximum": 100000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Default Retail Price",
+            "description": "Fallback retail price ($) when price column is absent or invalid.",
+            "default": 10.0
+          },
+          "min_order_qty": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Min Order Qty",
+            "description": "Minimum order quantity (units) when ordering > 0.",
+            "default": 0
+          },
+          "case_pack_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Case Pack Size",
+            "description": "Order quantity rounding multiple (units).",
+            "default": 1
+          },
+          "max_storage_capacity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Storage Capacity",
+            "description": "Per-SKU physical storage cap (units)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CustomInventoryParams",
+        "description": "Shared economic, lead-time, and physical constraint parameters (units documented per field)."
+      },
+      "CustomMonteCarloRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "store_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "strict_model": {
+            "type": "boolean",
+            "title": "Strict Model",
+            "description": "Reject unavailable model instead of causal fallback.",
+            "default": false
+          },
+          "strict_horizon": {
+            "type": "boolean",
+            "title": "Strict Horizon",
+            "description": "Reject horizon extension beyond trained_horizon_days.",
+            "default": false
+          },
+          "current_inventory": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Current Inventory",
+            "description": "Opening on-hand inventory units.",
+            "default": 10.0
+          },
+          "demand_multiplier": {
+            "type": "number",
+            "maximum": 3.0,
+            "exclusiveMinimum": 0.1,
+            "title": "Demand Multiplier",
+            "default": 1.0
+          },
+          "lead_time_delta_days": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": -5.0,
+            "title": "Lead Time Delta Days",
+            "default": 0
+          },
+          "variable_delay": {
+            "type": "boolean",
+            "title": "Variable Delay",
+            "default": false
+          },
+          "holding_cost_multiplier": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Holding Cost Multiplier",
+            "default": 1.0
+          },
+          "shortage_penalty_multiplier": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Shortage Penalty Multiplier",
+            "default": 1.0
+          },
+          "n_paths": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 20.0,
+            "title": "N Paths",
+            "default": 200
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CustomMonteCarloRequest"
+      },
+      "CustomOptimizeRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "budget": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Budget",
+            "description": "Total procurement spend budget in dollars ($ >= 0).",
+            "default": 500.0
+          },
+          "min_fill_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Fill Rate Pct",
+            "description": "Optional minimum portfolio fill rate as PERCENTAGE 0-100 (e.g. 95.0 for 95%, NOT 0.95)."
+          },
+          "total_capacity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Capacity",
+            "description": "Optional total physical warehouse capacity in units (existing + ordered)."
+          },
+          "max_skus": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Skus",
+            "description": "Maximum number of SKUs included in optimization.",
+            "default": 200
+          },
+          "initial_days_of_supply": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": 0.0,
+            "title": "Initial Days Of Supply",
+            "description": "Opening stock expressed as days of mean demand.",
+            "default": 7.0
+          },
+          "time_limit_sec": {
+            "type": "number",
+            "maximum": 60.0,
+            "exclusiveMinimum": 0.1,
+            "title": "Time Limit Sec",
+            "description": "HiGHS solver time limit in seconds.",
+            "default": 10.0
+          },
+          "mip_rel_gap": {
+            "type": "number",
+            "maximum": 0.2,
+            "minimum": 0.0,
+            "title": "Mip Rel Gap",
+            "description": "Target relative MIP optimality gap (0.0 = exact).",
+            "default": 0.005
+          },
+          "strict_model": {
+            "type": "boolean",
+            "title": "Strict Model",
+            "description": "Reject unavailable model instead of causal fallback.",
+            "default": false
+          },
+          "strict_horizon": {
+            "type": "boolean",
+            "title": "Strict Horizon",
+            "description": "Reject horizon extension beyond trained_horizon_days.",
+            "default": false
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CustomOptimizeRequest",
+        "description": "Portfolio budget-constrained replenishment optimization (HiGHS MILP over discrete candidate grid).",
+        "example": {
+          "budget": 250.0,
+          "initial_days_of_supply": 7.0,
+          "max_skus": 12,
+          "min_fill_rate_pct": 90.0,
+          "model_name": "lgbm_tweedie",
+          "strict_horizon": false,
+          "strict_model": false
+        }
+      },
+      "CustomSimulateRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name",
+            "description": "Requested model name; must match a trained validation window to avoid fallback."
+          },
+          "eval_days": {
+            "type": "integer",
+            "maximum": 112.0,
+            "minimum": 7.0,
+            "title": "Eval Days",
+            "description": "Evaluation window length in days (defaults to 14 to match default TrainRequest.validation_days).",
+            "default": 14
+          },
+          "initial_days_of_supply": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": 0.0,
+            "title": "Initial Days Of Supply",
+            "description": "Opening stock expressed as days of pre-eval mean demand.",
+            "default": 14.0
+          },
+          "strict_model": {
+            "type": "boolean",
+            "title": "Strict Model",
+            "description": "When true, return HTTP 422 instead of falling back if aligned validation predictions are unavailable.",
+            "default": false
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CustomSimulateRequest",
+        "description": "Historical rolling-origin inventory policy simulation request.",
+        "example": {
+          "eval_days": 14,
+          "initial_days_of_supply": 14.0,
+          "model_name": "lgbm_tweedie",
+          "strict_model": false
+        }
+      },
+      "DatasetListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "DatasetListResponse"
+      },
+      "DatasetResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "current_version": {
+            "type": "integer",
+            "title": "Current Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetVersionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_scope": {
+            "type": "string",
+            "title": "Data Scope",
+            "default": "custom_upload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "owner_id",
+          "name",
+          "description",
+          "current_version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DatasetResponse"
+      },
+      "DatasetVersionResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "fingerprint_sha256": {
+            "type": "string",
+            "title": "Fingerprint Sha256"
+          },
+          "original_filename": {
+            "type": "string",
+            "title": "Original Filename"
+          },
+          "file_format": {
+            "type": "string",
+            "title": "File Format"
+          },
+          "row_count": {
+            "type": "integer",
+            "title": "Row Count"
+          },
+          "unique_series_count": {
+            "type": "integer",
+            "title": "Unique Series Count"
+          },
+          "date_min": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Min"
+          },
+          "date_max": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Max"
+          },
+          "column_mapping": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Column Mapping"
+          },
+          "validation_report": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Validation Report"
+          },
+          "parquet_sha256": {
+            "type": "string",
+            "title": "Parquet Sha256"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "dataset_id",
+          "version",
+          "fingerprint_sha256",
+          "original_filename",
+          "file_format",
+          "row_count",
+          "unique_series_count",
+          "date_min",
+          "date_max",
+          "column_mapping",
+          "validation_report",
+          "parquet_sha256",
+          "created_at"
+        ],
+        "title": "DatasetVersionResponse"
+      },
+      "FeatureBuildRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "include_price_features": {
+            "type": "boolean",
+            "title": "Include Price Features",
+            "description": "Include causal historical price forward-fill and relative price ratio.",
+            "default": true
+          },
+          "include_calendar_features": {
+            "type": "boolean",
+            "title": "Include Calendar Features",
+            "description": "Include day-of-week, weekend, month, and preserved promo/holiday flags.",
+            "default": true
+          },
+          "include_intermittency_features": {
+            "type": "boolean",
+            "title": "Include Intermittency Features",
+            "description": "Include unbiased zero-sales share and calendar days since non-zero sale.",
+            "default": true
+          },
+          "run_async": {
+            "type": "boolean",
+            "title": "Run Async",
+            "description": "When true, enqueue a background job instead of running synchronously.",
+            "default": false
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key",
+            "description": "Optional idempotency key when run_async=true."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FeatureBuildRequest"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "ok"
+          },
+          "app": {
+            "type": "string",
+            "title": "App"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app",
+          "version",
+          "environment"
+        ],
+        "title": "HealthResponse"
+      },
+      "JobActionResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "action",
+          "status",
+          "message"
+        ],
+        "title": "JobActionResponse"
+      },
+      "JobListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JobResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "JobListResponse"
+      },
+      "JobResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "job_type": {
+            "type": "string",
+            "title": "Job Type"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "request_hash": {
+            "type": "string",
+            "title": "Request Hash"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "progress_pct": {
+            "type": "number",
+            "title": "Progress Pct"
+          },
+          "elapsed_sec": {
+            "type": "number",
+            "title": "Elapsed Sec"
+          },
+          "eta_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Sec"
+          },
+          "attempt_count": {
+            "type": "integer",
+            "title": "Attempt Count"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "cancel_requested": {
+            "type": "boolean",
+            "title": "Cancel Requested"
+          },
+          "pause_requested": {
+            "type": "boolean",
+            "title": "Pause Requested"
+          },
+          "telemetry": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telemetry"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "has_checkpoint": {
+            "type": "boolean",
+            "title": "Has Checkpoint",
+            "default": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "owner_id",
+          "dataset_id",
+          "dataset_version",
+          "experiment_id",
+          "job_type",
+          "idempotency_key",
+          "request_hash",
+          "status",
+          "stage",
+          "progress_pct",
+          "elapsed_sec",
+          "eta_sec",
+          "attempt_count",
+          "max_attempts",
+          "error_message",
+          "cancel_requested",
+          "pause_requested",
+          "telemetry",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "updated_at"
+        ],
+        "title": "JobResponse"
+      },
+      "JobSubmitRequest": {
+        "title": "JobSubmitRequest",
+        "description": "Discriminated union pairing each job_type with its strict typed payload schema.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/JobSubmit_feature_build"
+          },
+          {
+            "$ref": "#/components/schemas/JobSubmit_train_models"
+          },
+          {
+            "$ref": "#/components/schemas/JobSubmit_inventory_simulate"
+          },
+          {
+            "$ref": "#/components/schemas/JobSubmit_monte_carlo"
+          },
+          {
+            "$ref": "#/components/schemas/JobSubmit_optimize_budget"
+          },
+          {
+            "$ref": "#/components/schemas/JobSubmit_full_workflow"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "job_type",
+          "mapping": {
+            "feature_build": "#/components/schemas/JobSubmit_feature_build",
+            "train_models": "#/components/schemas/JobSubmit_train_models",
+            "inventory_simulate": "#/components/schemas/JobSubmit_inventory_simulate",
+            "monte_carlo": "#/components/schemas/JobSubmit_monte_carlo",
+            "optimize_budget": "#/components/schemas/JobSubmit_optimize_budget",
+            "full_workflow": "#/components/schemas/JobSubmit_full_workflow"
+          }
+        }
+      },
+      "ModelArtifactResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "artifact_format": {
+            "type": "string",
+            "title": "Artifact Format"
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "title": "Artifact Sha256"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metrics"
+          },
+          "feature_cols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Feature Cols"
+          },
+          "train_rows": {
+            "type": "integer",
+            "title": "Train Rows"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "experiment_id",
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "artifact_format",
+          "artifact_sha256",
+          "metrics",
+          "feature_cols",
+          "train_rows",
+          "created_at"
+        ],
+        "title": "ModelArtifactResponse"
+      },
+      "ReadinessResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "database_ok": {
+            "type": "boolean",
+            "title": "Database Ok"
+          },
+          "storage_ok": {
+            "type": "boolean",
+            "title": "Storage Ok"
+          },
+          "dispatcher_running": {
+            "type": "boolean",
+            "title": "Dispatcher Running"
+          },
+          "available_ram_gb": {
+            "type": "number",
+            "title": "Available Ram Gb"
+          },
+          "disk_free_gb": {
+            "type": "number",
+            "title": "Disk Free Gb"
+          },
+          "database_dialect": {
+            "type": "string",
+            "title": "Database Dialect"
+          },
+          "checks": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "database_ok",
+          "storage_ok",
+          "dispatcher_running",
+          "available_ram_gb",
+          "disk_free_gb",
+          "database_dialect"
+        ],
+        "title": "ReadinessResponse"
+      },
+      "SkuRecommendRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "store_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name",
+            "description": "Requested model name; defaults to best available saved model or causal SN7."
+          },
+          "strict_model": {
+            "type": "boolean",
+            "title": "Strict Model",
+            "description": "When true, return HTTP 422 instead of falling back if model_name is unavailable.",
+            "default": false
+          },
+          "strict_horizon": {
+            "type": "boolean",
+            "title": "Strict Horizon",
+            "description": "When true, return HTTP 422 if protection horizon exceeds saved trained_horizon_days.",
+            "default": false
+          },
+          "current_inventory": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Current Inventory",
+            "description": "Current on-hand units (>= 0).",
+            "default": 10.0
+          },
+          "outstanding_orders": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Outstanding Orders",
+            "description": "In-transit PO units (>= 0).",
+            "default": 0.0
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SkuRecommendRequest"
+      },
+      "TrainRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "models": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "last_value_naive",
+                "seasonal_naive_7",
+                "moving_average_28",
+                "croston_sba",
+                "tsb_intermittent",
+                "seasonal_tsb_7",
+                "lgbm_tweedie"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Models",
+            "description": "Unique list of models to train/evaluate."
+          },
+          "horizon_days": {
+            "type": "integer",
+            "maximum": 28.0,
+            "minimum": 1.0,
+            "title": "Horizon Days",
+            "description": "Future forecast horizon in days (1-28).",
+            "default": 14
+          },
+          "validation_days": {
+            "type": "integer",
+            "maximum": 56.0,
+            "minimum": 7.0,
+            "title": "Validation Days",
+            "description": "Chronological holdout validation window in days (7-56).",
+            "default": 14
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "description": "Deterministic RNG seed.",
+            "default": 42
+          },
+          "num_boost_round": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 10.0,
+            "title": "Num Boost Round",
+            "description": "LightGBM boosting rounds (10-500).",
+            "default": 80
+          },
+          "run_async": {
+            "type": "boolean",
+            "title": "Run Async",
+            "description": "Enqueue as background job when true.",
+            "default": false
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TrainRequest",
+        "description": "Configuration for chronological model training and evaluation on custom uploaded datasets.",
+        "example": {
+          "horizon_days": 14,
+          "models": [
+            "seasonal_naive_7",
+            "moving_average_28",
+            "seasonal_tsb_7",
+            "lgbm_tweedie"
+          ],
+          "num_boost_round": 80,
+          "run_async": false,
+          "seed": 42,
+          "validation_days": 14
+        }
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "JobPayload_feature_build": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dataset version (defaults to latest).",
+            "title": "Version"
+          },
+          "include_price_features": {
+            "default": true,
+            "description": "Include causal historical price forward-fill and relative price ratio.",
+            "title": "Include Price Features",
+            "type": "boolean"
+          },
+          "include_calendar_features": {
+            "default": true,
+            "description": "Include day-of-week, weekend, month, and preserved promo/holiday flags.",
+            "title": "Include Calendar Features",
+            "type": "boolean"
+          },
+          "include_intermittency_features": {
+            "default": true,
+            "description": "Include unbiased zero-sales share and calendar days since non-zero sale.",
+            "title": "Include Intermittency Features",
+            "type": "boolean"
+          },
+          "run_async": {
+            "default": false,
+            "description": "When true, enqueue a background job instead of running synchronously.",
+            "title": "Run Async",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional idempotency key when run_async=true.",
+            "title": "Idempotency Key"
+          }
+        },
+        "title": "FeatureBuildRequest",
+        "type": "object"
+      },
+      "JobSubmit_feature_build": {
+        "title": "JobSubmitRequest (feature_build)",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_type"
+        ],
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "const": "feature_build",
+            "enum": [
+              "feature_build"
+            ]
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "payload": {
+            "$ref": "#/components/schemas/JobPayload_feature_build"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2
+          }
+        }
+      },
+      "JobPayload_train_models": {
+        "additionalProperties": false,
+        "description": "Configuration for chronological model training and evaluation on custom uploaded datasets.",
+        "example": {
+          "horizon_days": 14,
+          "models": [
+            "seasonal_naive_7",
+            "moving_average_28",
+            "seasonal_tsb_7",
+            "lgbm_tweedie"
+          ],
+          "num_boost_round": 80,
+          "run_async": false,
+          "seed": 42,
+          "validation_days": 14
+        },
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dataset version (defaults to latest).",
+            "title": "Version"
+          },
+          "models": {
+            "description": "Unique list of models to train/evaluate.",
+            "items": {
+              "enum": [
+                "last_value_naive",
+                "seasonal_naive_7",
+                "moving_average_28",
+                "croston_sba",
+                "tsb_intermittent",
+                "seasonal_tsb_7",
+                "lgbm_tweedie"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Models",
+            "type": "array"
+          },
+          "horizon_days": {
+            "default": 14,
+            "description": "Future forecast horizon in days (1-28).",
+            "maximum": 28,
+            "minimum": 1,
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "validation_days": {
+            "default": 14,
+            "description": "Chronological holdout validation window in days (7-56).",
+            "maximum": 56,
+            "minimum": 7,
+            "title": "Validation Days",
+            "type": "integer"
+          },
+          "seed": {
+            "default": 42,
+            "description": "Deterministic RNG seed.",
+            "maximum": 2147483647,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "num_boost_round": {
+            "default": 80,
+            "description": "LightGBM boosting rounds (10-500).",
+            "maximum": 500,
+            "minimum": 10,
+            "title": "Num Boost Round",
+            "type": "integer"
+          },
+          "run_async": {
+            "default": false,
+            "description": "Enqueue as background job when true.",
+            "title": "Run Async",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Idempotency Key"
+          }
+        },
+        "title": "TrainRequest",
+        "type": "object"
+      },
+      "JobSubmit_train_models": {
+        "title": "JobSubmitRequest (train_models)",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_type"
+        ],
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "const": "train_models",
+            "enum": [
+              "train_models"
+            ]
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "payload": {
+            "$ref": "#/components/schemas/JobPayload_train_models"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2
+          }
+        }
+      },
+      "JobPayload_inventory_simulate": {
+        "additionalProperties": false,
+        "description": "Historical rolling-origin inventory policy simulation request.",
+        "example": {
+          "eval_days": 14,
+          "initial_days_of_supply": 14.0,
+          "model_name": "lgbm_tweedie",
+          "strict_model": false
+        },
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dataset version (defaults to latest).",
+            "title": "Version"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Requested model name; must match a trained validation window to avoid fallback.",
+            "title": "Model Name"
+          },
+          "eval_days": {
+            "default": 14,
+            "description": "Evaluation window length in days (defaults to 14 to match default TrainRequest.validation_days).",
+            "maximum": 112,
+            "minimum": 7,
+            "title": "Eval Days",
+            "type": "integer"
+          },
+          "initial_days_of_supply": {
+            "default": 14.0,
+            "description": "Opening stock expressed as days of pre-eval mean demand.",
+            "maximum": 90.0,
+            "minimum": 0.0,
+            "title": "Initial Days Of Supply",
+            "type": "number"
+          },
+          "strict_model": {
+            "default": false,
+            "description": "When true, return HTTP 422 instead of falling back if aligned validation predictions are unavailable.",
+            "title": "Strict Model",
+            "type": "boolean"
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "title": "CustomSimulateRequest",
+        "type": "object"
+      },
+      "JobSubmit_inventory_simulate": {
+        "title": "JobSubmitRequest (inventory_simulate)",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_type"
+        ],
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "const": "inventory_simulate",
+            "enum": [
+              "inventory_simulate"
+            ]
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "payload": {
+            "$ref": "#/components/schemas/JobPayload_inventory_simulate"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2
+          }
+        }
+      },
+      "JobPayload_monte_carlo": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dataset version (defaults to latest).",
+            "title": "Version"
+          },
+          "store_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Store Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Item Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Name"
+          },
+          "strict_model": {
+            "default": false,
+            "description": "Reject unavailable model instead of causal fallback.",
+            "title": "Strict Model",
+            "type": "boolean"
+          },
+          "strict_horizon": {
+            "default": false,
+            "description": "Reject horizon extension beyond trained_horizon_days.",
+            "title": "Strict Horizon",
+            "type": "boolean"
+          },
+          "current_inventory": {
+            "default": 10.0,
+            "description": "Opening on-hand inventory units.",
+            "minimum": 0.0,
+            "title": "Current Inventory",
+            "type": "number"
+          },
+          "demand_multiplier": {
+            "default": 1.0,
+            "exclusiveMinimum": 0.1,
+            "maximum": 3.0,
+            "title": "Demand Multiplier",
+            "type": "number"
+          },
+          "lead_time_delta_days": {
+            "default": 0,
+            "maximum": 10,
+            "minimum": -5,
+            "title": "Lead Time Delta Days",
+            "type": "integer"
+          },
+          "variable_delay": {
+            "default": false,
+            "title": "Variable Delay",
+            "type": "boolean"
+          },
+          "holding_cost_multiplier": {
+            "default": 1.0,
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Holding Cost Multiplier",
+            "type": "number"
+          },
+          "shortage_penalty_multiplier": {
+            "default": 1.0,
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Shortage Penalty Multiplier",
+            "type": "number"
+          },
+          "n_paths": {
+            "default": 200,
+            "maximum": 1000,
+            "minimum": 20,
+            "title": "N Paths",
+            "type": "integer"
+          },
+          "seed": {
+            "default": 42,
+            "maximum": 2147483647,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "title": "CustomMonteCarloRequest",
+        "type": "object"
+      },
+      "JobSubmit_monte_carlo": {
+        "title": "JobSubmitRequest (monte_carlo)",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_type"
+        ],
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "const": "monte_carlo",
+            "enum": [
+              "monte_carlo"
+            ]
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "payload": {
+            "$ref": "#/components/schemas/JobPayload_monte_carlo"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2
+          }
+        }
+      },
+      "JobPayload_optimize_budget": {
+        "additionalProperties": false,
+        "description": "Portfolio budget-constrained replenishment optimization (HiGHS MILP over discrete candidate grid).",
+        "example": {
+          "budget": 250.0,
+          "initial_days_of_supply": 7.0,
+          "max_skus": 12,
+          "min_fill_rate_pct": 90.0,
+          "model_name": "lgbm_tweedie",
+          "strict_horizon": false,
+          "strict_model": false,
+          "total_capacity": null
+        },
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dataset version (defaults to latest).",
+            "title": "Version"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Name"
+          },
+          "budget": {
+            "default": 500.0,
+            "description": "Total procurement spend budget in dollars ($ >= 0).",
+            "minimum": 0.0,
+            "title": "Budget",
+            "type": "number"
+          },
+          "min_fill_rate_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional minimum portfolio fill rate as PERCENTAGE 0-100 (e.g. 95.0 for 95%, NOT 0.95).",
+            "title": "Min Fill Rate Pct"
+          },
+          "total_capacity": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional total physical warehouse capacity in units (existing + ordered).",
+            "title": "Total Capacity"
+          },
+          "max_skus": {
+            "default": 200,
+            "description": "Maximum number of SKUs included in optimization.",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Max Skus",
+            "type": "integer"
+          },
+          "initial_days_of_supply": {
+            "default": 7.0,
+            "description": "Opening stock expressed as days of mean demand.",
+            "maximum": 90.0,
+            "minimum": 0.0,
+            "title": "Initial Days Of Supply",
+            "type": "number"
+          },
+          "time_limit_sec": {
+            "default": 10.0,
+            "description": "HiGHS solver time limit in seconds.",
+            "exclusiveMinimum": 0.1,
+            "maximum": 60.0,
+            "title": "Time Limit Sec",
+            "type": "number"
+          },
+          "mip_rel_gap": {
+            "default": 0.005,
+            "description": "Target relative MIP optimality gap (0.0 = exact).",
+            "maximum": 0.2,
+            "minimum": 0.0,
+            "title": "Mip Rel Gap",
+            "type": "number"
+          },
+          "strict_model": {
+            "default": false,
+            "description": "Reject unavailable model instead of causal fallback.",
+            "title": "Strict Model",
+            "type": "boolean"
+          },
+          "strict_horizon": {
+            "default": false,
+            "description": "Reject horizon extension beyond trained_horizon_days.",
+            "title": "Strict Horizon",
+            "type": "boolean"
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "title": "CustomOptimizeRequest",
+        "type": "object"
+      },
+      "JobSubmit_optimize_budget": {
+        "title": "JobSubmitRequest (optimize_budget)",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_type"
+        ],
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "const": "optimize_budget",
+            "enum": [
+              "optimize_budget"
+            ]
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "payload": {
+            "$ref": "#/components/schemas/JobPayload_optimize_budget"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2
+          }
+        }
+      },
+      "JobPayload_full_workflow": {
+        "additionalProperties": false,
+        "description": "Shared typed configuration for end-to-end background `full_workflow` jobs.\n\nEnsures exact parity with direct synchronous feature, train, simulate, optional MC, and optimize calls.",
+        "example": {
+          "budget": 250.0,
+          "eval_days": 14,
+          "horizon_days": 14,
+          "include_monte_carlo": false,
+          "initial_days_of_supply_opt": 7.0,
+          "initial_days_of_supply_sim": 14.0,
+          "max_skus": 200,
+          "min_fill_rate_pct": null,
+          "models": [
+            "seasonal_naive_7",
+            "moving_average_28",
+            "seasonal_tsb_7",
+            "lgbm_tweedie"
+          ],
+          "num_boost_round": 60,
+          "seed": 42,
+          "strict_horizon": false,
+          "strict_model": false,
+          "total_capacity": null,
+          "validation_days": 14
+        },
+        "properties": {
+          "include_price_features": {
+            "default": true,
+            "title": "Include Price Features",
+            "type": "boolean"
+          },
+          "include_calendar_features": {
+            "default": true,
+            "title": "Include Calendar Features",
+            "type": "boolean"
+          },
+          "include_intermittency_features": {
+            "default": true,
+            "title": "Include Intermittency Features",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "enum": [
+                "last_value_naive",
+                "seasonal_naive_7",
+                "moving_average_28",
+                "croston_sba",
+                "tsb_intermittent",
+                "seasonal_tsb_7",
+                "lgbm_tweedie"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Models",
+            "type": "array"
+          },
+          "horizon_days": {
+            "default": 14,
+            "maximum": 28,
+            "minimum": 1,
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "validation_days": {
+            "default": 14,
+            "maximum": 56,
+            "minimum": 7,
+            "title": "Validation Days",
+            "type": "integer"
+          },
+          "eval_days": {
+            "anyOf": [
+              {
+                "maximum": 112,
+                "minimum": 7,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulation eval window in days; defaults to validation_days so trained models align cleanly.",
+            "title": "Eval Days"
+          },
+          "seed": {
+            "default": 42,
+            "maximum": 2147483647,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "num_boost_round": {
+            "default": 60,
+            "maximum": 500,
+            "minimum": 10,
+            "title": "Num Boost Round",
+            "type": "integer"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional explicit model for simulate/optimize; defaults to best_model_by_rmse from training.",
+            "title": "Model Name"
+          },
+          "budget": {
+            "default": 500.0,
+            "description": "Optimization procurement budget in dollars ($).",
+            "minimum": 0.0,
+            "title": "Budget",
+            "type": "number"
+          },
+          "min_fill_rate_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Min portfolio fill rate (%) 0-100.",
+            "title": "Min Fill Rate Pct"
+          },
+          "total_capacity": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Total physical warehouse capacity in units.",
+            "title": "Total Capacity"
+          },
+          "max_skus": {
+            "default": 200,
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Max Skus",
+            "type": "integer"
+          },
+          "initial_days_of_supply_sim": {
+            "default": 14.0,
+            "maximum": 90.0,
+            "minimum": 0.0,
+            "title": "Initial Days Of Supply Sim",
+            "type": "number"
+          },
+          "initial_days_of_supply_opt": {
+            "default": 7.0,
+            "maximum": 90.0,
+            "minimum": 0.0,
+            "title": "Initial Days Of Supply Opt",
+            "type": "number"
+          },
+          "time_limit_sec": {
+            "default": 10.0,
+            "exclusiveMinimum": 0.1,
+            "maximum": 60.0,
+            "title": "Time Limit Sec",
+            "type": "number"
+          },
+          "mip_rel_gap": {
+            "default": 0.005,
+            "maximum": 0.2,
+            "minimum": 0.0,
+            "title": "Mip Rel Gap",
+            "type": "number"
+          },
+          "strict_model": {
+            "default": false,
+            "title": "Strict Model",
+            "type": "boolean"
+          },
+          "strict_horizon": {
+            "default": false,
+            "title": "Strict Horizon",
+            "type": "boolean"
+          },
+          "include_monte_carlo": {
+            "default": false,
+            "title": "Include Monte Carlo",
+            "type": "boolean"
+          },
+          "mc_n_paths": {
+            "default": 200,
+            "maximum": 1000,
+            "minimum": 20,
+            "title": "Mc N Paths",
+            "type": "integer"
+          },
+          "mc_current_inventory": {
+            "default": 10.0,
+            "minimum": 0.0,
+            "title": "Mc Current Inventory",
+            "type": "number"
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          }
+        },
+        "title": "FullWorkflowRequest",
+        "type": "object"
+      },
+      "JobSubmit_full_workflow": {
+        "title": "JobSubmitRequest (full_workflow)",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_type"
+        ],
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "const": "full_workflow",
+            "enum": [
+              "full_workflow"
+            ]
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "payload": {
+            "$ref": "#/components/schemas/JobPayload_full_workflow"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-"""Shared API schema envelopes."""
+"""Shared API schema envelopes and runtime capabilities contract."""
 
 from __future__ import annotations
 
@@ -34,3 +34,23 @@ class ReadinessResponse(BaseModel):
     disk_free_gb: float
     database_dialect: str
     checks: dict[str, Any] = Field(default_factory=dict)
+
+
+class CapabilitiesResponse(BaseModel):
+    """Machine-readable limits, supported models, history rules & worker state for frontend clients."""
+
+    app_name: str
+    app_version: str
+    api_prefix: str = "/api/v1"
+    environment: str
+    supported_upload_formats: list[str]
+    supported_models: list[str]
+    supported_job_types: list[str]
+    upload_limits: dict[str, Any]
+    panel_limits: dict[str, Any]
+    history_requirements: dict[str, Any]
+    defaults: dict[str, Any]
+    auth_mode: dict[str, Any]
+    workers: dict[str, Any]
+    feature_usage_disclosure: dict[str, Any]
+    notes: list[str]

@@ -105,11 +105,16 @@ async def upload_dataset(
 
     if column_mapping_json:
         try:
-            mapping = ColumnMapping.model_validate(json.loads(column_mapping_json))
+            raw_map = json.loads(column_mapping_json)
+            if not isinstance(raw_map, dict):
+                raise ValueError("column_mapping_json must be a JSON object.")
+            mapping = ColumnMapping.model_validate(raw_map)
+            explicit_fields = set(mapping.model_fields_set)
         except Exception as exc:
             raise APIError(422, "invalid_column_mapping", f"Invalid column_mapping_json: {exc}") from exc
     else:
         mapping = ColumnMapping()
+        explicit_fields = set()
 
     if dataset_id:
         ds_id = validate_safe_id(dataset_id, "dataset_id")
@@ -133,6 +138,7 @@ async def upload_dataset(
             fmt=fmt,
             original_filename=clean_name,
             mapping=mapping,
+            explicit_mapping_fields=explicit_fields,
             max_rows=settings.max_csv_rows,
             max_columns=settings.max_columns,
         )

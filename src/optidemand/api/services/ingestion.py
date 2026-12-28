@@ -1,4 +1,4 @@
-"""Phase 7B: Memory-bounded CSV/Parquet ingestion, validation & versioning for custom datasets."""
+"""Phase 7B: Memory-bounded CSV/Parquet ingestion, canonical auto-mapping, validation & versioning."""
 
 from __future__ import annotations
 
@@ -20,6 +20,30 @@ from optidemand.api.security import sanitize_filename
 from optidemand.api.services.storage import sha256_file
 
 ALLOWED_EXTENSIONS = (".csv", ".parquet")
+
+# Canonical optional column auto-detection aliases (matches samples/custom_dataset_schema.json)
+CANONICAL_OPTIONAL_ALIASES: dict[str, tuple[str, ...]] = {
+    "price": ("unit_price", "price"),
+    "promo": ("promo_flag", "promo"),
+    "holiday": ("holiday_flag", "holiday"),
+    "category": ("category",),
+    "region": ("region",),
+}
+
+FORECAST_FEATURE_USAGE_DISCLOSURE: dict[str, Any] = {
+    "lgbm_tweedie_features_used": [
+        "lag_1", "lag_7", "lag_14", "rmean_7", "rmean_28", "rstd_28",
+        "zero_prop_28", "dow", "is_weekend", "horizon_step", "group_code (store_id|category)",
+    ],
+    "preserved_not_consumed_by_custom_lgbm": ["promo", "holiday", "price", "region"],
+    "inventory_cost_uses_price": True,
+    "note": (
+        "promo, holiday, price, and region are validated, preserved in canonical Parquet, and surfaced in EDA & causal "
+        "feature tables. Retail price converts to unit cost proxy via assumed_gross_margin in inventory optimization. "
+        "Custom lgbm_tweedie does NOT currently consume promo, holiday, price, or region because future schedules "
+        "are not provided at forecast origin."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -93,7 +117,6 @@ def _verify_file_signature(raw_path: Path, fmt: str) -> None:
         if head != b"PAR1" or tail != b"PAR1":
             raise APIError(400, "invalid_parquet", "Parquet magic bytes (PAR1) verification failed.")
     else:
-        # Check UTF-8 readability on first chunk (reject binary blobs disguised as CSV)
         with raw_path.open("rb") as fh:
             sample = fh.read(65536)
         if b"\x00" in sample:
@@ -101,9 +124,75 @@ def _verify_file_signature(raw_path: Path, fmt: str) -> None:
         try:
             sample.decode("utf-8")
         except UnicodeDecodeError as exc:
-            # Allow multi-byte boundary cut at end of 64KB chunk
             if exc.end < len(sample) - 3:
                 raise APIError(400, "invalid_csv", "CSV file must be valid UTF-8 text.") from exc
+
+
+def resolve_effective_column_mapping(
+    mapping: ColumnMapping,
+    cols_available: set[str],
+    explicit_fields: set[str] | None = None,
+) -> tuple[dict[str, str | None], dict[str, Any]]:
+    """Resolve optional canonical columns with explicit precedence & intentional-exclusion support.
+
+    - Explicit value (non-null): must exist in file (raises HTTP 400 if missing).
+    - Explicit `null` (field name present in `explicit_fields` with value `None`): intentionally excluded.
+    - Omitted field (not in `explicit_fields`): auto-detect from `CANONICAL_OPTIONAL_ALIASES`.
+    """
+    exp = set(explicit_fields or ())
+    effective: dict[str, str | None] = {
+        "date": mapping.date,
+        "store_id": mapping.store_id,
+        "item_id": mapping.item_id,
+        "quantity": mapping.quantity,
+    }
+    detected_optional: dict[str, str] = {}
+    explicitly_mapped_optional: dict[str, str] = {}
+    explicitly_excluded: list[str] = []
+    missing_explicit_optional: list[str] = []
+
+    for canon_field, aliases in CANONICAL_OPTIONAL_ALIASES.items():
+        val = getattr(mapping, canon_field)
+        if canon_field in exp:
+            if val is None:
+                effective[canon_field] = None
+                explicitly_excluded.append(canon_field)
+            elif val in cols_available:
+                effective[canon_field] = val
+                explicitly_mapped_optional[canon_field] = val
+            else:
+                missing_explicit_optional.append(f"{canon_field} -> '{val}'")
+        else:
+            found = next((a for a in aliases if a in cols_available), None)
+            effective[canon_field] = found
+            if found is not None:
+                detected_optional[canon_field] = found
+
+    if missing_explicit_optional:
+        raise APIError(
+            400,
+            "missing_mapped_optional_columns",
+            f"Explicitly mapped optional columns not found in file: {', '.join(missing_explicit_optional)}",
+            {"available_columns": sorted(cols_available)},
+        )
+
+    used_source_cols = {v for v in effective.values() if v is not None}
+    unmapped_file_cols = sorted(cols_available - used_source_cols)
+    if not exp:
+        mapping_source = "default_auto_detect"
+    elif detected_optional:
+        mapping_source = "explicit_with_auto_detect"
+    else:
+        mapping_source = "explicit_only"
+
+    details = {
+        "mapping_source": mapping_source,
+        "detected_optional_columns": detected_optional,
+        "explicitly_mapped_optional_columns": explicitly_mapped_optional,
+        "explicitly_excluded_columns": sorted(explicitly_excluded),
+        "unmapped_file_columns": unmapped_file_cols,
+    }
+    return effective, details
 
 
 def ingest_and_validate_file(
@@ -113,6 +202,7 @@ def ingest_and_validate_file(
     fmt: str,
     original_filename: str,
     mapping: ColumnMapping,
+    explicit_mapping_fields: set[str] | None = None,
     max_rows: int = 500_000,
     max_columns: int = 64,
 ) -> IngestResult:
@@ -167,15 +257,15 @@ def ingest_and_validate_file(
             {"available_columns": sorted(cols_available)},
         )
 
+    eff_map, map_diag = resolve_effective_column_mapping(mapping, cols_available, explicit_mapping_fields)
+
     pdf = df_raw.to_pandas()
     raw_rows = int(len(pdf))
 
-    # Parse dates explicitly, tracking invalid/null values
     dt_parsed = pd.to_datetime(pdf[mapping.date], errors="coerce")
     null_dates = int(pdf[mapping.date].isna().sum())
     invalid_dates = int(dt_parsed.isna().sum() - null_dates)
 
-    # Parse quantity explicitly
     qty_raw = pd.to_numeric(pdf[mapping.quantity], errors="coerce")
     null_qty = int(pdf[mapping.quantity].isna().sum())
     invalid_qty = int(qty_raw.isna().sum() - null_qty)
@@ -218,38 +308,68 @@ def ingest_and_validate_file(
         "quantity": qty_raw[valid_mask].astype(np.float64),
     })
 
-    if mapping.price and mapping.price in cols_available:
-        pr = pd.to_numeric(pdf.loc[valid_mask, mapping.price], errors="coerce")
-        missing_price_rows = int((pr.isna() | (pr <= 0)).sum())
-        canon["price"] = np.where(pr.notna() & (pr > 0), pr, np.nan).astype(np.float64)
-        has_price = True
+    price_col = eff_map["price"]
+    null_price_rows = 0
+    invalid_price_rows = 0
+    if price_col is not None:
+        raw_pr_s = pdf.loc[valid_mask, price_col]
+        pr = pd.to_numeric(raw_pr_s, errors="coerce")
+        null_price_rows = int(raw_pr_s.isna().sum())
+        invalid_price_rows = int(((pr.isna() & raw_pr_s.notna()) | (pr <= 0) | (~np.isfinite(pr.fillna(1.0)))).sum())
+        valid_price_mask = pr.notna() & np.isfinite(pr) & (pr > 0)
+        missing_price_rows = int((~valid_price_mask).sum())
+        canon["price"] = np.where(valid_price_mask, pr, np.nan).astype(np.float64)
+        has_price = bool(valid_price_mask.any())
     else:
         missing_price_rows = int(len(canon))
         canon["price"] = np.nan
         has_price = False
 
-    if mapping.promo and mapping.promo in cols_available:
-        pm = pd.to_numeric(pdf.loc[valid_mask, mapping.promo], errors="coerce").fillna(0.0)
+    promo_col = eff_map["promo"]
+    if promo_col is not None:
+        pm = pd.to_numeric(pdf.loc[valid_mask, promo_col], errors="coerce").fillna(0.0)
         canon["promo"] = (pm > 0).astype(np.int8)
         has_promo = True
     else:
         canon["promo"] = np.int8(0)
         has_promo = False
 
-    if mapping.holiday and mapping.holiday in cols_available:
-        hl = pd.to_numeric(pdf.loc[valid_mask, mapping.holiday], errors="coerce").fillna(0.0)
+    holiday_col = eff_map["holiday"]
+    if holiday_col is not None:
+        hl = pd.to_numeric(pdf.loc[valid_mask, holiday_col], errors="coerce").fillna(0.0)
         canon["holiday"] = (hl > 0).astype(np.int8)
         has_holiday = True
     else:
         canon["holiday"] = np.int8(0)
         has_holiday = False
 
-    if mapping.category and mapping.category in cols_available:
-        canon["category"] = pdf.loc[valid_mask, mapping.category].fillna("UNKNOWN").astype(str).str.strip().replace("", "UNKNOWN")
+    cat_col = eff_map["category"]
+    if cat_col is not None:
+        canon["category"] = (
+            pdf.loc[valid_mask, cat_col]
+            .fillna("UNKNOWN")
+            .astype(str)
+            .str.strip()
+            .replace("", "UNKNOWN")
+        )
         has_category = True
     else:
         canon["category"] = "GENERAL"
         has_category = False
+
+    reg_col = eff_map["region"]
+    if reg_col is not None:
+        canon["region"] = (
+            pdf.loc[valid_mask, reg_col]
+            .fillna("UNKNOWN")
+            .astype(str)
+            .str.strip()
+            .replace("", "UNKNOWN")
+        )
+        has_region = True
+    else:
+        canon["region"] = "UNKNOWN"
+        has_region = False
 
     # Duplicate detection on (store_id, item_id, date) — aggregate quantity by sum, report explicitly
     dup_mask = canon.duplicated(subset=["store_id", "item_id", "date"], keep=False)
@@ -263,15 +383,13 @@ def ingest_and_validate_file(
                 "promo": "max",
                 "holiday": "max",
                 "category": "first",
+                "region": "first",
             })
         )
 
     canon = canon.sort_values(["store_id", "item_id", "date"]).reset_index(drop=True)
-    # Count missing calendar dates strictly inside each series' own [min_date, max_date] observed span
     spans = canon.groupby(["store_id", "item_id"])["date"].agg(["min", "max", "count"])
-    expected_in_span = [
-        (mx - mn).days + 1 for mn, mx in zip(spans["min"], spans["max"], strict=True)
-    ]
+    expected_in_span = [(mx - mn).days + 1 for mn, mx in zip(spans["min"], spans["max"], strict=True)]
     missing_calendar_dates = int(sum(max(exp - cnt, 0) for exp, cnt in zip(expected_in_span, spans["count"], strict=True)))
     zero_sales_rows = int((canon["quantity"] == 0.0).sum())
     unique_series = int(len(spans))
@@ -280,7 +398,6 @@ def ingest_and_validate_file(
     min_series_len = int(spans["count"].min())
     median_series_len = float(spans["count"].median())
 
-    # Write canonical Parquet atomically
     out_parquet.parent.mkdir(parents=True, exist_ok=True)
     tmp_pq = out_parquet.with_suffix(f".{os.getpid()}.tmp.parquet")
     try:
@@ -304,8 +421,15 @@ def ingest_and_validate_file(
             f"Detected {missing_calendar_dates} missing calendar date(s) inside series spans; "
             "kept distinct from observed zero sales (never assumed zero or confirmed stockout)."
         )
+    if price_col is not None and (null_price_rows > 0 or invalid_price_rows > 0):
+        warnings.append(
+            f"Price column '{price_col}' had {null_price_rows} null and {invalid_price_rows} invalid/non-positive value(s); "
+            "stored as NaN and replaced with median valid price or default_retail_price in cost simulations."
+        )
     if not has_price:
-        warnings.append("No price column mapped; inventory cost simulations will use configurable default_retail_price.")
+        warnings.append("No valid prices available; inventory cost simulations will use configurable default_retail_price.")
+    if map_diag["unmapped_file_columns"]:
+        warnings.append(f"Unmapped file column(s) ignored: {', '.join(map_diag['unmapped_file_columns'])}.")
     if min_series_len < 28:
         warnings.append(
             f"Shortest series has {min_series_len} observation(s) (< 28d); ML/rolling features will apply honest fallbacks."
@@ -333,12 +457,17 @@ def ingest_and_validate_file(
         "observed_zero_sales_pct": round(zero_sales_rows / len(canon) * 100.0, 2),
         "missing_calendar_dates_in_span": missing_calendar_dates,
         "missing_price_rows": missing_price_rows,
+        "null_price_rows": null_price_rows,
+        "invalid_or_nonpositive_price_rows": invalid_price_rows,
         "optional_columns_present": {
             "price": has_price,
             "promo": has_promo,
             "holiday": has_holiday,
             "category": has_category,
+            "region": has_region,
         },
+        **map_diag,
+        "feature_usage_disclosure": FORECAST_FEATURE_USAGE_DISCLOSURE,
         "data_limitations_disclosure": (
             "Uploaded sales/demand history contains no verified on-hand inventory, confirmed stockout labels, "
             "supplier lead times, or wholesale procurement costs. Zero sales are recorded zeros, not confirmed stockouts."
@@ -355,6 +484,6 @@ def ingest_and_validate_file(
         unique_series_count=unique_series,
         date_min=date_min,
         date_max=date_max,
-        column_mapping=mapping.model_dump(),
+        column_mapping=eff_map,
         validation_report=validation_report,
     )

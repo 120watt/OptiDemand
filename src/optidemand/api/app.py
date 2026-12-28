@@ -189,4 +189,63 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
     app.include_router(forecasting.router, prefix=prefix)
     app.include_router(inventory.router, prefix=prefix)
     app.include_router(jobs.router, prefix=prefix)
+
+    # Enrich OpenAPI schema with typed per-job payload contracts (Review 021 M7)
+    def _custom_openapi():
+        if app.openapi_schema:
+            return app.openapi_schema
+        from fastapi.openapi.utils import get_openapi
+
+        from optidemand.api.schemas.jobs import _PAYLOAD_MODELS
+
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        defs = schema.setdefault("components", {}).setdefault("schemas", {})
+        branch_refs: list[dict[str, str]] = []
+        disc_mapping: dict[str, str] = {}
+        for jtype, mcls in _PAYLOAD_MODELS.items():
+            payload_name = f"JobPayload_{jtype}"
+            raw_m = mcls.model_json_schema(ref_template="#/components/schemas/{model}")
+            nested = raw_m.pop("$defs", {})
+            for nk, nv in nested.items():
+                defs.setdefault(nk, nv)
+            defs[payload_name] = raw_m
+
+            branch_name = f"JobSubmit_{jtype}"
+            defs[branch_name] = {
+                "title": f"JobSubmitRequest ({jtype})",
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["job_type"],
+                "properties": {
+                    "job_type": {"type": "string", "const": jtype, "enum": [jtype]},
+                    "dataset_id": {"anyOf": [{"type": "string", "maxLength": 64}, {"type": "null"}], "default": None},
+                    "dataset_version": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}], "default": None},
+                    "payload": {"$ref": f"#/components/schemas/{payload_name}"},
+                    "idempotency_key": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 128}, {"type": "null"}], "default": None},
+                    "max_attempts": {"type": "integer", "minimum": 1, "maximum": 5, "default": 2},
+                },
+            }
+            ref_path = f"#/components/schemas/{branch_name}"
+            branch_refs.append({"$ref": ref_path})
+            disc_mapping[jtype] = ref_path
+
+        # Replace overlapping payload oneOf with an unambiguous request-level discriminated union (Review 022 M)
+        defs["JobSubmitRequest"] = {
+            "title": "JobSubmitRequest",
+            "description": "Discriminated union pairing each job_type with its strict typed payload schema.",
+            "oneOf": branch_refs,
+            "discriminator": {
+                "propertyName": "job_type",
+                "mapping": disc_mapping,
+            },
+        }
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = _custom_openapi  # type: ignore[method-assign]
     return app

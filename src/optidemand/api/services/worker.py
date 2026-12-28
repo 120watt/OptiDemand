@@ -33,11 +33,14 @@ from optidemand.api.repositories.experiments import (
     to_json_safe,
 )
 from optidemand.api.repositories.jobs import JobRepository
+from optidemand.api.schemas.datasets import FeatureBuildRequest
+from optidemand.api.schemas.forecasting import TrainRequest
 from optidemand.api.schemas.inventory import (
     CustomMonteCarloRequest,
     CustomOptimizeRequest,
     CustomSimulateRequest,
 )
+from optidemand.api.schemas.jobs import FullWorkflowRequest
 from optidemand.api.services.analytics import build_custom_features
 from optidemand.api.services.forecasting import train_and_evaluate_custom_models
 from optidemand.api.services.inventory import (
@@ -285,6 +288,7 @@ def execute_job(
                 if environment.lower() == "test"
                 else 0.0
             )
+            clean_payload = {k: v for k, v in payload.items() if k != "_debug_step_sleep_sec"}
 
             def _maybe_sleep() -> None:
                 if step_sleep > 0:
@@ -344,16 +348,18 @@ def execute_job(
                 rc = _check_stop("building_features", 20.0)
                 if rc is not None:
                     return rc
+                feat_cfg = FeatureBuildRequest.model_validate(clean_payload)
                 feat_tmp = attempt_dir / "features.parquet"
                 summary = build_custom_features(
                     parquet_path,
                     feat_tmp,
-                    include_price_features=bool(payload.get("include_price_features", True)),
-                    include_calendar_features=bool(payload.get("include_calendar_features", True)),
-                    include_intermittency_features=bool(payload.get("include_intermittency_features", True)),
+                    include_price_features=feat_cfg.include_price_features,
+                    include_calendar_features=feat_cfg.include_calendar_features,
+                    include_intermittency_features=feat_cfg.include_intermittency_features,
                 )
                 # Keep artifact strictly inside immutable attempt dir (never overwrite shared files pre-fence! — Review 017 B3)
                 summary["artifact_relpath"] = storage.relpath(feat_tmp)
+                summary["effective_config"] = feat_cfg.model_dump(mode="json", exclude={"run_async", "idempotency_key"})
                 cp_info = _save_cp("features_done", ["features"], {"feature_rows": summary["feature_table_rows"]})
                 if not _progress("saving_result", 90.0, "Persisting feature metadata...", eta=0.3, cp_info=cp_info):
                     return 3
@@ -366,21 +372,22 @@ def execute_job(
                 rc = _check_stop("training_models", 15.0)
                 if rc is not None:
                     return rc
-                req_models = list(payload.get("models") or ["seasonal_naive_7", "moving_average_28", "seasonal_tsb_7", "lgbm_tweedie"])
+                tr_cfg = TrainRequest.model_validate(clean_payload)
                 out = train_and_evaluate_custom_models(
                     parquet_path,
                     attempt_models_dir,
-                    requested_models=req_models,
-                    horizon_days=int(payload.get("horizon_days", 14)),
-                    validation_days=int(payload.get("validation_days", 14)),
-                    seed=int(payload.get("seed", 42)),
-                    num_boost_round=int(payload.get("num_boost_round", 80)),
+                    requested_models=list(tr_cfg.models),
+                    horizon_days=tr_cfg.horizon_days,
+                    validation_days=tr_cfg.validation_days,
+                    seed=tr_cfg.seed,
+                    num_boost_round=tr_cfg.num_boost_round,
                 )
                 rc = _check_stop("saving_models", 85.0)
                 if rc is not None:
                     return rc
                 exp_id, pending_exp_rec, pending_model_recs = _build_fenced_model_records(out["artifacts"], "train_models")
                 summary = {k: v for k, v in out.items() if k != "artifacts"}
+                summary["effective_config"] = tr_cfg.model_dump(mode="json", exclude={"run_async", "idempotency_key"})
                 cp_info = _save_cp("training_done", ["train"], {"experiment_id": exp_id, "best_model": out["best_model_by_rmse"]})
                 if not _progress("saving_result", 90.0, "Prepared model artifacts for fenced publication.", eta=0.3, cp_info=cp_info):
                     return 3
@@ -393,7 +400,7 @@ def execute_job(
                 rc = _check_stop("simulating_inventory", 25.0)
                 if rc is not None:
                     return rc
-                req_sim = CustomSimulateRequest.model_validate(payload)
+                req_sim = CustomSimulateRequest.model_validate(clean_payload)
                 pub_models_dir = resolve_published_models_dir(
                     storage, exp_repo, owner_id, dataset_id, ver.version, req_sim.model_name, models_dir
                 )
@@ -407,7 +414,7 @@ def execute_job(
                 rc = _check_stop("running_monte_carlo", 25.0)
                 if rc is not None:
                     return rc
-                req_mc = CustomMonteCarloRequest.model_validate(payload)
+                req_mc = CustomMonteCarloRequest.model_validate(clean_payload)
                 pub_models_dir = resolve_published_models_dir(
                     storage, exp_repo, owner_id, dataset_id, ver.version, req_mc.model_name, models_dir
                 )
@@ -421,7 +428,7 @@ def execute_job(
                 rc = _check_stop("optimizing_budget", 25.0)
                 if rc is not None:
                     return rc
-                req_opt = CustomOptimizeRequest.model_validate(payload)
+                req_opt = CustomOptimizeRequest.model_validate(clean_payload)
                 pub_models_dir = resolve_published_models_dir(
                     storage, exp_repo, owner_id, dataset_id, ver.version, req_opt.model_name, models_dir
                 )
@@ -429,24 +436,37 @@ def execute_job(
                 res_type = "budget_optimization"
 
             elif job_type == "full_workflow":
+                wf_cfg = FullWorkflowRequest.model_validate(clean_payload)
+                eff_eval_days = wf_cfg.effective_eval_days()
+                eff_cfg_dump = wf_cfg.model_dump(mode="json")
+                eff_cfg_dump["eval_days"] = eff_eval_days
+                cp_state["effective_config"] = eff_cfg_dump
+                total_stages = 5 if wf_cfg.include_monte_carlo else 4
+
                 if "features" not in completed_steps:
-                    if not _progress("features", 15.0, "Stage 1/4: Building causal features...", eta=6.0):
+                    if not _progress("features", 15.0, f"Stage 1/{total_stages}: Building causal features...", eta=6.0):
                         return 3
                     _maybe_sleep()
                     rc = _check_stop("features", 15.0)
                     if rc is not None:
                         return rc
                     feat_tmp = attempt_dir / "features.parquet"
-                    feat_sum = build_custom_features(parquet_path, feat_tmp)
+                    feat_sum = build_custom_features(
+                        parquet_path,
+                        feat_tmp,
+                        include_price_features=wf_cfg.include_price_features,
+                        include_calendar_features=wf_cfg.include_calendar_features,
+                        include_intermittency_features=wf_cfg.include_intermittency_features,
+                    )
                     feat_sum["artifact_relpath"] = storage.relpath(feat_tmp)
                     completed_steps.append("features")
                     cp_state["features"] = feat_sum
                     cp_info = _save_cp("features", completed_steps, cp_state)
-                    if not _progress("features_done", 25.0, "Stage 1/4 complete (checkpoint saved).", eta=4.5, cp_info=cp_info):
+                    if not _progress("features_done", 25.0, f"Stage 1/{total_stages} complete (checkpoint saved).", eta=4.5, cp_info=cp_info):
                         return 3
 
                 if "train" not in completed_steps:
-                    if not _progress("training", 35.0, "Stage 2/4: Training forecasting models...", eta=4.0):
+                    if not _progress("training", 35.0, f"Stage 2/{total_stages}: Training forecasting models...", eta=4.0):
                         return 3
                     _maybe_sleep()
                     rc = _check_stop("training", 35.0)
@@ -455,11 +475,11 @@ def execute_job(
                     out = train_and_evaluate_custom_models(
                         parquet_path,
                         attempt_models_dir,
-                        requested_models=list(payload.get("models") or ["seasonal_naive_7", "moving_average_28", "seasonal_tsb_7", "lgbm_tweedie"]),
-                        horizon_days=int(payload.get("horizon_days", 14)),
-                        validation_days=int(payload.get("validation_days", 14)),
-                        seed=int(payload.get("seed", 42)),
-                        num_boost_round=int(payload.get("num_boost_round", 60)),
+                        requested_models=list(wf_cfg.models),
+                        horizon_days=wf_cfg.horizon_days,
+                        validation_days=wf_cfg.validation_days,
+                        seed=wf_cfg.seed,
+                        num_boost_round=wf_cfg.num_boost_round,
                     )
                     rc = _check_stop("training_promote", 50.0)
                     if rc is not None:
@@ -473,7 +493,7 @@ def execute_job(
                     cp_state["pending_experiment_record"] = _serialize_db_record(pending_exp_rec)
                     cp_state["pending_model_records"] = [_serialize_db_record(r) for r in pending_model_recs]
                     cp_info = _save_cp("train", completed_steps, cp_state)
-                    if not _progress("training_done", 55.0, "Stage 2/4 complete (checkpoint saved).", eta=2.5, cp_info=cp_info):
+                    if not _progress("training_done", 55.0, f"Stage 2/{total_stages} complete (checkpoint saved).", eta=2.5, cp_info=cp_info):
                         return 3
                 else:
                     exp_id = cp_state.get("experiment_id")
@@ -503,42 +523,90 @@ def execute_job(
                 if not isinstance(wf_rel_cur, str) or not wf_rel_cur.strip():
                     raise RuntimeError("Missing attempt_models_relpath in workflow state.")
                 wf_models_dir = storage.resolve_safe(wf_rel_cur)
+                chosen_model = wf_cfg.model_name or cp_state["train"].get("best_model_by_rmse")
 
                 if "simulate" not in completed_steps:
-                    if not _progress("simulating", 65.0, "Stage 3/4: Simulating inventory policies...", eta=1.5):
+                    if not _progress("simulating", 65.0, f"Stage 3/{total_stages}: Simulating inventory policies...", eta=1.5):
                         return 3
                     _maybe_sleep()
                     rc = _check_stop("simulating", 65.0)
                     if rc is not None:
                         return rc
-                    sim_req = CustomSimulateRequest(model_name=cp_state["train"].get("best_model_by_rmse"), eval_days=14)
+                    sim_req = CustomSimulateRequest(
+                        version=ver.version,
+                        model_name=chosen_model,
+                        eval_days=eff_eval_days,
+                        initial_days_of_supply=wf_cfg.initial_days_of_supply_sim,
+                        strict_model=wf_cfg.strict_model,
+                        params=wf_cfg.params,
+                    )
                     cp_state["simulate"] = simulate_custom_inventory(parquet_path, wf_models_dir, sim_req, has_price)
                     completed_steps.append("simulate")
                     cp_info = _save_cp("simulate", completed_steps, cp_state)
-                    if not _progress("simulating_done", 78.0, "Stage 3/4 complete (checkpoint saved).", eta=1.0, cp_info=cp_info):
+                    if not _progress("simulating_done", 75.0, f"Stage 3/{total_stages} complete (checkpoint saved).", eta=1.0, cp_info=cp_info):
+                        return 3
+
+                if wf_cfg.include_monte_carlo and "monte_carlo" not in completed_steps:
+                    if not _progress("monte_carlo", 80.0, f"Stage 4/{total_stages}: Running CRN Monte Carlo...", eta=1.0):
+                        return 3
+                    _maybe_sleep()
+                    rc = _check_stop("monte_carlo", 80.0)
+                    if rc is not None:
+                        return rc
+                    mc_req = CustomMonteCarloRequest(
+                        version=ver.version,
+                        model_name=chosen_model,
+                        strict_model=wf_cfg.strict_model,
+                        strict_horizon=wf_cfg.strict_horizon,
+                        current_inventory=wf_cfg.mc_current_inventory,
+                        n_paths=wf_cfg.mc_n_paths,
+                        seed=wf_cfg.seed,
+                        params=wf_cfg.params,
+                    )
+                    cp_state["monte_carlo"] = run_custom_monte_carlo(parquet_path, wf_models_dir, mc_req, has_price)
+                    completed_steps.append("monte_carlo")
+                    cp_info = _save_cp("monte_carlo", completed_steps, cp_state)
+                    if not _progress("monte_carlo_done", 84.0, f"Stage 4/{total_stages} complete (checkpoint saved).", eta=0.7, cp_info=cp_info):
                         return 3
 
                 if "optimize" not in completed_steps:
-                    if not _progress("optimizing", 85.0, "Stage 4/4: Solving budget-constrained MILP...", eta=0.8):
+                    opt_stage = 5 if wf_cfg.include_monte_carlo else 4
+                    if not _progress("optimizing", 87.0, f"Stage {opt_stage}/{total_stages}: Solving budget-constrained MILP...", eta=0.8):
                         return 3
                     _maybe_sleep()
-                    rc = _check_stop("optimizing", 85.0)
+                    rc = _check_stop("optimizing", 87.0)
                     if rc is not None:
                         return rc
                     opt_req = CustomOptimizeRequest(
-                        model_name=cp_state["train"].get("best_model_by_rmse"),
-                        budget=float(payload.get("budget", 500.0)),
+                        version=ver.version,
+                        model_name=chosen_model,
+                        budget=wf_cfg.budget,
+                        min_fill_rate_pct=wf_cfg.min_fill_rate_pct,
+                        total_capacity=wf_cfg.total_capacity,
+                        max_skus=wf_cfg.max_skus,
+                        initial_days_of_supply=wf_cfg.initial_days_of_supply_opt,
+                        time_limit_sec=wf_cfg.time_limit_sec,
+                        mip_rel_gap=wf_cfg.mip_rel_gap,
+                        strict_model=wf_cfg.strict_model,
+                        strict_horizon=wf_cfg.strict_horizon,
+                        params=wf_cfg.params,
                     )
                     cp_state["optimize"] = run_custom_optimization(parquet_path, wf_models_dir, opt_req, has_price)
                     completed_steps.append("optimize")
                     cp_info = _save_cp("optimize", completed_steps, cp_state)
-                    if not _progress("optimizing_done", 95.0, "Stage 4/4 complete.", eta=0.2, cp_info=cp_info):
+                    if not _progress("optimizing_done", 95.0, f"Stage {opt_stage}/{total_stages} complete.", eta=0.2, cp_info=cp_info):
                         return 3
 
                 summary = {
                     k: v
                     for k, v in cp_state.items()
                     if k not in {"pending_experiment_record", "pending_model_records"}
+                }
+                summary["assumptions"] = {
+                    "has_price_column": has_price,
+                    "dataset_version": ver.version,
+                    "selected_model_for_inventory": chosen_model,
+                    "validation_report_mapping_source": (ver.validation_report_json or {}).get("mapping_source"),
                 }
                 res_type = "full_workflow"
             else:
