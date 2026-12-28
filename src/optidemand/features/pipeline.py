@@ -142,7 +142,15 @@ FEATURE_COLS: tuple[str, ...] = (
     "cold_start_group",
 )
 
-CATEGORICAL_FEATURES: tuple[str, ...] = ("store_idx", "item_idx", "dept_idx", "cat_idx", "state_idx")
+CATEGORICAL_FEATURES: tuple[str, ...] = (
+    "store_idx",
+    "item_idx",
+    "dept_idx",
+    "cat_idx",
+    "state_idx",
+    "event_type_1_code",
+    "event_name_1_code",
+)
 META_COLS: tuple[str, ...] = ("d_num", "sales", "is_pre_launch_price")
 
 
@@ -261,6 +269,20 @@ def compute_features_for_store(
         )
         .sort(["store_idx", "item_idx", "d_num"])
     )
+
+    # Enforce regular contiguous daily panel per series (positional shifts require step == 1 and zero dups)
+    bad_panel = (
+        df.select(
+            (pl.col("d_num") - pl.col("d_num").shift(1).over(["store_idx", "item_idx"])).alias("_dd")
+        )
+        .filter(pl.col("_dd").is_not_null() & (pl.col("_dd") != 1))
+        .height
+    )
+    if bad_panel > 0:
+        raise ValueError(
+            f"Irregular panel detected ({bad_panel} duplicate or missing-day step(s) in d_num). "
+            "Positional shifts require contiguous daily observations per (store_idx, item_idx)."
+        )
 
     # 1. Compute all causal per-series quantities BEFORE shifting by `horizon_shift`.
     #    Every quantity in `_s0` at day `t` depends ONLY on observations in [1, t].
@@ -501,8 +523,11 @@ def build_features_to_parquet(
     output_dir: Path,
     active_target_only: bool = True,
     allow_holdout: bool = False,
+    item_chunk_size: int = 1024,
 ) -> dict[str, Any]:
-    """Sequentially materialize compact per-store feature shards (ZSTD Parquet) with resource logging."""
+    """Sequentially materialize compact per-store feature shards (ZSTD Parquet) with item-chunked RSS control."""
+    import gc
+
     assert_no_holdout_access(max_d_num, allow_holdout=allow_holdout)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -517,49 +542,81 @@ def build_features_to_parquet(
         "item": pl.read_parquet(hier_dir / "hier_item_daily.parquet"),
     }
 
+    all_item_ids = sorted(items_df["item_idx"].to_list())
+    item_chunks = [
+        all_item_ids[i : i + item_chunk_size]
+        for i in range(0, len(all_item_ids), item_chunk_size)
+    ]
+
     store_reports: list[dict[str, Any]] = []
     for sid in store_ids:
         dst = output_dir / f"store_id={sid}" / "features.parquet"
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_suffix(".parquet.tmp")
+        chunk_dir = output_dir / f"_tmp_chunks_{sid}"
+        chunk_dir.mkdir(parents=True, exist_ok=True)
+        chunk_files: list[Path] = []
+        total_rows = 0
         with ResourceMonitor(f"features_H{horizon_shift}_{sid}", sample_interval_sec=0.25) as mon:
             sales_pq = cfg.dataset.sales_parquet_dir / f"store_id={sid}" / "data.parquet"
-            sales_df = (
-                pl.scan_parquet(sales_pq)
-                .filter(pl.col("d_num") <= max_d_num)
-                .select(
-                    [
-                        "d_num",
-                        "item_idx",
-                        "store_idx",
-                        "sales",
-                        "sell_price",
-                        "is_pre_launch_price",
-                        "snap_active",
-                    ]
+            for ci, id_chunk in enumerate(item_chunks):
+                sales_df = (
+                    pl.scan_parquet(sales_pq)
+                    .filter((pl.col("d_num") <= max_d_num) & pl.col("item_idx").is_in(id_chunk))
+                    .select(
+                        [
+                            "d_num",
+                            "item_idx",
+                            "store_idx",
+                            "sales",
+                            "sell_price",
+                            "is_pre_launch_price",
+                            "snap_active",
+                        ]
+                    )
+                    .collect()
                 )
-                .collect()
-            )
-            feat_df = compute_features_for_store(
-                sales_df=sales_df,
-                calendar_df=cal_df,
-                items_df=items_df,
-                stores_df=stores_df,
-                hier_tables=hier_tables,
-                horizon_shift=horizon_shift,
-                active_target_only=active_target_only,
-            )
-            feat_df.write_parquet(tmp, compression="zstd", compression_level=3, row_group_size=131072)
+                feat_df = compute_features_for_store(
+                    sales_df=sales_df,
+                    calendar_df=cal_df,
+                    items_df=items_df,
+                    stores_df=stores_df,
+                    hier_tables=hier_tables,
+                    horizon_shift=horizon_shift,
+                    active_target_only=active_target_only,
+                )
+                cpath = chunk_dir / f"chunk_{ci:02d}.parquet"
+                feat_df.write_parquet(cpath, compression="zstd", compression_level=3, row_group_size=131072)
+                chunk_files.append(cpath)
+                total_rows += feat_df.height
+                del sales_df, feat_df
+                gc.collect()
+
+            # Combine chunk parquets sequentially via PyArrow (zero full Polars concat peak!)
+            import pyarrow.parquet as pq
+
+            first_tbl = pq.read_table(chunk_files[0])
+            writer = pq.ParquetWriter(tmp, first_tbl.schema, compression="zstd", compression_level=3)
+            writer.write_table(first_tbl, row_group_size=131072)
+            del first_tbl
+            for cpath in chunk_files[1:]:
+                tbl = pq.read_table(cpath)
+                writer.write_table(tbl, row_group_size=131072)
+                del tbl
+            writer.close()
+
+            import shutil
+
+            shutil.rmtree(chunk_dir, ignore_errors=True)
             os.replace(tmp, dst)
-            nrows = feat_df.height
             nbytes = dst.stat().st_size
-            del sales_df, feat_df
-            mon.set_work_counts(processed_rows=nrows, output_bytes=nbytes)
+            gc.collect()
+            mon.set_work_counts(processed_rows=total_rows, output_bytes=nbytes)
 
         store_reports.append(
             {
                 "store_id": sid,
-                "rows": nrows,
+                "rows": total_rows,
                 "bytes": nbytes,
                 "mb": round(nbytes / (1024**2), 2),
                 "resource_metrics": mon.metrics.to_dict(),
@@ -569,7 +626,7 @@ def build_features_to_parquet(
             "Built H%d features for %s: %d rows, %.2f MB, %.2fs, peak RSS %.1f MB",
             horizon_shift,
             sid,
-            nrows,
+            total_rows,
             nbytes / (1024**2),
             mon.metrics.duration_sec,
             mon.metrics.process_rss_peak_mb,

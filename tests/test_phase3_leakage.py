@@ -274,3 +274,118 @@ def test_train_only_scaler_does_not_leak_test_stats() -> None:
     # Fitting on combined train+test would wildly distort train scaling
     comb_std = float(np.concatenate([train, test_extreme]).std())
     assert comb_std > 1000 * std_tr
+
+
+def test_horizon_routing_guard_blocks_leakage() -> None:
+    from optidemand.features.splits import assert_valid_horizon_routing
+
+    h7, h14, h28 = HORIZON_BUCKETS
+    # Valid routing across all 28 steps
+    for step in range(1, 29):
+        b = bucket_for_horizon_step(step)
+        assert_valid_horizon_routing(origin_d=1885, target_d=1885 + step, bucket=b)
+    # Using H7 for step 8 leaks T+1 -> MUST fail!
+    with pytest.raises(ValueError, match="Invalid horizon routing"):
+        assert_valid_horizon_routing(origin_d=1885, target_d=1885 + 8, bucket=h7)
+    with pytest.raises(ValueError, match="Invalid horizon routing"):
+        assert_valid_horizon_routing(origin_d=1885, target_d=1885 + 15, bucket=h14)
+    assert_valid_horizon_routing(origin_d=1885, target_d=1885 + 28, bucket=h28)
+
+
+def test_adversarial_price_change_boundary_and_never_positive_item() -> None:
+    store0, cal, items, stores, hier = _make_panel(days=120)
+    # Force item 0 to have constant price 10.0 up to d=73, then drop to 5.0 at d=74 (after cutoff!)
+    # and force item 2 to have zero sales on every single day (never-positive item).
+    mod = store0.with_columns(
+        pl.when((pl.col("item_idx") == 0) & (pl.col("d_num") <= 73))
+        .then(pl.lit(10.0))
+        .when((pl.col("item_idx") == 0) & (pl.col("d_num") >= 74))
+        .then(pl.lit(5.0))
+        .otherwise(pl.col("sell_price"))
+        .alias("sell_price"),
+        pl.when(pl.col("item_idx") == 2)
+        .then(pl.lit(0))
+        .otherwise(pl.col("sales"))
+        .alias("sales"),
+    )
+    feat = compute_features_for_store(mod, cal, items, stores, hier, horizon_shift=7)
+
+    # Target d=80 has origin_d=73: must NOT see d=74 price drop!
+    r80 = feat.filter((pl.col("item_idx") == 0) & (pl.col("d_num") == 80))
+    assert np.isclose(r80["price_at_origin"].item(), 10.0)
+    assert r80["price_discount_flag"].item() == 0
+    assert np.isclose(r80["price_rel_exp_mean"].item(), 0.0, atol=1e-5)
+
+    # Target d=81 has origin_d=74: MUST see the 50% price drop!
+    r81 = feat.filter((pl.col("item_idx") == 0) & (pl.col("d_num") == 81))
+    assert np.isclose(r81["price_at_origin"].item(), 5.0)
+    assert r81["price_discount_flag"].item() == 1
+    assert np.isclose(r81["days_since_price_chg"].item(), 0.0)
+
+    # Never-positive item 2 at d=80 (origin=73, launched d=10 -> 64 active zero days):
+    rz = feat.filter((pl.col("item_idx") == 2) & (pl.col("d_num") == 80))
+    assert rz["causal_adi"].item() is None
+    assert rz["causal_cv2"].item() is None
+    assert rz["days_since_last_sale"].item() is None
+    assert rz["has_prior_sale_at_origin"].item() == 0
+    assert np.isclose(rz["consec_zeros_at_origin"].item(), 64.0)
+    assert np.isclose(rz["zero_rate_expanding"].item(), 1.0)
+
+
+def test_adversarial_launch_crossing_window_excludes_prelaunch_zeros() -> None:
+    store0, cal, items, stores, hier = _make_panel(days=120)
+    # Set item 1 sales to 10 on every active day (d >= 50)
+    mod = store0.with_columns(
+        pl.when((pl.col("item_idx") == 1) & (~pl.col("is_pre_launch_price")))
+        .then(pl.lit(10))
+        .otherwise(pl.col("sales"))
+        .alias("sales")
+    )
+    feat = compute_features_for_store(mod, cal, items, stores, hier, horizon_shift=7)
+    # At d=60 (origin=53 -> only 4 active days: 50,51,52,53), rmean_28 MUST be 10.0 (NOT 40/28!)
+    r60 = feat.filter((pl.col("item_idx") == 1) & (pl.col("d_num") == 60))
+    assert np.isclose(r60["rmean_28"].item(), 10.0)
+    assert np.isclose(r60["zero_rate_28"].item(), 0.0)
+
+
+def test_adversarial_rejects_missing_or_duplicate_days() -> None:
+    store0, cal, items, stores, hier = _make_panel(days=40)
+    missing_day = store0.filter(~((pl.col("item_idx") == 0) & (pl.col("d_num") == 15)))
+    with pytest.raises(ValueError, match="Irregular panel"):
+        compute_features_for_store(missing_day, cal, items, stores, hier, horizon_shift=7)
+
+    dup_day = pl.concat([store0, store0.filter((pl.col("item_idx") == 0) & (pl.col("d_num") == 15))])
+    with pytest.raises(ValueError, match="Irregular panel"):
+        compute_features_for_store(dup_day, cal, items, stores, hier, horizon_shift=7)
+
+
+def test_adversarial_mutate_only_store1_global_item_isolation() -> None:
+    store0, cal, items, stores, _ = _make_panel(days=120)
+    store1_base = _make_panel(days=120)[0].with_columns(pl.lit(1, dtype=pl.Int64).alias("store_idx"))
+    origin_t = 80
+    store1_mut = store1_base.with_columns(
+        pl.when(pl.col("d_num") > origin_t).then(pl.lit(777)).otherwise(pl.col("sales")).alias("sales")
+    )
+    h_base = _compute_raw_hier(pl.concat([store0, store1_base]), items, stores)
+    h_mut = _compute_raw_hier(pl.concat([store0, store1_mut]), items, stores)
+
+    f_base = compute_features_for_store(store0, cal, items, stores, h_base, horizon_shift=7)
+    f_mut = compute_features_for_store(store0, cal, items, stores, h_mut, horizon_shift=7)
+
+    # For d in [81..87], effective cutoff <= 80 -> store 0's item_global_rmean_28_h MUST be identical!
+    _assert_frames_equal_on_features(
+        f_base.filter((pl.col("d_num") >= 81) & (pl.col("d_num") <= 87)),
+        f_mut.filter((pl.col("d_num") >= 81) & (pl.col("d_num") <= 87)),
+    )
+    # At d=88 (effective cutoff=81), mutation in store 1 at d=81 MUST appear in store 0's item_global_rmean_28_h!
+    v_b = f_base.filter((pl.col("item_idx") == 0) & (pl.col("d_num") == 88))["item_global_rmean_28_h"].item()
+    v_m = f_mut.filter((pl.col("item_idx") == 0) & (pl.col("d_num") == 88))["item_global_rmean_28_h"].item()
+    assert v_m > v_b + 10.0
+
+
+def test_active_target_only_matches_full_panel_common_rows() -> None:
+    store0, cal, items, stores, hier = _make_panel(days=120)
+    full = compute_features_for_store(store0, cal, items, stores, hier, horizon_shift=14, active_target_only=False)
+    act = compute_features_for_store(store0, cal, items, stores, hier, horizon_shift=14, active_target_only=True)
+    _assert_frames_equal_on_features(full.filter(~pl.col("is_pre_launch_price")), act)
+

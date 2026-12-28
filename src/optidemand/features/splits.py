@@ -67,6 +67,22 @@ def bucket_for_horizon_step(h: int) -> HorizonBucket:
     raise ValueError(f"No bucket configured for step h={h}")
 
 
+def assert_valid_horizon_routing(origin_d: int, target_d: int, bucket: HorizonBucket) -> None:
+    """Enforce Codex Gate 1 H2: strict bucket routing and causal effective cutoff <= origin_d."""
+    step = target_d - origin_d
+    if not (bucket.h_min <= step <= bucket.h_max):
+        raise ValueError(
+            f"Invalid horizon routing: origin={origin_d}, target={target_d} (step={step}) "
+            f"outside bucket {bucket.name} [{bucket.h_min}, {bucket.h_max}]."
+        )
+    effective_cutoff = target_d - bucket.shift_days
+    if effective_cutoff > origin_d:
+        raise PermissionError(
+            f"Horizon leakage detected: effective_cutoff={effective_cutoff} > origin_d={origin_d} "
+            f"for bucket {bucket.name}."
+        )
+
+
 def assert_no_holdout_access(max_d_num: int, allow_holdout: bool = False) -> None:
     """Prevent accidental training/tuning access to final holdout (d_1914..d_1941)."""
     if max_d_num > TRAIN_END_D and not allow_holdout:
