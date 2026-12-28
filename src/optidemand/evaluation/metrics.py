@@ -49,6 +49,31 @@ def interval_width(lower: np.ndarray, upper: np.ndarray) -> float:
     return float(np.mean(np.maximum(upper - lower, 0.0)))
 
 
+def interval_score(y_true: np.ndarray, lower: np.ndarray, upper: np.ndarray, alpha: float = 0.20) -> float:
+    """Winkler / proper interval score for a central (1 - alpha) interval (lower is better)."""
+    if not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
+    y = np.asarray(y_true, dtype=np.float64)
+    lo = np.asarray(lower, dtype=np.float64)
+    hi = np.asarray(upper, dtype=np.float64)
+    width = np.maximum(hi - lo, 0.0)
+    below = np.maximum(lo - y, 0.0)
+    above = np.maximum(y - hi, 0.0)
+    return float(np.mean(width + (2.0 / alpha) * below + (2.0 / alpha) * above))
+
+
+def brier_score(y_binary: np.ndarray, prob: np.ndarray) -> float:
+    y = np.asarray(y_binary, dtype=np.float64)
+    p = np.clip(np.asarray(prob, dtype=np.float64), 0.0, 1.0)
+    return float(np.mean((p - y) ** 2))
+
+
+def binary_log_loss(y_binary: np.ndarray, prob: np.ndarray, eps: float = 1e-7) -> float:
+    y = np.asarray(y_binary, dtype=np.float64)
+    p = np.clip(np.asarray(prob, dtype=np.float64), eps, 1.0 - eps)
+    return float(-np.mean(y * np.log(p) + (1.0 - y) * np.log(1.0 - p)))
+
+
 def quantile_crossing_rate(q_matrix: np.ndarray) -> float:
     """Fraction of rows where any adjacent quantile pair violates monotonicity q_k <= q_{k+1}.
 
@@ -211,22 +236,26 @@ class M5HierarchicalEvaluator:
 
             mse = np.mean((agg_true - agg_pred) ** 2, axis=1)
             valid = info["valid_mask"]
+            has_valid_weight = bool(np.any(valid & (info["weights"] > 0.0)))
             rmsse_arr = np.zeros(n_g, dtype=np.float64)
             rmsse_arr[valid] = np.sqrt(mse[valid] / info["scales"][valid])
-            lvl_wrmsse = float(np.sum(info["weights"][valid] * rmsse_arr[valid]))
-            wrmsse_values.append(lvl_wrmsse)
+            lvl_wrmsse = float(np.sum(info["weights"][valid] * rmsse_arr[valid])) if has_valid_weight else None
+            if lvl_wrmsse is not None:
+                wrmsse_values.append(lvl_wrmsse)
+            lvl_wmape = wmape(agg_true.ravel(), agg_pred.ravel())
             per_level[info["name"]] = {
                 "n_series": n_g,
                 "skipped_zero_scale": info["skipped_series"],
-                "wrmsse": round(lvl_wrmsse, 6),
-                "wmape": round(wmape(agg_true.ravel(), agg_pred.ravel()) or 0.0, 5),
+                "wrmsse": round(lvl_wrmsse, 6) if lvl_wrmsse is not None else None,
+                "wmape": round(lvl_wmape, 5) if lvl_wmape is not None else None,
                 "mae": round(mae(agg_true.ravel(), agg_pred.ravel()), 5),
             }
 
-        overall_wrmsse = float(np.mean(wrmsse_values))
+        overall_wrmsse = float(np.mean(wrmsse_values)) if wrmsse_values else None
         return {
-            "wrmsse": round(overall_wrmsse, 6),
+            "wrmsse": round(overall_wrmsse, 6) if overall_wrmsse is not None else None,
             "bottom_rmsse_weighted": per_level["L12_Store_Item"]["wrmsse"],
+            "valid_levels_count": len(wrmsse_values),
             "total_series_across_12_levels": sum(i["n_groups"] for i in self.level_info),
             "max_coherence_error": round(max_coherence_err, 12),
             "levels": per_level,
