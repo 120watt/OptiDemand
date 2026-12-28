@@ -1,0 +1,47 @@
+# Private / local-only directories (never commit)
+.ai-handoff/
+legacy_private/
+
+# Data and generated model/report artifacts
+data/raw/
+data/interim/
+data/processed/
+data/*
+!data/.gitkeep
+artifacts/*
+!artifacts/.gitkeep
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+kaggle.json
+
+# OS / editor metadata
+desktop.ini
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+*.log
+*.tmp
