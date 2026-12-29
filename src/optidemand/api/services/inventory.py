@@ -11,6 +11,7 @@ Phase 7G fixes:
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -96,10 +97,43 @@ def _origin_prices_at(panel: CustomPanel, end_t: int, default_price: float) -> n
     return out
 
 
-def _resolve_sku_idx(panel: CustomPanel, store_id: str | None, item_id: str | None) -> int:
+LEADING_SKU_RULE = "highest_observed_volume_tiebreak_store_item"
+
+
+def _observed_totals(panel: CustomPanel, end_t: int | None = None) -> np.ndarray:
+    """Total genuinely observed sales strictly prior to `end_t` (zero future leakage!)."""
+    cut = panel.sales_wide.shape[1] if end_t is None else max(0, min(end_t, panel.sales_wide.shape[1]))
+    if cut == 0:
+        return np.zeros(panel.sales_wide.shape[0], dtype=np.float64)
+    return np.sum(np.where(panel.active_wide[:, :cut], panel.sales_wide[:, :cut], 0.0), axis=1)
+
+
+def _rank_indices_by_volume(panel: CustomPanel, indices: np.ndarray, end_t: int | None = None) -> np.ndarray:
+    """Sort SKU indices by (-observed_total_volume, store_id ASC, item_id ASC)."""
+    totals = _observed_totals(panel, end_t=end_t)
+    stores = panel.meta_df["store_id"].astype(str).to_numpy()
+    items = panel.meta_df["item_id"].astype(str).to_numpy()
+    ordered = sorted(
+        (int(i) for i in indices),
+        key=lambda i: (-float(totals[i]), str(stores[i]), str(items[i])),
+    )
+    return np.asarray(ordered, dtype=np.int64)
+
+
+def _resolve_sku_idx(
+    panel: CustomPanel,
+    store_id: str | None,
+    item_id: str | None,
+    *,
+    end_t: int | None = None,
+) -> tuple[int, str]:
+    """Resolve store/SKU deterministically.
+
+    - Both provided: exact match (404 if absent).
+    - Either or both omitted: highest total observed volume within the matching slice
+      (strictly <= `end_t`), deterministic tie-break `(store_id ASC, item_id ASC)`.
+    """
     df = panel.meta_df
-    if store_id is None and item_id is None:
-        return 0
     mask = np.ones(len(df), dtype=bool)
     if store_id is not None:
         mask &= df["store_id"].to_numpy() == store_id
@@ -108,7 +142,10 @@ def _resolve_sku_idx(panel: CustomPanel, store_id: str | None, item_id: str | No
     idxs = np.flatnonzero(mask)
     if idxs.size == 0:
         raise APIError(404, "sku_not_found", f"SKU ({store_id}, {item_id}) not found in uploaded dataset.")
-    return int(idxs[0])
+    if store_id is not None and item_id is not None:
+        return int(idxs[0]), "explicit_selection"
+    ranked = _rank_indices_by_volume(panel, idxs, end_t=end_t)
+    return int(ranked[0]), LEADING_SKU_RULE
 
 
 def _residual_pool_from_panel(panel: CustomPanel, end_t: int | None = None) -> CumulativeResidualPool:
@@ -241,7 +278,7 @@ def recommend_sku_order(
     has_price_col: bool,
 ) -> dict[str, Any]:
     panel = load_custom_panel(parquet_path, default_price=req.params.default_retail_price)
-    idx = _resolve_sku_idx(panel, req.store_id, req.item_id)
+    idx, selection_rule = _resolve_sku_idx(panel, req.store_id, req.item_id)
     inv_params = _to_policy_params(req.params)
     p_days = compute_protection_days(inv_params.lead_time_days, inv_params.review_period_days)
     fc_res = load_forecast_with_metadata(
@@ -266,6 +303,27 @@ def recommend_sku_order(
         min_order_qty=inv_params.min_order_qty,
         case_pack_size=inv_params.case_pack_size,
     )
+    # Compute transparent backend-derived intermediate constraint steps (pure Python math)
+    raw_target = float(plan.get("target_order_up_to", plan.get("order_up_to", 0.0)))
+    raw_prelim = max(0.0, raw_target - inv_pos)
+    after_moq = float(
+        apply_order_constraints(
+            np.array([raw_prelim]),
+            np.array([req.current_inventory]),
+            np.array([req.outstanding_orders]),
+            np.array([0.0]),
+            InventoryPolicyParams(**{**inv_params.__dict__, "case_pack_size": 1, "max_storage_capacity": None}),
+        )[0]
+    )
+    after_pack = float(
+        apply_order_constraints(
+            np.array([raw_prelim]),
+            np.array([req.current_inventory]),
+            np.array([req.outstanding_orders]),
+            np.array([0.0]),
+            InventoryPolicyParams(**{**inv_params.__dict__, "max_storage_capacity": None}),
+        )[0]
+    )
     rec_pre_cap = float(plan["recommended_order_qty"])
     rec_post_cap = float(
         apply_order_constraints(
@@ -278,25 +336,55 @@ def recommend_sku_order(
     )
     cap_clamped = abs(rec_post_cap - rec_pre_cap) > 1e-9
     end_pos = inv_pos + rec_post_cap
+    row = panel.meta_df.iloc[idx]
+    price = float(row["origin_price"])
+    unit_cost = float(derive_sku_costs(np.array([price]), inv_params).unit_cost[0])
+    binding_parts: list[str] = []
+    if cap_clamped:
+        binding_parts.append("max_storage_capacity")
+    if after_moq > raw_prelim + 1e-9:
+        binding_parts.append("min_order_qty")
+    if abs(after_pack - after_moq) > 1e-9:
+        binding_parts.append("case_pack_size")
+    if not binding_parts:
+        binding_parts.append("service_target" if rec_post_cap > 0 else "adequate_inventory_position")
+
     plan["recommended_order_qty"] = round(rec_post_cap, 4)
     plan["capacity_clamped"] = cap_clamped
     plan["shortage_prob_after_order_pre_cap"] = plan["shortage_prob_after_order"]
     plan["expected_shortage_after_order_pre_cap"] = plan["expected_shortage_after_order"]
     plan["shortage_prob_after_order"] = round(float(np.mean(sku_samples > end_pos + 1e-9)), 4)
     plan["expected_shortage_after_order"] = round(float(np.mean(np.maximum(sku_samples - end_pos, 0.0))), 4)
+    plan["estimated_unit_cost"] = round(unit_cost, 4)
+    plan["estimated_procurement_spend"] = round(rec_post_cap * unit_cost, 2)
+    plan["calculation_steps"] = {
+        "expected_protection_demand": round(float(plan.get("expected_protection_demand", 0.0)), 4),
+        "safety_stock": round(float(plan.get("safety_stock", 0.0)), 4),
+        "target_order_up_to": round(raw_target, 4),
+        "inventory_position": round(inv_pos, 4),
+        "preliminary_order_qty": round(raw_prelim, 4),
+        "after_moq_qty": round(after_moq, 4),
+        "after_case_pack_qty": round(after_pack, 4),
+        "after_capacity_qty": round(rec_post_cap, 4),
+        "recommended_order_qty": round(rec_post_cap, 4),
+        "binding_constraints": binding_parts,
+        "estimated_unit_cost": round(unit_cost, 4),
+        "estimated_procurement_spend": round(rec_post_cap * unit_cost, 2),
+        "observed_total_volume": round(float(_observed_totals(panel)[idx]), 2),
+    }
 
-    row = panel.meta_df.iloc[idx]
-    price = float(row["origin_price"])
     return {
         "dataset_scope": "custom_upload",
         "store_id": str(row["store_id"]),
         "item_id": str(row["item_id"]),
         "category": str(row["category"]),
+        "selection_rule": selection_rule,
         "model_used": fc_res.model_used,
         "fallback_used": fc_res.fallback_used,
         "forecast_metadata": fc_res.as_meta(),
         "protection_days": p_days,
         "retail_price_used": round(price, 2),
+        "calculated_at": datetime.now(UTC).isoformat(),
         "plan": plan,
         "effective_config": req.model_dump(mode="json"),
         "assumptions_disclosure": _assumptions_note(has_price_col),
@@ -482,7 +570,7 @@ def run_custom_monte_carlo(
     has_price_col: bool,
 ) -> dict[str, Any]:
     panel = load_custom_panel(parquet_path, default_price=req.params.default_retail_price)
-    idx = _resolve_sku_idx(panel, req.store_id, req.item_id)
+    idx, selection_rule = _resolve_sku_idx(panel, req.store_id, req.item_id)
     inv_params = _to_policy_params(req.params)
     max_lt = max(0, req.params.lead_time_days + req.lead_time_delta_days + (3 if req.variable_delay else 0))
     p_days = compute_protection_days(max_lt, req.params.review_period_days)
@@ -553,9 +641,11 @@ def run_custom_monte_carlo(
         "dataset_scope": "custom_upload",
         "store_id": str(panel.meta_df.iloc[idx]["store_id"]),
         "item_id": str(panel.meta_df.iloc[idx]["item_id"]),
+        "selection_rule": selection_rule,
         "model_used": fc_res.model_used,
         "fallback_used": fc_res.fallback_used,
         "forecast_metadata": fc_res.as_meta(),
+        "calculated_at": datetime.now(UTC).isoformat(),
         "monte_carlo": mc,
         "effective_config": req.model_dump(mode="json"),
         "assumptions_disclosure": _assumptions_note(has_price_col),
@@ -569,7 +659,9 @@ def run_custom_optimization(
     has_price_col: bool,
 ) -> dict[str, Any]:
     panel = load_custom_panel(parquet_path, default_price=req.params.default_retail_price)
-    n_use = min(len(panel.meta_df), req.max_skus)
+    all_ranked = _rank_indices_by_volume(panel, np.arange(len(panel.meta_df)))
+    n_use = min(len(all_ranked), req.max_skus)
+    sel_idx = all_ranked[:n_use]
     inv_params = _to_policy_params(req.params)
     p_days = compute_protection_days(inv_params.lead_time_days, inv_params.review_period_days)
     fc_res = load_forecast_with_metadata(
@@ -583,11 +675,12 @@ def run_custom_optimization(
     pool = _residual_pool_from_panel(panel)
     h_mean, _ = _hist_stats(panel)
 
-    sub_prices = panel.meta_df["origin_price"].to_numpy(dtype=np.float64)[:n_use]
-    sub_cats = panel.meta_df["category"].astype(str).tolist()[:n_use]
-    opening = np.round(h_mean[:n_use] * req.initial_days_of_supply)
+    sub_meta = panel.meta_df.iloc[sel_idx].reset_index(drop=True)
+    sub_prices = sub_meta["origin_price"].to_numpy(dtype=np.float64)
+    sub_cats = sub_meta["category"].astype(str).tolist()
+    opening = np.round(h_mean[sel_idx] * req.initial_days_of_supply)
     yhat_cum_all = np.sum(fc_res.preds[:, :p_days], axis=1)
-    samples = pool.sample_protection_demand(yhat_cum_all, p_days, n_paths=150, seed=42)[:n_use]
+    samples = pool.sample_protection_demand(yhat_cum_all, p_days, n_paths=150, seed=42)[sel_idx]
 
     grid = build_candidate_grid(
         demand_samples=samples,
@@ -645,18 +738,34 @@ def run_custom_optimization(
             feasibility_status = "feasible_incumbent_timeout"
         else:
             feasibility_status = "feasible_tolerance_on_grid"
-        recs = [
-            {
-                "store_id": str(panel.meta_df.iloc[i]["store_id"]),
-                "item_id": str(panel.meta_df.iloc[i]["item_id"]),
+        recs = []
+        for i in range(n_use):
+            q_alloc = chosen_q_list[i]
+            max_cand_q = float(max(grid.quantities[i])) if len(grid.quantities[i]) > 0 else q_alloc
+            exp_d = float(grid.expected_demands[i])
+            req_gap = max(0.0, exp_d - float(opening[i]))
+            deferred_qty = max(0.0, req_gap - q_alloc)
+            reason = (
+                "Adequate opening stock"
+                if req_gap <= 1e-6 and q_alloc <= 1e-6
+                else "Deferred (budget / constraint trade-off)"
+                if q_alloc <= 1e-6 and req_gap > 1e-6
+                else "Allocated at max grid candidate"
+                if q_alloc >= max_cand_q - 1e-6
+                else "Optimal marginal-cost allocation"
+            )
+            recs.append({
+                "store_id": str(sub_meta.iloc[i]["store_id"]),
+                "item_id": str(sub_meta.iloc[i]["item_id"]),
                 "category": sub_cats[i],
                 "opening_inventory": float(opening[i]),
-                "expected_demand_p": round(float(grid.expected_demands[i]), 2),
-                "order_qty": chosen_q_list[i],
-                "estimated_spend": round(chosen_q_list[i] * float(unit_costs[i]), 2),
-            }
-            for i in range(n_use)
-        ]
+                "expected_demand_p": round(exp_d, 2),
+                "unit_cost": round(float(unit_costs[i]), 4),
+                "order_qty": q_alloc,
+                "deferred_qty": round(deferred_qty, 2),
+                "estimated_spend": round(q_alloc * float(unit_costs[i]), 2),
+                "allocation_reason": reason,
+            })
         actionable_export_allowed = True
     else:
         is_zero_order_plan = False

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from datetime import date as _date
+from datetime import timedelta as _timedelta
 from pathlib import Path
 from typing import Any
 
@@ -236,10 +238,16 @@ def get_dataset_forecasts(
             hi_list: list[float | None] = []
             for h_i in range(horizon_days):
                 if h_i < direct_d:
-                    lo_v = round(max(float(fc_res.preds[i, h_i]) + float(rq["q10"]), 0.0), 3)
-                    hi_v = round(max(float(fc_res.preds[i, h_i]) + float(rq["q90"]), lo_v), 3)
-                    lo_list.append(lo_v)
-                    hi_list.append(hi_v)
+                    q10_f = float(rq["q10"])
+                    q90_f = float(rq["q90"])
+                    if np.isfinite(q10_f) and np.isfinite(q90_f) and q10_f <= q90_f:
+                        lo_v = round(max(float(fc_res.preds[i, h_i]) + q10_f, 0.0), 3)
+                        hi_v = round(max(float(fc_res.preds[i, h_i]) + q90_f, lo_v), 3)
+                        lo_list.append(lo_v)
+                        hi_list.append(hi_v)
+                    else:
+                        lo_list.append(None)
+                        hi_list.append(None)
                 else:
                     # Do NOT present extrapolated tail days as independently calibrated intervals!
                     lo_list.append(None)
@@ -257,8 +265,20 @@ def get_dataset_forecasts(
     else:
         intervals_src = "model_validation_residual_quantiles"
 
+    origin_str = fc_res.origin_date or (panel.dates[-1] if panel.dates else None)
+    horizon_dates: list[str] = []
+    if origin_str:
+        try:
+            start_dt = _date.fromisoformat(origin_str) + _timedelta(days=1)
+            horizon_dates = [(start_dt + _timedelta(days=k)).isoformat() for k in range(horizon_days)]
+        except ValueError:
+            horizon_dates = []
+
     meta_out = fc_res.as_meta()
-    has_direct_intervals = bool(rq and direct_d > 0)
+    has_direct_intervals = bool(rq and direct_d > 0 and any(
+        isinstance(e.get("p10"), list) and any(v is not None for v in e["p10"][:direct_d])
+        for e in rows
+    ))
     meta_out["direct_horizon_intervals_available"] = has_direct_intervals
     meta_out["calibrated_interval_days"] = int(direct_d) if has_direct_intervals else 0
     meta_out["interval_calibration_applicable"] = bool(fc_res.interval_calibration_applicable and has_direct_intervals)
@@ -266,6 +286,8 @@ def get_dataset_forecasts(
         "dataset_scope": "custom_upload",
         "dataset_id": ds_id,
         "dataset_version": ver.version,
+        "model_artifact_id": latest.id if latest else None,
+        "dates": horizon_dates,
         **meta_out,
         "horizon_days": horizon_days,
         "intervals_source": intervals_src,

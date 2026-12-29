@@ -1,5 +1,6 @@
 export type Points = (number | null)[];
 export interface FuturePrediction {
+  origin_date?: string | null;
   dates: string[];
   values: Points;
   trained_horizon_days: number;

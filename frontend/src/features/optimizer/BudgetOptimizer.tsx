@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import {
@@ -10,6 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../../api/endpoints";
+import { queryKeys } from "../../api/queryKeys";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
 import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
@@ -107,6 +108,8 @@ type OptSnapParams = {
   dataset: string;
   version: number | null;
   model_name: string | null;
+  strict_model: boolean;
+  strict_horizon: boolean;
   budget: number;
   min_fill_rate_pct: number | null;
   total_capacity: number | null;
@@ -130,6 +133,8 @@ export function BudgetOptimizer() {
   const scopeKey = `${dataset}@${version || "latest"}`;
 
   const [modelName, setModelName] = useState("");
+  const [strictModel, setStrictModel] = useState(false);
+  const [strictHorizon, setStrictHorizon] = useState(false);
   const [budget, setBudget] = useState(250);
   const [minFillPct, setMinFillPct] = useState("");
   const [totalCap, setTotalCap] = useState("");
@@ -145,11 +150,28 @@ export function BudgetOptimizer() {
   const [defaultRetailPrice, setDefaultRetailPrice] = useState(10.0);
   const [lostMarginMultiplier, setLostMarginMultiplier] = useState(1.0);
 
+  const modelsQuery = useQuery({
+    queryKey: queryKeys.models(dataset, verNum),
+    queryFn: ({ signal }) => api.models(dataset, verNum, signal),
+    enabled: !!dataset,
+  });
+
+  const artifactKey = useMemo(
+    () =>
+      (modelsQuery.data ?? [])
+        .map((m) => `${m.model_name}:${m.id}:${m.artifact_sha256.slice(0, 8)}`)
+        .sort()
+        .join("|"),
+    [modelsQuery.data],
+  );
+
   const optParams: OptSnapParams = useMemo(
     () => ({
       dataset,
       version: verNum ?? null,
       model_name: modelName || null,
+      strict_model: strictModel,
+      strict_horizon: strictHorizon,
       budget,
       min_fill_rate_pct: minFillPct.trim() === "" ? null : Number(minFillPct),
       total_capacity: totalCap.trim() === "" ? null : Number(totalCap),
@@ -169,6 +191,8 @@ export function BudgetOptimizer() {
       dataset,
       verNum,
       modelName,
+      strictModel,
+      strictHorizon,
       budget,
       minFillPct,
       totalCap,
@@ -200,8 +224,8 @@ export function BudgetOptimizer() {
           initial_days_of_supply: p.initial_days_of_supply,
           time_limit_sec: 10.0,
           mip_rel_gap: 0.005,
-          strict_model: false,
-          strict_horizon: false,
+          strict_model: p.strict_model,
+          strict_horizon: p.strict_horizon,
           params: {
             mode: "lost_sales" as const,
             lead_time_days: p.lead_time_days,
@@ -224,6 +248,7 @@ export function BudgetOptimizer() {
 
   const optSnap = useCalculationSnapshot<OptSnapParams, OptimizeResponse>({
     scopeKey,
+    artifactKey,
     currentParams: optParams,
     runFn: runOptimize,
   });
@@ -617,6 +642,27 @@ export function BudgetOptimizer() {
             </label>
           </div>
         </details>
+
+        <div className="row wrap">
+          <label className="check-pill" htmlFor="opt-strict-model">
+            <input
+              id="opt-strict-model"
+              type="checkbox"
+              checked={strictModel}
+              onChange={(e) => setStrictModel(e.target.checked)}
+            />
+            <span>Strict model (422 if unavailable)</span>
+          </label>
+          <label className="check-pill" htmlFor="opt-strict-horizon">
+            <input
+              id="opt-strict-horizon"
+              type="checkbox"
+              checked={strictHorizon}
+              onChange={(e) => setStrictHorizon(e.target.checked)}
+            />
+            <span>Strict horizon (422 if extrapolated)</span>
+          </label>
+        </div>
 
         {optSnap.error && (
           <ErrorState

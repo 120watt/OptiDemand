@@ -32,6 +32,8 @@ type RiskSnapParams = {
   store_id: string | null;
   item_id: string | null;
   model_name: string | null;
+  strict_model: boolean;
+  strict_horizon: boolean;
   current_inventory: number;
   demand_multiplier: number;
   lead_time_delta_days: number;
@@ -52,6 +54,8 @@ export function RiskAnalysis() {
 
   const [skuKey, setSkuKey] = useState("");
   const [modelName, setModelName] = useState("");
+  const [strictModel, setStrictModel] = useState(false);
+  const [strictHorizon, setStrictHorizon] = useState(false);
   const [onHand, setOnHand] = useState(10);
   const [demandMult, setDemandMult] = useState(1.0);
   const [ltDelta, setLtDelta] = useState(0);
@@ -66,6 +70,21 @@ export function RiskAnalysis() {
   useEffect(() => {
     setSkuKey("");
   }, [scopeKey]);
+
+  const modelsQuery = useQuery({
+    queryKey: queryKeys.models(dataset, verNum),
+    queryFn: ({ signal }) => api.models(dataset, verNum, signal),
+    enabled: !!dataset,
+  });
+
+  const artifactKey = useMemo(
+    () =>
+      (modelsQuery.data ?? [])
+        .map((m) => `${m.model_name}:${m.id}:${m.artifact_sha256.slice(0, 8)}`)
+        .sort()
+        .join("|"),
+    [modelsQuery.data],
+  );
 
   const seriesQuery = useQuery({
     queryKey: queryKeys.series(dataset, {
@@ -94,6 +113,8 @@ export function RiskAnalysis() {
       store_id: chosenSku?.[0] ?? null,
       item_id: chosenSku?.[1] ?? null,
       model_name: modelName || null,
+      strict_model: strictModel,
+      strict_horizon: strictHorizon,
       current_inventory: onHand,
       demand_multiplier: demandMult,
       lead_time_delta_days: ltDelta,
@@ -110,6 +131,8 @@ export function RiskAnalysis() {
       verNum,
       chosenSku,
       modelName,
+      strictModel,
+      strictHorizon,
       onHand,
       demandMult,
       ltDelta,
@@ -132,8 +155,8 @@ export function RiskAnalysis() {
           store_id: p.store_id,
           item_id: p.item_id,
           model_name: p.model_name as never,
-          strict_model: false,
-          strict_horizon: false,
+          strict_model: p.strict_model,
+          strict_horizon: p.strict_horizon,
           current_inventory: p.current_inventory,
           demand_multiplier: p.demand_multiplier,
           lead_time_delta_days: p.lead_time_delta_days,
@@ -164,6 +187,7 @@ export function RiskAnalysis() {
 
   const mcSnap = useCalculationSnapshot<RiskSnapParams, MonteCarloResponse>({
     scopeKey,
+    artifactKey,
     currentParams: mcParams,
     runFn: runMc,
   });
@@ -490,17 +514,37 @@ export function RiskAnalysis() {
           </div>
         </details>
 
-        <label className="check-pill">
-          <input
-            type="checkbox"
-            checked={variableDelay}
-            onChange={(e) => setVariableDelay(e.target.checked)}
-          />
-          <span>
-            Enable stochastic supplier delay (+0 to +3 extra days sampled per
-            order)
-          </span>
-        </label>
+        <div className="row wrap">
+          <label className="check-pill">
+            <input
+              type="checkbox"
+              checked={variableDelay}
+              onChange={(e) => setVariableDelay(e.target.checked)}
+            />
+            <span>
+              Enable stochastic supplier delay (+0 to +3 extra days sampled per
+              order)
+            </span>
+          </label>
+          <label className="check-pill" htmlFor="risk-strict-model">
+            <input
+              id="risk-strict-model"
+              type="checkbox"
+              checked={strictModel}
+              onChange={(e) => setStrictModel(e.target.checked)}
+            />
+            <span>Strict model (422 if unavailable)</span>
+          </label>
+          <label className="check-pill" htmlFor="risk-strict-horizon">
+            <input
+              id="risk-strict-horizon"
+              type="checkbox"
+              checked={strictHorizon}
+              onChange={(e) => setStrictHorizon(e.target.checked)}
+            />
+            <span>Strict horizon (422 if extrapolated)</span>
+          </label>
+        </div>
 
         {mcSnap.error && (
           <ErrorState
@@ -561,8 +605,12 @@ export function RiskAnalysis() {
               </div>
             </div>
             <small>
-              <strong>Simulated scenario snapshot:</strong> model{" "}
-              {friendlyModelName(mcSnap.data.model_used)} · demand{" "}
+              <strong>Simulated scenario snapshot:</strong>{" "}
+              {mcSnap.data.store_id} · {mcSnap.data.item_id} (
+              {mcSnap.data.selection_rule === "explicit_selection"
+                ? "explicit"
+                : "highest observed volume"}
+              ) · model {friendlyModelName(mcSnap.data.model_used)} · demand{" "}
               {mcUsed.demand_multiplier}× · LT shift{" "}
               {mcUsed.lead_time_delta_days >= 0 ? "+" : ""}
               {mcUsed.lead_time_delta_days}d · variable delay{" "}

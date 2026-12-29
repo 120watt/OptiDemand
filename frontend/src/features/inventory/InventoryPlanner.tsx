@@ -67,6 +67,7 @@ type RecSnapParams = {
   item_id: string | null;
   model_name: string | null;
   strict_model: boolean;
+  strict_horizon: boolean;
   current_inventory: number;
   outstanding_orders: number;
   params: SharedParams;
@@ -96,6 +97,7 @@ export function InventoryPlanner() {
   // Shared inventory params (units match backend schema explicitly)
   const [modelName, setModelName] = useState("");
   const [strictModel, setStrictModel] = useState(false);
+  const [strictHorizon, setStrictHorizon] = useState(false);
   const [mode, setMode] = useState<"lost_sales" | "backorder">("lost_sales");
   const [leadTime, setLeadTime] = useState(7);
   const [reviewPeriod, setReviewPeriod] = useState(7);
@@ -125,6 +127,21 @@ export function InventoryPlanner() {
 
   const protectionDays = reviewPeriod + Math.max(leadTime - 1, 0);
   const pInvalid = protectionDays > 28;
+
+  const modelsQuery = useQuery({
+    queryKey: queryKeys.models(dataset, verNum),
+    queryFn: ({ signal }) => api.models(dataset, verNum, signal),
+    enabled: !!dataset,
+  });
+
+  const artifactKey = useMemo(
+    () =>
+      (modelsQuery.data ?? [])
+        .map((m) => `${m.model_name}:${m.id}:${m.artifact_sha256.slice(0, 8)}`)
+        .sort()
+        .join("|"),
+    [modelsQuery.data],
+  );
 
   const seriesQuery = useQuery({
     queryKey: queryKeys.series(dataset, {
@@ -187,6 +204,7 @@ export function InventoryPlanner() {
       item_id: chosenSku?.[1] ?? null,
       model_name: modelName || null,
       strict_model: strictModel,
+      strict_horizon: strictHorizon,
       current_inventory: onHand,
       outstanding_orders: onOrder,
       params: sharedParams,
@@ -197,6 +215,7 @@ export function InventoryPlanner() {
       chosenSku,
       modelName,
       strictModel,
+      strictHorizon,
       onHand,
       onOrder,
       sharedParams,
@@ -213,7 +232,7 @@ export function InventoryPlanner() {
           item_id: p.item_id,
           model_name: p.model_name as never,
           strict_model: p.strict_model,
-          strict_horizon: false,
+          strict_horizon: p.strict_horizon,
           current_inventory: p.current_inventory,
           outstanding_orders: p.outstanding_orders,
           params: p.params,
@@ -225,6 +244,7 @@ export function InventoryPlanner() {
 
   const recSnap = useCalculationSnapshot<RecSnapParams, RecommendResponse>({
     scopeKey,
+    artifactKey,
     currentParams: recParams,
     runFn: runRecommend,
   });
@@ -261,6 +281,7 @@ export function InventoryPlanner() {
 
   const simSnap = useCalculationSnapshot<SimSnapParams, SimulateResponse>({
     scopeKey,
+    artifactKey,
     currentParams: simParams,
     runFn: runSimulate,
   });
@@ -578,7 +599,11 @@ export function InventoryPlanner() {
               )}
               <small>
                 <strong>Calculated for snapshot:</strong> {rec.store_id} ·{" "}
-                {rec.item_id} · model {friendlyModelName(rec.model_used)} · L=
+                {rec.item_id} (
+                {rec.selection_rule === "explicit_selection"
+                  ? "explicit"
+                  : "highest observed volume"}
+                ) · model {friendlyModelName(rec.model_used)} · L=
                 {recUsed.params.lead_time_days}d, R=
                 {recUsed.params.review_period_days}d (P={rec.protection_days}d) ·
                 on-hand {recUsed.current_inventory}, on-order{" "}
@@ -1160,17 +1185,32 @@ export function InventoryPlanner() {
             </label>
           </div>
         </details>
-        <label className="check-pill">
-          <input
-            type="checkbox"
-            checked={strictModel}
-            onChange={(e) => setStrictModel(e.target.checked)}
-          />
-          <span>
-            Strict mode (reject with HTTP 422 instead of falling back if model
-            or window is unavailable)
-          </span>
-        </label>
+        <div className="row wrap">
+          <label className="check-pill" htmlFor="inv-strict-model">
+            <input
+              id="inv-strict-model"
+              type="checkbox"
+              checked={strictModel}
+              onChange={(e) => setStrictModel(e.target.checked)}
+            />
+            <span>
+              Strict model (HTTP 422 if requested model or simulation window is
+              unavailable)
+            </span>
+          </label>
+          <label className="check-pill" htmlFor="inv-strict-horizon">
+            <input
+              id="inv-strict-horizon"
+              type="checkbox"
+              checked={strictHorizon}
+              onChange={(e) => setStrictHorizon(e.target.checked)}
+            />
+            <span>
+              Strict horizon (SKU Planner: HTTP 422 if protection P exceeds
+              trained horizon)
+            </span>
+          </label>
+        </div>
         {exportMut.error && (
           <p role="alert" className="negative">
             {exportMut.error.message}

@@ -69,6 +69,9 @@ export interface ForecastsResponse {
   dataset_scope: "custom_upload";
   dataset_id: string;
   dataset_version: number;
+  model_artifact_id?: string | null;
+  dates?: string[];
+  forecast_origin_date?: string | null;
   model_requested: string | null;
   model_used: string;
   fallback_used: boolean;
@@ -123,6 +126,8 @@ export interface RecommendResponse {
   store_id: string;
   item_id: string;
   category: string;
+  selection_rule?: string;
+  calculated_at?: string;
   model_used: string;
   fallback_used: boolean;
   forecast_metadata: Fields;
@@ -164,7 +169,9 @@ export interface PolicyMetrics extends Fields {
   order_count?: number;
   total_units_ordered?: number;
   total_demand?: number;
-  lost_sales_units?: number;
+  lost_sales?: number;
+  units_short?: number;
+  ending_backorder?: number;
 }
 
 export interface SimulateResponse {
@@ -200,6 +207,8 @@ export interface MonteCarloResponse {
   dataset_scope: "custom_upload";
   store_id: string;
   item_id: string;
+  selection_rule?: string;
+  calculated_at?: string;
   model_used: string;
   fallback_used: boolean;
   forecast_metadata: Fields;
@@ -215,8 +224,11 @@ export interface OptimizeRecommendation {
   category: string;
   opening_inventory: number;
   expected_demand_p: number;
+  unit_cost?: number;
   order_qty: number;
+  deferred_qty?: number;
   estimated_spend: number;
+  allocation_reason?: string;
 }
 
 export interface OptimizeMethodRow extends Fields {

@@ -88,6 +88,7 @@ export function mount(
     ],
     "/datasets/retail/eda": eda,
     "/datasets/retail/series": series,
+    "/datasets/retail/models": [],
     "/jobs": { items: [], total: 0 },
     "/capabilities": { upload_limits: { max_upload_bytes: 10000 } },
     "/datasets/upload": dataset,

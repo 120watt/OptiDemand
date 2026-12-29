@@ -26,6 +26,7 @@ import {
   type IntervalStatusInfo,
 } from "../../components/charts/ForecastComparisonChart";
 import type { Intervals } from "../../components/charts/forecast";
+import { alignForecastIntervals } from "../../components/charts/alignIntervals";
 import { saveFile } from "../../lib/csv";
 import { formatNum, formatPct, friendlyModelName, plural } from "../../lib/format";
 import type {
@@ -239,19 +240,27 @@ export function Forecasting() {
     [latestModels],
   );
 
-  // Part 2: Align interval request to the active chart horizon, keep valid direct-day intervals even when tail is extrapolated, and report exact status per model.
+  const trainedModelKey = useMemo(
+    () =>
+      latestModels
+        .map((m) => `${m.model_name}:${m.id}:${m.artifact_sha256.slice(0, 8)}`)
+        .join("|"),
+    [latestModels],
+  );
+
+  // Part 2 / 5B.2: Strict identity, version, origin & date-aligned interval binding.
   const forecastIntervalQuery = useQuery({
     queryKey: queryKeys.forecasts(dataset, {
       version: verNum,
       store_id: targetSku?.store_id,
       item_id: targetSku?.item_id,
       horizon_days: chartHorizon,
-      models: trainedModelNames.join(","),
+      models: trainedModelKey,
     }),
     queryFn: async ({ signal }) => {
       const intervals: Intervals = {};
       const status: Record<string, IntervalStatusInfo> = {};
-      if (!targetSku || !trainedModelNames.length) {
+      if (!targetSku || !trainedModelNames.length || !seriesQuery.data) {
         return { intervals, status };
       }
       await Promise.all(
@@ -269,64 +278,17 @@ export function Forecasting() {
               },
               signal,
             );
-            if (res.model_used !== mname) {
-              status[mname] = {
-                state: "fallback",
-                message: `Forecast endpoint fell back to ${friendlyModelName(res.model_used)}; intervals withheld to avoid misattribution.`,
-              };
-              return;
-            }
-            const s0 = res.series[0];
-            const directDays = res.directly_predicted_days;
-            const futDates =
-              seriesQuery.data?.future_predictions?.[mname]?.dates ?? [];
-            const hasDirect =
-              res.direct_horizon_intervals_available ??
-              Boolean(
-                s0?.p10 &&
-                  s0?.p90 &&
-                  s0.p10
-                    .slice(0, directDays)
-                    .some((v, idx) => v != null && s0.p90?.[idx] != null),
-              );
-            if (!hasDirect || !s0?.p10 || !s0?.p90 || directDays <= 0) {
-              status[mname] = {
-                state: "missing",
-                message: `No calibrated residual intervals saved for ${friendlyModelName(mname)}.`,
-              };
-              return;
-            }
-            const byDate: Record<
-              string,
-              { p10: number | null; p90: number | null; extrapolated: boolean }
-            > = {};
-            let validCount = 0;
-            futDates.slice(0, chartHorizon).forEach((dt, i) => {
-              const isExtrap = i >= directDays;
-              const lo = s0.p10?.[i] ?? null;
-              const hi = s0.p90?.[i] ?? null;
-              if (!isExtrap && lo != null && hi != null) validCount += 1;
-              byDate[dt] = {
-                p10: isExtrap ? null : lo,
-                p90: isExtrap ? null : hi,
-                extrapolated: isExtrap,
-              };
+            const checked = alignForecastIntervals(res, {
+              datasetId: dataset,
+              datasetVersion: verNum,
+              modelName: mname,
+              storeId: targetSku.store_id,
+              itemId: targetSku.item_id,
+              series: seriesQuery.data,
+              chartHorizon,
             });
-            if (validCount === 0) {
-              status[mname] = {
-                state: "missing",
-                message: `No date-aligned direct-horizon intervals available for ${friendlyModelName(mname)}.`,
-              };
-              return;
-            }
-            intervals[mname] = byDate;
-            status[mname] = {
-              state: "ready",
-              message:
-                res.extrapolated_days > 0
-                  ? `P10–P90 bands available for direct days 1–${res.directly_predicted_days} (${plural(res.extrapolated_days, "extrapolated tail day")} excluded).`
-                  : `P10–P90 residual bands available for days 1–${validCount} (in-sample validation residuals).`,
-            };
+            status[mname] = checked.status;
+            if (checked.aligned) intervals[mname] = checked.aligned;
           } catch (err) {
             status[mname] = {
               state: "error",
@@ -337,7 +299,8 @@ export function Forecasting() {
       );
       return { intervals, status };
     },
-    enabled: !!dataset && !!targetSku && trainedModelNames.length > 0,
+    enabled:
+      !!dataset && !!targetSku && !!seriesQuery.data && trainedModelNames.length > 0,
   });
 
   const intervalStatusMap = useMemo(() => {

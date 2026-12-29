@@ -8,6 +8,7 @@ import json
 import os
 import re
 from datetime import date as _date
+from datetime import timedelta as _timedelta
 from pathlib import Path
 from typing import Any
 
@@ -312,8 +313,8 @@ def compute_dataset_eda(
     cur_max = _parse_iso_calendar_date(end_date, "end_date") if end_date and end_date.strip() else df["date"].max()
     try:
         cur_days = int((cur_max - cur_min).days + 1)
-        prev_end = cur_min - pd.Timedelta(days=1)
-        prev_start = prev_end - pd.Timedelta(days=cur_days - 1)
+        prev_end = pd.Timestamp(cur_min.date() - _timedelta(days=1))
+        prev_start = pd.Timestamp(prev_end.date() - _timedelta(days=cur_days - 1))
     except (OverflowError, ValueError, pd.errors.OutOfBoundsDatetime, pd.errors.OutOfBoundsTimedelta):
         cur_days = max(int((df["date"].max() - df["date"].min()).days + 1), 1)
         prev_end = None
@@ -463,7 +464,22 @@ def compute_sku_series(
         .reset_index(drop=True)
     )
     if store_id is None and item_id is None:
-        sel = keys_df.sort_values("total_quantity", ascending=False).iloc[0]
+        sel = keys_df.sort_values(
+            ["total_quantity", "store_id", "item_id"], ascending=[False, True, True]
+        ).iloc[0]
+        store_id, item_id = str(sel["store_id"]), str(sel["item_id"])
+    elif store_id is None or item_id is None:
+        fmask = np.ones(len(keys_df), dtype=bool)
+        if store_id is not None:
+            fmask &= keys_df["store_id"].to_numpy() == store_id
+        if item_id is not None:
+            fmask &= keys_df["item_id"].to_numpy() == item_id
+        sub_k = keys_df[fmask]
+        if sub_k.empty:
+            raise APIError(404, "sku_not_found", f"Series ({store_id}, {item_id}) not found.")
+        sel = sub_k.sort_values(
+            ["total_quantity", "store_id", "item_id"], ascending=[False, True, True]
+        ).iloc[0]
         store_id, item_id = str(sel["store_id"]), str(sel["item_id"])
     mask = np.ones(len(keys_df), dtype=bool)
     if store_id is not None:
@@ -531,10 +547,24 @@ def compute_sku_series(
                 farr = np.load(fp.resolve(), allow_pickle=False).astype(np.float64)
                 if farr.ndim != 2 or farr.shape[0] != n_skus or farr.shape[1] < 1 or not np.all(np.isfinite(farr[s_idx])):
                     continue
+                origin_dt = d_max.date().isoformat()
+                fmeta_p = (models_dir / f"forecast_{mname}_meta.json").resolve()
+                if fmeta_p.is_relative_to(models_dir_resolved) and fmeta_p.exists():
+                    fmeta = json.loads(fmeta_p.read_text(encoding="utf-8"))
+                    if isinstance(fmeta, dict):
+                        if int(fmeta.get("n_skus", n_skus)) != n_skus:
+                            continue
+                        if isinstance(fmeta.get("origin_date"), str):
+                            origin_dt = fmeta["origin_date"]
                 use_h = min(int(horizon_days), int(farr.shape[1]))
-                fut_dates = pd.date_range(d_max + pd.Timedelta(days=1), periods=use_h, freq="D")
+                fut_start = _date.fromisoformat(origin_dt) + _timedelta(days=1)
+                fut_dates = [
+                    (fut_start + _timedelta(days=k)).isoformat()
+                    for k in range(use_h)
+                ]
                 future_preds[mname] = {
-                    "dates": [d.date().isoformat() for d in fut_dates],
+                    "origin_date": origin_dt,
+                    "dates": fut_dates,
                     "values": [round(max(float(v), 0.0), 3) for v in farr[s_idx, :use_h]],
                     "trained_horizon_days": int(farr.shape[1]),
                     "requested_horizon_days": int(horizon_days),
@@ -563,7 +593,9 @@ def compute_sku_series(
         "future_predictions": future_preds,
         "catalog_sample": [
             {"store_id": str(r.store_id), "item_id": str(r.item_id), "category": str(r.category)}
-            for r in keys_df.sort_values("total_quantity", ascending=False).head(100).itertuples(index=False)
+            for r in keys_df.sort_values(
+                ["total_quantity", "store_id", "item_id"], ascending=[False, True, True]
+            ).head(100).itertuples(index=False)
         ],
     }
 

@@ -94,6 +94,7 @@ function renderWithApp(
       if (route === "/datasets/retail/versions")
         return Response.json([version, { ...version, id: "v1", version: 1 }]);
       if (route === "/datasets/retail/series") return Response.json(baseSeries);
+      if (route === "/datasets/retail/models") return Response.json([]);
       if (route === "/jobs") return Response.json({ items: [], total: 0 });
       throw new Error("Unexpected fetch: " + route);
     }),
