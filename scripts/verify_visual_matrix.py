@@ -168,6 +168,7 @@ def main() -> int:
                     for rname, rpath in routes:
                         total += 1
                         key = f"{rname}_{theme}_{w}x{h}"
+                        c_before, h_before, p_before = len(console_errs), len(http_errs), len(page_errs)
                         page.goto(f"http://127.0.0.1:{port}{rpath}", wait_until="networkidle")
                         page.wait_for_timeout(350)
                         metrics = page.evaluate(
@@ -212,9 +213,20 @@ def main() -> int:
                             failures.append(f"{key}: viewport overflow {metrics['sw']}>{metrics['cw']}")
                             ok = False
                         if metrics["nested"]:
-                            nested_overflows.append(f"{key}: {metrics['nested']}")
+                            msg = f"{key}: nested overflow {metrics['nested']}"
+                            nested_overflows.append(msg)
+                            failures.append(msg)
+                            ok = False
                         if metrics["badCanvas"]:
-                            zero_canvases.append(f"{key}: {metrics['badCanvas']}")
+                            msg = f"{key}: zero-size canvas {metrics['badCanvas']}"
+                            zero_canvases.append(msg)
+                            failures.append(msg)
+                            ok = False
+                        if len(console_errs) > c_before or len(http_errs) > h_before or len(page_errs) > p_before:
+                            failures.append(
+                                f"{key}: runtime errors (console={len(console_errs) - c_before}, http={len(http_errs) - h_before}, page={len(page_errs) - p_before})"
+                            )
+                            ok = False
                         if ok:
                             passed += 1
 
@@ -246,7 +258,7 @@ def main() -> int:
     if out_dir:
         (out_dir / "matrix_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
-    return 0 if not (failures or page_errs or http_errs or console_errs) else 1
+    return 0 if not (failures or nested_overflows or zero_canvases or page_errs or http_errs or console_errs) else 1
 
 
 if __name__ == "__main__":

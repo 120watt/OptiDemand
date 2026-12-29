@@ -196,12 +196,21 @@ def _check_restart(
             f"&store_id={baseline_forecast['store_id']}&item_id={baseline_forecast['item_id']}",
         )
         after_fc = json.loads(fc_raw.decode())
+        after_series = after_fc.get("series")
+        after_sku = after_series[0] if isinstance(after_series, list) and after_series else {}
+        after_pts = after_sku.get("point_forecast")
         if (
             st_fc != 200
-            or after_fc.get("model_artifact_id") != baseline_forecast["model_artifact_id"]
-            or after_fc.get("artifact_sha256") != baseline_forecast["artifact_sha256"]
-            or after_fc.get("manifest_sha256") != baseline_forecast["manifest_sha256"]
-            or after_fc["series"][0]["point_forecast"] != baseline_forecast["point_forecast"]
+            or not all(isinstance(after_fc.get(k), str) and after_fc[k] for k in ("model_artifact_id", "artifact_sha256", "manifest_sha256"))
+            or after_fc["model_artifact_id"] != baseline_forecast["model_artifact_id"]
+            or after_fc["artifact_sha256"] != baseline_forecast["artifact_sha256"]
+            or after_fc["manifest_sha256"] != baseline_forecast["manifest_sha256"]
+            or after_sku.get("store_id") != baseline_forecast["store_id"]
+            or after_sku.get("item_id") != baseline_forecast["item_id"]
+            or not isinstance(after_pts, list)
+            or len(after_pts) != 14
+            or not all(isinstance(x, (int, float)) and math.isfinite(float(x)) for x in after_pts)
+            or after_pts != baseline_forecast["point_forecast"]
         ):
             raise RuntimeError("Forecast artifact or deterministic output drifted after recreation.")
         print("[PASS] Deterministic forecast identity & values match after recreation")
@@ -209,9 +218,13 @@ def _check_restart(
     if getattr(args, "other_base_url", ""):
         other_api = f"{args.other_base_url.rstrip('/')}/api/v1"
         st_b, b_raw, _ = _req("GET", f"{other_api}/datasets")
-        b_ids = {d["id"] for d in json.loads(b_raw.decode()).get("items", [])}
-        if st_b != 200 or dataset_id in b_ids:
+        b_payload = json.loads(b_raw.decode())
+        items = b_payload.get("items")
+        if st_b != 200 or not isinstance(items, list) or any(d.get("id") == dataset_id for d in items):
             raise RuntimeError(f"Multi-project isolation violated after recreation: {dataset_id} in B")
+        st_b_get, _, _ = _req("GET", f"{other_api}/datasets/{dataset_id}")
+        if st_b_get != 404:
+            raise RuntimeError(f"Expected 404 for Project A dataset in Project B after recreation, got {st_b_get}")
         print("[PASS] Project B remains isolated after Project A recreation")
 
 
@@ -313,22 +326,34 @@ def main() -> int:
     except ImportError:
         print("[SKIP] PyArrow not installed on host runner; Parquet import skipped.")
 
-    # Verify arbitrary host path blocked
-    outside_path = (
-        str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts")
-        if os.name == "nt"
-        else "/etc/passwd"
+    # Verify arbitrary host path blocked (derive path syntax from server local_dir, not runner OS!)
+    server_local_dir = str(loc.get("local_dir") or "")
+    server_is_windows = ("\\" in server_local_dir) or (len(server_local_dir) >= 2 and server_local_dir[1] == ":")
+    outside_path = r"C:\Windows\System32\drivers\etc\hosts" if server_is_windows else "/etc/passwd"
+    st_bad, bad_raw, _ = _req("POST", f"{api}/datasets/local/register", json_body={"path": outside_path})
+    bad_code = json.loads(bad_raw.decode()).get("error", {}).get("code") if bad_raw else None
+    assert_ok(
+        "Arbitrary path registration blocked (403 path_outside_allowed_dir)",
+        st_bad == 403 and bad_code == "path_outside_allowed_dir",
+        f"status={st_bad}, code={bad_code}",
     )
-    st_bad, _, _ = _req("POST", f"{api}/datasets/local/register", json_body={"path": outside_path})
-    assert_ok("Arbitrary path registration blocked (403)", st_bad == 403, st_bad)
 
     # 4. Multi-project volume isolation check (Project B must NOT see Project A's datasets)
     if getattr(args, "other_base_url", ""):
         other_api = f"{args.other_base_url.rstrip('/')}/api/v1"
         _wait_ready(args.other_base_url.rstrip("/"))
         st_b, b_raw, _ = _req("GET", f"{other_api}/datasets")
-        b_ids = {d["id"] for d in json.loads(b_raw.decode()).get("items", [])}
-        assert_ok("Multi-project isolation (B does not see A)", st_b == 200 and ds_id not in b_ids, f"b_count={len(b_ids)}")
+        b_payload = json.loads(b_raw.decode())
+        b_items = b_payload.get("items")
+        st_b_get, _, _ = _req("GET", f"{other_api}/datasets/{ds_id}")
+        assert_ok(
+            "Multi-project isolation (B excludes A & returns 404)",
+            st_b == 200
+            and isinstance(b_items, list)
+            and all(d.get("id") != ds_id for d in b_items)
+            and st_b_get == 404,
+            f"b_count={len(b_items) if isinstance(b_items, list) else 'invalid'}, get={st_b_get}",
+        )
 
     # 5. Train models, forecasts, intervals, explainability, recommend, simulate, MC, optimize, exports
     st_t, _, _ = _req(
@@ -341,16 +366,33 @@ def main() -> int:
 
     st_fc, fc_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/forecasts?model_name=lgbm_tweedie&horizon_days=14")
     fc = json.loads(fc_raw.decode())
-    assert_ok("Forecasts + calibrated intervals returned", st_fc == 200 and fc.get("direct_horizon_intervals_available") is True, fc.get("calibrated_interval_days"))
-    lead_sku = fc["series"][0]
+    fc_series = fc.get("series")
+    fc_ids_ok = all(
+        isinstance(fc.get(k), str) and bool(fc[k])
+        for k in ("model_artifact_id", "artifact_sha256", "manifest_sha256")
+    )
+    lead_sku = fc_series[0] if isinstance(fc_series, list) and fc_series else {}
+    lead_pts = lead_sku.get("point_forecast")
+    assert_ok(
+        "Forecasts + calibrated intervals + populated artifact IDs",
+        st_fc == 200
+        and fc.get("direct_horizon_intervals_available") is True
+        and fc_ids_ok
+        and isinstance(lead_pts, list)
+        and len(lead_pts) == 14
+        and all(isinstance(x, (int, float)) and math.isfinite(float(x)) for x in lead_pts)
+        and bool(lead_sku.get("store_id"))
+        and bool(lead_sku.get("item_id")),
+        fc.get("calibrated_interval_days"),
+    )
     lead_store, lead_item = lead_sku["store_id"], lead_sku["item_id"]
     baseline_fc = {
         "store_id": lead_store,
         "item_id": lead_item,
-        "model_artifact_id": fc.get("model_artifact_id"),
-        "artifact_sha256": fc.get("artifact_sha256"),
-        "manifest_sha256": fc.get("manifest_sha256"),
-        "point_forecast": lead_sku["point_forecast"],
+        "model_artifact_id": fc["model_artifact_id"],
+        "artifact_sha256": fc["artifact_sha256"],
+        "manifest_sha256": fc["manifest_sha256"],
+        "point_forecast": lead_pts,
     }
 
     st_ex, ex_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/explain")
@@ -403,23 +445,32 @@ def main() -> int:
     mc_block = mc.get("monte_carlo", {})
     mc_policies = mc_block.get("policies", {})
     expected_policies = {"seasonal_naive_7", "lgbm_forecast_driven", "ss_policy"}
-    mc_valid = st_mc == 200 and mc_block.get("n_paths") == 100 and expected_policies.issubset(mc_policies)
+    mc_valid = st_mc == 200 and mc_block.get("n_paths") == 100 and set(mc_policies) == expected_policies
     if mc_valid:
         for _pname, ps in mc_policies.items():
             costs_ok = all(
                 isinstance(ps.get(k), (int, float)) and math.isfinite(float(ps[k]))
                 for k in ("mean_relevant_cost", "p50_cost", "p95_cost", "mean_holding_cost", "mean_ordering_cost", "mean_shortage_cost")
             )
+            mf_present = "mean_fill_rate" in ps
             mf = ps.get("mean_fill_rate")
-            vp = int(ps.get("valid_fill_paths", -1))
-            zp = int(ps.get("zero_demand_paths", -1))
-            fill_ok = (vp + zp == 100) and ((mf is None and vp == 0) or (mf is not None and 0.0 <= float(mf) <= 1.0))
+            vp = ps.get("valid_fill_paths")
+            zp = ps.get("zero_demand_paths")
+            counts_ok = (
+                isinstance(vp, int) and not isinstance(vp, bool)
+                and isinstance(zp, int) and not isinstance(zp, bool)
+                and vp >= 0 and zp >= 0 and vp + zp == 100
+            )
+            fill_ok = counts_ok and mf_present and (
+                (vp == 0 and mf is None)
+                or (vp > 0 and isinstance(mf, (int, float)) and math.isfinite(float(mf)) and 0.0 <= float(mf) <= 1.0)
+            )
             if not (ps.get("n_paths") == 100 and costs_ok and fill_ok):
                 mc_valid = False
                 break
     assert_ok("Monte Carlo paths, finite costs, fill bounds & policies", mc_valid, sorted(mc_policies))
 
-    # Zero-demand MC semantics check (fill rate must be None, never fabricated 0.0 or 1.0)
+    # Zero-demand MC semantics check (fill rate must be explicit None, exact policy set, valid counts)
     zero_lines = ["date,store_id,item_id,units_sold,unit_price"]
     for day in range(1, 32):
         zero_lines.append(f"2026-01-{day:02d},Z1,Z_SKU,0,10.0")
@@ -431,11 +482,19 @@ def main() -> int:
         json_body={"store_id": "Z1", "item_id": "Z_SKU", "n_paths": 20, "seed": 42, "current_inventory": 0},
     )
     zmc_pols = json.loads(zmc_raw.decode()).get("monte_carlo", {}).get("policies", {})
-    zmc_ok = st_zmc == 200 and bool(zmc_pols) and all(
-        ps.get("zero_demand_paths") == 20 and ps.get("valid_fill_paths") == 0 and ps.get("mean_fill_rate") is None
-        for ps in zmc_pols.values()
+    zmc_ok = (
+        st_zmc == 200
+        and set(zmc_pols) == expected_policies
+        and all(
+            ps.get("n_paths") == 20
+            and ps.get("zero_demand_paths") == 20
+            and ps.get("valid_fill_paths") == 0
+            and "mean_fill_rate" in ps
+            and ps["mean_fill_rate"] is None
+            for ps in zmc_pols.values()
+        )
     )
-    assert_ok("Monte Carlo zero-demand semantics (fill_rate=None)", zmc_ok, len(zmc_pols))
+    assert_ok("Monte Carlo zero-demand semantics (fill_rate=None)", zmc_ok, sorted(zmc_pols))
 
     opt_budget = 250.0
     opt_cap = 500.0
@@ -455,13 +514,22 @@ def main() -> int:
 
     rid = opt["result_id"]
     st_csv, csv_raw, _ = _req("GET", f"{api}/exports/{rid}?fmt=csv&mode=actionable")
-    csv_rows = list(csv.DictReader(io.StringIO(csv_raw.decode("utf-8"))))
+    reader = csv.DictReader(io.StringIO(csv_raw.decode("utf-8")))
+    required_cols = {"result_id", "export_mode", "model_name", "store_id", "item_id", "opening_inventory", "order_qty", "unit_cost"}
+    headers_ok = required_cols.issubset(set(reader.fieldnames or ()))
+    csv_rows = list(reader) if headers_ok else []
+    opt_recs = {(r["store_id"], r["item_id"]): float(r["order_qty"]) for r in opt.get("recommendations", [])}
+    csv_recs = {(r["store_id"], r["item_id"]): float(r["order_qty"]) for r in csv_rows} if headers_ok else {}
+    total_q = sum(float(r["order_qty"]) for r in csv_rows)
+    spend_tol = max(1e-4, total_q * 0.0001)  # 4-decimal CSV rounding on unit_cost
     recomputed_spend = sum(float(r["order_qty"]) * float(r["unit_cost"]) for r in csv_rows)
     recomputed_units = sum(float(r["opening_inventory"]) + float(r["order_qty"]) for r in csv_rows)
     milp_spend = float(opt["optimization"]["methods"]["milp_highs"]["budget_utilized"])
     csv_ok = (
         st_csv == 200
-        and len(csv_rows) > 0
+        and headers_ok
+        and len(csv_rows) == len(opt_recs) > 0
+        and csv_recs == opt_recs
         and all(
             r.get("result_id") == rid
             and r.get("export_mode") == "ACTIONABLE"
@@ -469,14 +537,14 @@ def main() -> int:
             and (float(r["order_qty"]) == 0.0 or (float(r["order_qty"]) >= 2.0 - 1e-6 and abs(float(r["order_qty"]) / 2.0 - round(float(r["order_qty"]) / 2.0)) < 1e-6))
             for r in csv_rows
         )
-        and recomputed_spend <= opt_budget + 1e-4
-        and abs(recomputed_spend - milp_spend) <= 0.05
+        and recomputed_spend <= opt_budget + spend_tol
+        and abs(recomputed_spend - milp_spend) <= max(0.05, spend_tol)
         and recomputed_units <= opt_cap + 1e-4
     )
     assert_ok(
-        "Exported CSV matches optimization ID, spend, capacity, MOQ & pack",
+        "Exported CSV matches optimization ID, SKU rows, spend, capacity, MOQ & pack",
         csv_ok,
-        f"rows={len(csv_rows)}, spend={recomputed_spend:.2f} vs milp={milp_spend:.2f}, units={recomputed_units:.1f}",
+        f"rows={len(csv_rows)}, spend={recomputed_spend:.2f} vs milp={milp_spend:.2f}, tol={spend_tol:.4f}, units={recomputed_units:.1f}",
     )
     st_js, js_raw, _ = _req("GET", f"{api}/exports/{rid}?fmt=json&mode=actionable")
     assert_ok("Exported JSON returned", st_js == 200 and json.loads(js_raw.decode()).get("result_id") == rid, st_js)
