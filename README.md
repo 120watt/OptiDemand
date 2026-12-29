@@ -4,9 +4,9 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 ![React + TypeScript](https://img.shields.io/badge/React-TypeScript-61DAFB?logo=react&logoColor=111827)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
-![Declared License: MIT](https://img.shields.io/badge/Declared%20License-MIT-informational)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> *Note: CI and GHCR release workflows are configured locally under `.github/workflows/`. No GitHub status badge is displayed until GitHub Actions executes them on a remote repository. `pyproject.toml` declares MIT; adding a root `LICENSE` file is recommended before public release.*
+> *Note: CI and GHCR release workflows are configured locally under `.github/workflows/`. No GitHub Actions status badge is shown until hosted workflows execute on a remote repository.*
 
 An end-to-end, reproducible **retail demand forecasting, probabilistic uncertainty, inventory simulation, Monte Carlo risk analysis, and HiGHS MILP budget optimization** platform built to run completely locally with **Python 3.12**, **DuckDB/Parquet**, **LightGBM**, **SciPy HiGHS**, **FastAPI**, **React/TypeScript**, and **Apache ECharts**.
 
@@ -22,9 +22,17 @@ OptiDemand separates two scopes strictly:
 |---|---|
 | ![OptiDemand Overview Light](docs/screenshots/overview-light.png) | ![OptiDemand Overview Dark](docs/screenshots/overview-dark.png) |
 
-| Forecasting & Intervals | Budget Optimizer Diagnostics | FAQ & Troubleshooting |
-|---|---|---|
-| ![Forecasting Chart](docs/screenshots/forecasting.png) | ![Budget Optimizer Infeasible Diagnostics](docs/screenshots/optimizer-diagnostics.png) | ![FAQ Help Center](docs/screenshots/faq-help-center.png) |
+| Forecasting & Intervals | Inventory Recommendation |
+|---|---|
+| ![Forecasting Chart](docs/screenshots/forecasting.png) | ![Inventory Recommendation](docs/screenshots/inventory-recommendation.png) |
+
+| Monte Carlo Risk Analysis | Budget Optimizer Diagnostics |
+|---|---|
+| ![Monte Carlo Risk Analysis](docs/screenshots/risk-analysis.png) | ![Budget Optimizer Infeasible Diagnostics](docs/screenshots/optimizer-diagnostics.png) |
+
+| Research Benchmarks (M5 C34) | FAQ & Troubleshooting |
+|---|---|
+| ![M5 Research Benchmarks](docs/screenshots/benchmarks.png) | ![FAQ Help Center](docs/screenshots/faq-help-center.png) |
 
 ---
 
@@ -114,7 +122,7 @@ All benchmark endpoints (`/api/v1/benchmarks/m5/*`) are strictly read-only, clea
 | **LightGBM Direct 3-Bucket (`Tweedie p=1.2`)** | **0.64816** | **71.82%** | **2.12201** | **1.03619** | **-5.80%** |
 | Seasonal Naive (7d) | 0.86970 | 86.22% | 2.67689 | 1.24397 | -7.36% |
 | Croston Classic | 1.05668 | 75.50% | 2.23810 | 1.08939 | -0.20% |
-| TSB Intermittent | 1.06998 | 73.46% | 2.21089 | 1.05987 | -3.20% |
+| TSB Intermittent | 1.06998 | 73.46% | 2.21089 | 1.05987 | -3.21% |
 
 *PyTorch GRU was evaluated on a **600-series CPU subset only** (not all `30,490` SKUs). No LSTM model is implemented.*
 
@@ -151,7 +159,8 @@ Preserved unaltered in local `artifacts/benchmarks/` for auditability only — *
 
 ## CI/CD & Testing
 - **CI (`.github/workflows/ci.yml`):** 5 independent jobs — `backend` (Ruff + pytest), `frontend` (`npm ci`, typecheck, ESLint, Vitest, build), `integration` (minimal `.[app]` fixture pipeline), `container` (Compose validate, build, smoke test, restart persistence), and `security` (`npm audit --omit=dev` gate + dev-only report + `pip-audit`).
-- **CD (`.github/workflows/release.yml`):** Builds and publishes `ghcr.io/<owner>/optidemand-{api,web}` with semver/`sha-*` tags, OCI labels, SBOM, and provenance on explicit `v*.*.*` tags or manual dispatch (`publish=true`). Does **not** auto-deploy anywhere.
+- **CD (`.github/workflows/release.yml`):** Builds and publishes `ghcr.io/<owner>/optidemand-{api,web}` with semver/`sha-*` tags, lowercase owner normalization, non-root UID & Alembic assertions, and `IMAGE_IDENTITIES.json` verification on explicit `v*.*.*` tags or manual dispatch (`publish=true`). Does **not** auto-deploy anywhere.
+- **Measured Docker footprint (local Linux engine `29.10.1`, clean `git archive` build):** `optidemand-api` `1.32 GB` (`125.67s` cold / `102.66s` rebuild, `~170–189 MiB` runtime RAM, UID `10001`, Python `3.12.16`, `41` packages); `optidemand-web` `76.8 MB` (`58.94s`, `~19 MiB` runtime RAM, UID `101`); stack readiness `~12s`.
 
 ```powershell
 # Local verification
@@ -176,11 +185,15 @@ Push-Location frontend; npm.cmd run typecheck; npm.cmd run lint; npm.cmd test --
 - Single-user loopback/local deployment posture by default — **not** a public multi-tenant SaaS without configured API keys/OIDC, TLS reverse proxy, and PostgreSQL.
 - `SavedScenarios` persists in browser `localStorage` only.
 - Pre-RC2 custom model artifacts lack `manifest_sha256` and require retraining.
+- Known upstream advisory: `lightgbm==4.7.0` (`CVE-2026-92786`, no PyPI fix yet; mitigates via server-only SHA-256-verified model storage — see [Security & Deployment](docs/SECURITY_AND_DEPLOYMENT.md)).
 - For interactive error troubleshooting, visit `/faq` in the app.
 
-## Documentation & Licensing
+## Documentation, Support & License
 - [API Architecture](docs/API_ARCHITECTURE.md) · [API Contract](docs/API_CONTRACT.md) · [OpenAPI v1 JSON](docs/openapi_v1.json)
 - [Security & Deployment](docs/SECURITY_AND_DEPLOYMENT.md) · [Metrics & Limitations](docs/METRICS_AND_LIMITATIONS.md) · [Data Dictionary](docs/DATA_DICTIONARY.md)
-- [Frontend Integration](docs/FRONTEND_INTEGRATION.md) · [Design Research](docs/FRONTEND_DESIGN_RESEARCH.md) · [Draft Release Notes](docs/RELEASE_NOTES_DRAFT.md)
+- [Frontend Integration](docs/FRONTEND_INTEGRATION.md) · [Design Research](docs/FRONTEND_DESIGN_RESEARCH.md) · [Third-Party Notices](docs/THIRD_PARTY_NOTICES.md)
+- [Draft Release Notes (v1.0.0)](docs/RELEASE_NOTES_DRAFT.md) · [GitHub Publication Guide](docs/GITHUB_PUBLICATION_GUIDE.md)
 
-**License status:** `pyproject.toml` declares `MIT`; confirm and add a root `LICENSE` file before public release. Official M5 Forecasting dataset © Walmart / University of Nicosia (Makridakis Open Forecasting Center) — not redistributed in this repository.
+**Support:** `devsrivastava54@gmail.com` · GitHub: [github.com/120watt](https://github.com/120watt)
+
+**License:** OptiDemand source code is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Devansh Srivastava`). Official M5 Forecasting dataset © Walmart / University of Nicosia (Makridakis Open Forecasting Center) — **not** redistributed in this repository; see [Third-Party Notices](docs/THIRD_PARTY_NOTICES.md).
