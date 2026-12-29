@@ -836,6 +836,32 @@
             }
           },
           {
+            "name": "include_extension",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Extension"
+            }
+          },
+          {
+            "name": "model_artifact_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Artifact Id"
+            }
+          },
+          {
             "name": "horizon_days",
             "in": "query",
             "required": false,
@@ -902,9 +928,177 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/SkuSeriesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/skus": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Search Dataset Skus",
+        "description": "Scalable server-side SKU search, store/category filtering, and pagination.",
+        "operationId": "search_dataset_skus_api_v1_datasets__dataset_id__skus_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Partial case-insensitive search on store_id or item_id.",
+              "title": "Q"
+            },
+            "description": "Partial case-insensitive search on store_id or item_id."
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Get Dataset Sku Series Api V1 Datasets  Dataset Id  Series Get"
+                  "title": "Response Search Dataset Skus Api V1 Datasets  Dataset Id  Skus Get"
                 }
               }
             }
@@ -1471,6 +1665,16 @@
             }
           },
           {
+            "name": "latest_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Latest Only"
+            }
+          },
+          {
             "name": "version",
             "in": "query",
             "required": false,
@@ -1599,6 +1803,38 @@
             }
           },
           {
+            "name": "model_artifact_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Artifact Id"
+            }
+          },
+          {
+            "name": "include_extension",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Include Extension"
+            }
+          },
+          {
             "name": "horizon_days",
             "in": "query",
             "required": false,
@@ -1717,9 +1953,167 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Dataset Forecasts Api V1 Datasets  Dataset Id  Forecasts Get"
+                  "$ref": "#/components/schemas/ForecastResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/explain": {
+      "get": {
+        "tags": [
+          "Forecasting & Benchmarks"
+        ],
+        "summary": "Get Dataset Explainability",
+        "description": "Return native LightGBM gain importance and per-SKU TreeSHAP log-link contributions for custom data.",
+        "operationId": "get_dataset_explainability_api_v1_datasets__dataset_id__explain_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store Id"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "horizon_step",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 28,
+              "minimum": 1,
+              "default": 1,
+              "title": "Horizon Step"
+            }
+          },
+          {
+            "name": "model_artifact_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Artifact Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ExplanationResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ExplanationUnavailable"
+                    }
+                  ],
+                  "title": "Response Get Dataset Explainability Api V1 Datasets  Dataset Id  Explain Get"
                 }
               }
             }
@@ -1752,6 +2146,38 @@
             "schema": {
               "type": "string",
               "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "model_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Name"
+            }
+          },
+          {
+            "name": "model_artifact_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Artifact Id"
             }
           },
           {
@@ -1810,9 +2236,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Dataset Calibration Api V1 Datasets  Dataset Id  Calibration Get"
+                  "$ref": "#/components/schemas/CalibrationResponse"
                 }
               }
             }
@@ -1988,9 +2412,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Inventory Recommend Api V1 Datasets  Dataset Id  Inventory Recommend Post"
+                  "$ref": "#/components/schemas/RecommendationResponse"
                 }
               }
             }
@@ -2074,9 +2496,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Inventory Simulate Api V1 Datasets  Dataset Id  Inventory Simulate Post"
+                  "$ref": "#/components/schemas/InventoryResponse"
                 }
               }
             }
@@ -2160,9 +2580,91 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Inventory Monte Carlo Api V1 Datasets  Dataset Id  Inventory Monte Carlo Post"
+                  "$ref": "#/components/schemas/InventoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/inventory/monte-carlo/compare": {
+      "post": {
+        "tags": [
+          "Inventory & Exports"
+        ],
+        "summary": "Compare Monte Carlo",
+        "operationId": "compare_monte_carlo_api_v1_datasets__dataset_id__inventory_monte_carlo_compare_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonResponse"
                 }
               }
             }
@@ -2246,9 +2748,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Inventory Optimize Api V1 Datasets  Dataset Id  Inventory Optimize Post"
+                  "$ref": "#/components/schemas/OptimizationResponse"
                 }
               }
             }
@@ -3252,6 +3752,51 @@
   },
   "components": {
     "schemas": {
+      "AllocationRow": {
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "allocation_status": {
+            "type": "string",
+            "enum": [
+              "funded",
+              "partial",
+              "deferred",
+              "no_order_needed"
+            ],
+            "title": "Allocation Status"
+          },
+          "allocation_reason": {
+            "type": "string",
+            "title": "Allocation Reason"
+          },
+          "standalone_order_qty": {
+            "type": "number",
+            "title": "Standalone Order Qty"
+          },
+          "order_qty": {
+            "type": "number",
+            "title": "Order Qty"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "store_id",
+          "item_id",
+          "allocation_status",
+          "allocation_reason",
+          "standalone_order_qty",
+          "order_qty"
+        ],
+        "title": "AllocationRow"
+      },
       "BacktestRequest": {
         "properties": {
           "version": {
@@ -3389,6 +3934,270 @@
         ],
         "title": "Body_upload_dataset_api_v1_datasets_upload_post"
       },
+      "CalculationSteps": {
+        "properties": {
+          "signed_target_adjustment": {
+            "type": "number",
+            "title": "Signed Target Adjustment"
+          },
+          "selected_target_source": {
+            "type": "string",
+            "enum": [
+              "cycle_service_level",
+              "fill_rate",
+              "tied"
+            ],
+            "title": "Selected Target Source"
+          },
+          "order_up_to_cycle_sl": {
+            "type": "number",
+            "title": "Order Up To Cycle Sl"
+          },
+          "order_up_to_fill_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Up To Fill Rate"
+          },
+          "expected_protection_demand": {
+            "type": "number",
+            "title": "Expected Protection Demand"
+          },
+          "safety_stock": {
+            "type": "number",
+            "title": "Safety Stock"
+          },
+          "target_order_up_to": {
+            "type": "number",
+            "title": "Target Order Up To"
+          },
+          "inventory_position": {
+            "type": "number",
+            "title": "Inventory Position"
+          },
+          "preliminary_order_qty": {
+            "type": "number",
+            "title": "Preliminary Order Qty"
+          },
+          "after_moq_qty": {
+            "type": "number",
+            "title": "After Moq Qty"
+          },
+          "after_case_pack_qty": {
+            "type": "number",
+            "title": "After Case Pack Qty"
+          },
+          "after_capacity_qty": {
+            "type": "number",
+            "title": "After Capacity Qty"
+          },
+          "recommended_order_qty": {
+            "type": "number",
+            "title": "Recommended Order Qty"
+          },
+          "binding_constraints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Binding Constraints"
+          },
+          "estimated_unit_cost": {
+            "type": "number",
+            "title": "Estimated Unit Cost"
+          },
+          "estimated_procurement_spend": {
+            "type": "number",
+            "title": "Estimated Procurement Spend"
+          },
+          "observed_total_volume": {
+            "type": "number",
+            "title": "Observed Total Volume"
+          }
+        },
+        "type": "object",
+        "required": [
+          "signed_target_adjustment",
+          "selected_target_source",
+          "order_up_to_cycle_sl",
+          "order_up_to_fill_rate",
+          "expected_protection_demand",
+          "safety_stock",
+          "target_order_up_to",
+          "inventory_position",
+          "preliminary_order_qty",
+          "after_moq_qty",
+          "after_case_pack_qty",
+          "after_capacity_qty",
+          "recommended_order_qty",
+          "binding_constraints",
+          "estimated_unit_cost",
+          "estimated_procurement_spend",
+          "observed_total_volume"
+        ],
+        "title": "CalculationSteps"
+      },
+      "CalibrationEntry": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "type": "string",
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "type": "integer",
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "type": "integer",
+            "title": "Validation Days"
+          },
+          "validation_start_date": {
+            "type": "string",
+            "title": "Validation Start Date"
+          },
+          "validation_end_date": {
+            "type": "string",
+            "title": "Validation End Date"
+          },
+          "evaluated_sample_count": {
+            "type": "integer",
+            "title": "Evaluated Sample Count"
+          },
+          "calibration_method": {
+            "type": "string",
+            "title": "Calibration Method"
+          },
+          "calibration": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calibration"
+          },
+          "rmse": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rmse"
+          },
+          "wmape": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wmape"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "validation_start_date",
+          "validation_end_date",
+          "evaluated_sample_count",
+          "calibration_method",
+          "calibration",
+          "rmse",
+          "wmape"
+        ],
+        "title": "CalibrationEntry"
+      },
+      "CalibrationResponse": {
+        "properties": {
+          "dataset_scope": {
+            "type": "string",
+            "const": "custom_upload",
+            "title": "Dataset Scope"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/CalibrationEntry"
+            },
+            "type": "array",
+            "title": "Models"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_scope",
+          "dataset_id",
+          "dataset_version",
+          "models"
+        ],
+        "title": "CalibrationResponse"
+      },
       "CapabilitiesResponse": {
         "properties": {
           "app_name": {
@@ -3491,6 +4300,345 @@
         ],
         "title": "CapabilitiesResponse",
         "description": "Machine-readable limits, supported models, history rules & worker state for frontend clients."
+      },
+      "ComparisonRequest": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Dataset version (defaults to latest)."
+          },
+          "store_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "last_value_naive",
+                  "seasonal_naive_7",
+                  "moving_average_28",
+                  "croston_sba",
+                  "tsb_intermittent",
+                  "seasonal_tsb_7",
+                  "lgbm_tweedie"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "strict_model": {
+            "type": "boolean",
+            "title": "Strict Model",
+            "description": "Reject unavailable model instead of causal fallback.",
+            "default": false
+          },
+          "strict_horizon": {
+            "type": "boolean",
+            "title": "Strict Horizon",
+            "description": "Reject horizon extension beyond trained_horizon_days.",
+            "default": false
+          },
+          "current_inventory": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Current Inventory",
+            "description": "Opening on-hand inventory units.",
+            "default": 10.0
+          },
+          "n_paths": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "N Paths",
+            "default": 200
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
+          },
+          "params": {
+            "$ref": "#/components/schemas/CustomInventoryParams"
+          },
+          "horizon_days": {
+            "type": "integer",
+            "maximum": 28.0,
+            "minimum": 1.0,
+            "title": "Horizon Days",
+            "default": 14
+          },
+          "batch_size": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "default": 50
+          },
+          "policy_ids": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "seasonal_naive_7",
+                "lgbm_forecast_driven",
+                "ss_policy"
+              ]
+            },
+            "type": "array",
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Policy Ids"
+          },
+          "stress": {
+            "$ref": "#/components/schemas/ScenarioStress"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stress"
+        ],
+        "title": "ComparisonRequest"
+      },
+      "ComparisonResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Days"
+          },
+          "result_id": {
+            "type": "string",
+            "title": "Result Id"
+          },
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed"
+          },
+          "n_paths": {
+            "type": "integer",
+            "title": "N Paths"
+          },
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "crn_scheme": {
+            "type": "string",
+            "const": "path_indexed_v1",
+            "title": "Crn Scheme"
+          },
+          "delta_direction": {
+            "type": "string",
+            "const": "stress_minus_baseline",
+            "title": "Delta Direction"
+          },
+          "paired": {
+            "type": "boolean",
+            "const": true,
+            "title": "Paired"
+          },
+          "effective_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Effective Config"
+          },
+          "baseline_scenario": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Baseline Scenario"
+          },
+          "stress_scenario": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Stress Scenario"
+          },
+          "policies": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PolicyComparison"
+            },
+            "propertyNames": {
+              "enum": [
+                "seasonal_naive_7",
+                "lgbm_forecast_driven",
+                "ss_policy"
+              ]
+            },
+            "type": "object",
+            "title": "Policies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "result_id",
+          "store_id",
+          "item_id",
+          "seed",
+          "n_paths",
+          "horizon_days",
+          "crn_scheme",
+          "delta_direction",
+          "paired",
+          "effective_config",
+          "baseline_scenario",
+          "stress_scenario",
+          "policies"
+        ],
+        "title": "ComparisonResponse"
       },
       "CustomInventoryParams": {
         "properties": {
@@ -3617,6 +4765,39 @@
       },
       "CustomMonteCarloRequest": {
         "properties": {
+          "demand_multiplier": {
+            "type": "number",
+            "maximum": 3.0,
+            "exclusiveMinimum": 0.1,
+            "title": "Demand Multiplier",
+            "default": 1.0
+          },
+          "lead_time_delta_days": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": -5.0,
+            "title": "Lead Time Delta Days",
+            "default": 0
+          },
+          "variable_delay": {
+            "type": "boolean",
+            "title": "Variable Delay",
+            "default": false
+          },
+          "holding_cost_multiplier": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Holding Cost Multiplier",
+            "default": 1.0
+          },
+          "shortage_penalty_multiplier": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Shortage Penalty Multiplier",
+            "default": 1.0
+          },
           "version": {
             "anyOf": [
               {
@@ -3655,6 +4836,19 @@
               }
             ],
             "title": "Item Id"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
           },
           "model_name": {
             "anyOf": [
@@ -3695,39 +4889,6 @@
             "description": "Opening on-hand inventory units.",
             "default": 10.0
           },
-          "demand_multiplier": {
-            "type": "number",
-            "maximum": 3.0,
-            "exclusiveMinimum": 0.1,
-            "title": "Demand Multiplier",
-            "default": 1.0
-          },
-          "lead_time_delta_days": {
-            "type": "integer",
-            "maximum": 10.0,
-            "minimum": -5.0,
-            "title": "Lead Time Delta Days",
-            "default": 0
-          },
-          "variable_delay": {
-            "type": "boolean",
-            "title": "Variable Delay",
-            "default": false
-          },
-          "holding_cost_multiplier": {
-            "type": "number",
-            "maximum": 5.0,
-            "minimum": 0.1,
-            "title": "Holding Cost Multiplier",
-            "default": 1.0
-          },
-          "shortage_penalty_multiplier": {
-            "type": "number",
-            "maximum": 5.0,
-            "minimum": 0.1,
-            "title": "Shortage Penalty Multiplier",
-            "default": 1.0
-          },
           "n_paths": {
             "type": "integer",
             "maximum": 1000.0,
@@ -3744,6 +4905,20 @@
           },
           "params": {
             "$ref": "#/components/schemas/CustomInventoryParams"
+          },
+          "horizon_days": {
+            "type": "integer",
+            "maximum": 28.0,
+            "minimum": 1.0,
+            "title": "Horizon Days",
+            "default": 14
+          },
+          "batch_size": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "default": 50
           }
         },
         "additionalProperties": false,
@@ -3764,6 +4939,19 @@
             ],
             "title": "Version",
             "description": "Dataset version (defaults to latest)."
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
           },
           "model_name": {
             "anyOf": [
@@ -3895,6 +5083,19 @@
             ],
             "title": "Version",
             "description": "Dataset version (defaults to latest)."
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
           },
           "model_name": {
             "anyOf": [
@@ -4137,6 +5338,153 @@
         ],
         "title": "DatasetVersionResponse"
       },
+      "ExplanationResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "type": "string",
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "type": "integer",
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "type": "integer",
+            "title": "Validation Days"
+          },
+          "dataset_scope": {
+            "type": "string",
+            "const": "custom_upload",
+            "title": "Dataset Scope"
+          },
+          "available": {
+            "type": "boolean",
+            "const": true,
+            "title": "Available"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "causal_warning": {
+            "type": "string",
+            "title": "Causal Warning"
+          },
+          "feature_schema_version": {
+            "type": "string",
+            "title": "Feature Schema Version"
+          },
+          "feature_importance": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Feature Importance"
+          },
+          "sku_contributions": {
+            "$ref": "#/components/schemas/SkuContributions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "dataset_scope",
+          "available",
+          "method",
+          "causal_warning",
+          "feature_schema_version",
+          "feature_importance",
+          "sku_contributions"
+        ],
+        "title": "ExplanationResponse"
+      },
+      "ExplanationUnavailable": {
+        "properties": {
+          "dataset_scope": {
+            "type": "string",
+            "const": "custom_upload",
+            "title": "Dataset Scope"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_artifact_id": {
+            "type": "null",
+            "title": "Model Artifact Id"
+          },
+          "available": {
+            "type": "boolean",
+            "const": false,
+            "title": "Available"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_scope",
+          "dataset_id",
+          "dataset_version",
+          "model_artifact_id",
+          "available",
+          "reason"
+        ],
+        "title": "ExplanationUnavailable"
+      },
       "FeatureBuildRequest": {
         "properties": {
           "version": {
@@ -4195,6 +5543,484 @@
         "type": "object",
         "title": "FeatureBuildRequest"
       },
+      "FeatureContribution": {
+        "properties": {
+          "feature": {
+            "type": "string",
+            "title": "Feature"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "contribution_margin": {
+            "type": "number",
+            "title": "Contribution Margin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "feature",
+          "label",
+          "value",
+          "contribution_margin"
+        ],
+        "title": "FeatureContribution"
+      },
+      "ForecastResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Days"
+          },
+          "dataset_scope": {
+            "type": "string",
+            "const": "custom_upload",
+            "title": "Dataset Scope"
+          },
+          "model_requested": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Requested"
+          },
+          "model_used": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Used"
+          },
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "requested_horizon_days": {
+            "type": "integer",
+            "title": "Requested Horizon Days"
+          },
+          "directly_predicted_days": {
+            "type": "integer",
+            "title": "Directly Predicted Days"
+          },
+          "extrapolated_days": {
+            "type": "integer",
+            "title": "Extrapolated Days"
+          },
+          "returned_days": {
+            "type": "integer",
+            "title": "Returned Days"
+          },
+          "truncated_days": {
+            "type": "integer",
+            "title": "Truncated Days"
+          },
+          "extension_method": {
+            "type": "string",
+            "title": "Extension Method"
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          },
+          "forecast_provenance": {
+            "type": "string",
+            "title": "Forecast Provenance"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "point_source": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "extension",
+                "fallback"
+              ]
+            },
+            "type": "array",
+            "title": "Point Source"
+          },
+          "intervals_source": {
+            "type": "string",
+            "title": "Intervals Source"
+          },
+          "calibrated_interval_days": {
+            "type": "integer",
+            "title": "Calibrated Interval Days"
+          },
+          "direct_horizon_intervals_available": {
+            "type": "boolean",
+            "title": "Direct Horizon Intervals Available"
+          },
+          "interval_calibration_applicable": {
+            "type": "boolean",
+            "title": "Interval Calibration Applicable"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastSeries"
+            },
+            "type": "array",
+            "title": "Series"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "dataset_scope",
+          "model_requested",
+          "model_used",
+          "horizon_days",
+          "requested_horizon_days",
+          "directly_predicted_days",
+          "extrapolated_days",
+          "returned_days",
+          "truncated_days",
+          "extension_method",
+          "fallback_used",
+          "fallback_reason",
+          "forecast_provenance",
+          "dates",
+          "point_source",
+          "intervals_source",
+          "calibrated_interval_days",
+          "direct_horizon_intervals_available",
+          "interval_calibration_applicable",
+          "series"
+        ],
+        "title": "ForecastResponse"
+      },
+      "ForecastSeries": {
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "point_forecast": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Point Forecast"
+          },
+          "p10": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P10"
+          },
+          "p90": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P90"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id",
+          "item_id",
+          "category",
+          "point_forecast"
+        ],
+        "title": "ForecastSeries"
+      },
+      "FuturePrediction": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "type": "string",
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "type": "integer",
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "type": "integer",
+            "title": "Validation Days"
+          },
+          "origin_date": {
+            "type": "string",
+            "title": "Origin Date"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "values": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "requested_horizon_days": {
+            "type": "integer",
+            "title": "Requested Horizon Days"
+          },
+          "directly_predicted_days": {
+            "type": "integer",
+            "title": "Directly Predicted Days"
+          },
+          "returned_days": {
+            "type": "integer",
+            "title": "Returned Days"
+          },
+          "truncated_days": {
+            "type": "integer",
+            "title": "Truncated Days"
+          },
+          "extrapolated_days": {
+            "type": "integer",
+            "title": "Extrapolated Days"
+          },
+          "extension": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TailExtension"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "origin_date",
+          "dates",
+          "values",
+          "requested_horizon_days",
+          "directly_predicted_days",
+          "returned_days",
+          "truncated_days",
+          "extrapolated_days"
+        ],
+        "title": "FuturePrediction"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4235,6 +6061,143 @@
           "environment"
         ],
         "title": "HealthResponse"
+      },
+      "InventoryResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Days"
+          },
+          "result_id": {
+            "type": "string",
+            "title": "Result Id"
+          },
+          "model_used": {
+            "type": "string",
+            "title": "Model Used"
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used"
+          },
+          "effective_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Effective Config"
+          },
+          "residual_sampling": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Residual Sampling"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "result_id",
+          "model_used",
+          "fallback_used",
+          "effective_config",
+          "residual_sampling"
+        ],
+        "title": "InventoryResponse"
       },
       "JobActionResponse": {
         "properties": {
@@ -4529,14 +6492,6 @@
       },
       "ModelArtifactResponse": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "experiment_id": {
-            "type": "string",
-            "title": "Experiment Id"
-          },
           "dataset_id": {
             "type": "string",
             "title": "Dataset Id"
@@ -4547,15 +6502,78 @@
           },
           "model_name": {
             "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
             "title": "Model Name"
           },
-          "artifact_format": {
+          "model_artifact_id": {
             "type": "string",
-            "title": "Artifact Format"
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
           },
           "artifact_sha256": {
             "type": "string",
             "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "type": "integer",
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "type": "integer",
+            "title": "Validation Days"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "validation_start_date": {
+            "type": "string",
+            "title": "Validation Start Date"
+          },
+          "validation_end_date": {
+            "type": "string",
+            "title": "Validation End Date"
+          },
+          "training_rows_by_step": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Rows By Step"
+          },
+          "is_latest": {
+            "type": "boolean",
+            "title": "Is Latest"
+          },
+          "artifact_format": {
+            "type": "string",
+            "title": "Artifact Format"
           },
           "metrics": {
             "additionalProperties": true,
@@ -4581,19 +6599,403 @@
         },
         "type": "object",
         "required": [
-          "id",
-          "experiment_id",
           "dataset_id",
           "dataset_version",
           "model_name",
-          "artifact_format",
+          "model_artifact_id",
+          "experiment_id",
           "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "id",
+          "validation_start_date",
+          "validation_end_date",
+          "training_rows_by_step",
+          "is_latest",
+          "artifact_format",
           "metrics",
           "feature_cols",
           "train_rows",
           "created_at"
         ],
         "title": "ModelArtifactResponse"
+      },
+      "OptimizationResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Days"
+          },
+          "result_id": {
+            "type": "string",
+            "title": "Result Id"
+          },
+          "model_used": {
+            "type": "string",
+            "title": "Model Used"
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used"
+          },
+          "effective_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Effective Config"
+          },
+          "residual_sampling": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Residual Sampling"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/AllocationRow"
+            },
+            "type": "array",
+            "title": "Recommendations"
+          },
+          "solution_available": {
+            "type": "boolean",
+            "title": "Solution Available"
+          },
+          "actionable_export_allowed": {
+            "type": "boolean",
+            "title": "Actionable Export Allowed"
+          },
+          "feasibility_status": {
+            "type": "string",
+            "enum": [
+              "feasible_optimal_on_grid",
+              "feasible_incumbent_timeout",
+              "feasible_tolerance_on_grid",
+              "verification_failed",
+              "timeout_no_incumbent",
+              "infeasible",
+              "grid_limited_infeasible",
+              "solver_error"
+            ],
+            "title": "Feasibility Status"
+          },
+          "diagnostics": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Diagnostics"
+          },
+          "optimization": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Optimization"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "result_id",
+          "model_used",
+          "fallback_used",
+          "effective_config",
+          "residual_sampling",
+          "recommendations",
+          "solution_available",
+          "actionable_export_allowed",
+          "feasibility_status",
+          "diagnostics",
+          "optimization"
+        ],
+        "title": "OptimizationResponse"
+      },
+      "OrderPlan": {
+        "properties": {
+          "calculation_steps": {
+            "$ref": "#/components/schemas/CalculationSteps"
+          },
+          "recommended_order_qty": {
+            "type": "number",
+            "title": "Recommended Order Qty"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "calculation_steps",
+          "recommended_order_qty"
+        ],
+        "title": "OrderPlan"
+      },
+      "PairedStat": {
+        "properties": {
+          "n_pairs": {
+            "type": "integer",
+            "title": "N Pairs"
+          },
+          "baseline_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mean"
+          },
+          "stress_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stress Mean"
+          },
+          "mean_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Delta"
+          },
+          "sd_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sd Delta"
+          },
+          "mc_se_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mc Se Delta"
+          },
+          "ci95_low_mc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci95 Low Mc"
+          },
+          "ci95_high_mc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci95 High Mc"
+          }
+        },
+        "type": "object",
+        "required": [
+          "n_pairs",
+          "baseline_mean",
+          "stress_mean",
+          "mean_delta",
+          "sd_delta",
+          "mc_se_delta",
+          "ci95_low_mc",
+          "ci95_high_mc"
+        ],
+        "title": "PairedStat"
+      },
+      "PolicyComparison": {
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "enum": [
+              "seasonal_naive_7",
+              "lgbm_forecast_driven",
+              "ss_policy"
+            ],
+            "title": "Policy Id"
+          },
+          "forecast_model_used": {
+            "type": "string",
+            "title": "Forecast Model Used"
+          },
+          "relevant_cost": {
+            "$ref": "#/components/schemas/PairedStat"
+          },
+          "fill_rate": {
+            "$ref": "#/components/schemas/PairedStat"
+          },
+          "cycle_service_level": {
+            "$ref": "#/components/schemas/PairedStat"
+          },
+          "units_short": {
+            "$ref": "#/components/schemas/PairedStat"
+          },
+          "stockout_probability": {
+            "$ref": "#/components/schemas/PairedStat"
+          },
+          "baseline_p95_cost": {
+            "type": "number",
+            "title": "Baseline P95 Cost"
+          },
+          "stress_p95_cost": {
+            "type": "number",
+            "title": "Stress P95 Cost"
+          },
+          "p95_cost_delta": {
+            "type": "number",
+            "title": "P95 Cost Delta"
+          },
+          "probability_stress_cost_higher": {
+            "type": "number",
+            "title": "Probability Stress Cost Higher"
+          },
+          "probability_cost_tie": {
+            "type": "number",
+            "title": "Probability Cost Tie"
+          },
+          "zero_demand_paths_baseline": {
+            "type": "integer",
+            "title": "Zero Demand Paths Baseline"
+          },
+          "zero_demand_paths_stress": {
+            "type": "integer",
+            "title": "Zero Demand Paths Stress"
+          }
+        },
+        "type": "object",
+        "required": [
+          "policy_id",
+          "forecast_model_used",
+          "relevant_cost",
+          "fill_rate",
+          "cycle_service_level",
+          "units_short",
+          "stockout_probability",
+          "baseline_p95_cost",
+          "stress_p95_cost",
+          "p95_cost_delta",
+          "probability_stress_cost_higher",
+          "probability_cost_tie",
+          "zero_demand_paths_baseline",
+          "zero_demand_paths_stress"
+        ],
+        "title": "PolicyComparison"
       },
       "ReadinessResponse": {
         "properties": {
@@ -4643,6 +7045,270 @@
         ],
         "title": "ReadinessResponse"
       },
+      "RecommendationResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Days"
+          },
+          "result_id": {
+            "type": "string",
+            "title": "Result Id"
+          },
+          "model_used": {
+            "type": "string",
+            "title": "Model Used"
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used"
+          },
+          "effective_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Effective Config"
+          },
+          "residual_sampling": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Residual Sampling"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/OrderPlan"
+          },
+          "protection_days": {
+            "type": "integer",
+            "title": "Protection Days"
+          },
+          "forecast_metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Forecast Metadata"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "result_id",
+          "model_used",
+          "fallback_used",
+          "effective_config",
+          "residual_sampling",
+          "plan",
+          "protection_days",
+          "forecast_metadata"
+        ],
+        "title": "RecommendationResponse"
+      },
+      "ScenarioStress": {
+        "properties": {
+          "demand_multiplier": {
+            "type": "number",
+            "maximum": 3.0,
+            "exclusiveMinimum": 0.1,
+            "title": "Demand Multiplier",
+            "default": 1.0
+          },
+          "lead_time_delta_days": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": -5.0,
+            "title": "Lead Time Delta Days",
+            "default": 0
+          },
+          "variable_delay": {
+            "type": "boolean",
+            "title": "Variable Delay",
+            "default": false
+          },
+          "holding_cost_multiplier": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Holding Cost Multiplier",
+            "default": 1.0
+          },
+          "shortage_penalty_multiplier": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Shortage Penalty Multiplier",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScenarioStress"
+      },
+      "SkuContributions": {
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "horizon_step": {
+            "type": "integer",
+            "title": "Horizon Step"
+          },
+          "target_date": {
+            "type": "string",
+            "title": "Target Date"
+          },
+          "feature_schema_version": {
+            "type": "string",
+            "title": "Feature Schema Version"
+          },
+          "base_raw_margin": {
+            "type": "number",
+            "title": "Base Raw Margin"
+          },
+          "predicted_raw_margin": {
+            "type": "number",
+            "title": "Predicted Raw Margin"
+          },
+          "predicted_units": {
+            "type": "number",
+            "title": "Predicted Units"
+          },
+          "saved_forecast_units": {
+            "type": "number",
+            "title": "Saved Forecast Units"
+          },
+          "link_function": {
+            "type": "string",
+            "const": "exp",
+            "title": "Link Function"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "contributions": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureContribution"
+            },
+            "type": "array",
+            "title": "Contributions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id",
+          "item_id",
+          "horizon_step",
+          "target_date",
+          "feature_schema_version",
+          "base_raw_margin",
+          "predicted_raw_margin",
+          "predicted_units",
+          "saved_forecast_units",
+          "link_function",
+          "note",
+          "contributions"
+        ],
+        "title": "SkuContributions"
+      },
       "SkuRecommendRequest": {
         "properties": {
           "version": {
@@ -4683,6 +7349,19 @@
               }
             ],
             "title": "Item Id"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
           },
           "model_name": {
             "anyOf": [
@@ -4738,6 +7417,137 @@
         "additionalProperties": false,
         "type": "object",
         "title": "SkuRecommendRequest"
+      },
+      "SkuSeriesResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "sku_meta": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Sku Meta"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "actual": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Actual"
+          },
+          "missing_dates_represented_as_null": {
+            "type": "boolean",
+            "title": "Missing Dates Represented As Null"
+          },
+          "available_models": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "last_value_naive",
+                "seasonal_naive_7",
+                "moving_average_28",
+                "croston_sba",
+                "tsb_intermittent",
+                "seasonal_tsb_7",
+                "lgbm_tweedie"
+              ]
+            },
+            "type": "array",
+            "title": "Available Models"
+          },
+          "val_predictions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ValidationPrediction"
+            },
+            "type": "object",
+            "title": "Val Predictions"
+          },
+          "future_predictions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FuturePrediction"
+            },
+            "type": "object",
+            "title": "Future Predictions"
+          },
+          "catalog_sample": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Catalog Sample"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "sku_meta",
+          "dates",
+          "actual",
+          "missing_dates_represented_as_null",
+          "available_models",
+          "val_predictions",
+          "future_predictions",
+          "catalog_sample"
+        ],
+        "title": "SkuSeriesResponse"
+      },
+      "TailExtension": {
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "values": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "calibrated": {
+            "type": "boolean",
+            "const": false,
+            "title": "Calibrated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dates",
+          "values",
+          "method",
+          "calibrated"
+        ],
+        "title": "TailExtension"
       },
       "TrainRequest": {
         "properties": {
@@ -4881,6 +7691,103 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ValidationPrediction": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "type": "integer",
+            "title": "Dataset Version"
+          },
+          "model_name": {
+            "type": "string",
+            "enum": [
+              "last_value_naive",
+              "seasonal_naive_7",
+              "moving_average_28",
+              "croston_sba",
+              "tsb_intermittent",
+              "seasonal_tsb_7",
+              "lgbm_tweedie"
+            ],
+            "title": "Model Name"
+          },
+          "model_artifact_id": {
+            "type": "string",
+            "title": "Model Artifact Id"
+          },
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "title": "Artifact Sha256"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256"
+          },
+          "forecast_origin_date": {
+            "type": "string",
+            "title": "Forecast Origin Date"
+          },
+          "trained_horizon_days": {
+            "type": "integer",
+            "title": "Trained Horizon Days"
+          },
+          "validation_days": {
+            "type": "integer",
+            "title": "Validation Days"
+          },
+          "origin_date": {
+            "type": "string",
+            "title": "Origin Date"
+          },
+          "eval_start_date": {
+            "type": "string",
+            "title": "Eval Start Date"
+          },
+          "eval_end_date": {
+            "type": "string",
+            "title": "Eval End Date"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "dataset_version",
+          "model_name",
+          "model_artifact_id",
+          "experiment_id",
+          "artifact_sha256",
+          "manifest_sha256",
+          "forecast_origin_date",
+          "trained_horizon_days",
+          "validation_days",
+          "origin_date",
+          "eval_start_date",
+          "eval_end_date",
+          "values"
+        ],
+        "title": "ValidationPrediction"
       },
       "JobPayload_feature_build": {
         "additionalProperties": false,
@@ -5197,6 +8104,20 @@
             "description": "Dataset version (defaults to latest).",
             "title": "Version"
           },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Artifact Id"
+          },
           "model_name": {
             "anyOf": [
               {
@@ -5314,6 +8235,39 @@
       "JobPayload_monte_carlo": {
         "additionalProperties": false,
         "properties": {
+          "demand_multiplier": {
+            "default": 1.0,
+            "exclusiveMinimum": 0.1,
+            "maximum": 3.0,
+            "title": "Demand Multiplier",
+            "type": "number"
+          },
+          "lead_time_delta_days": {
+            "default": 0,
+            "maximum": 10,
+            "minimum": -5,
+            "title": "Lead Time Delta Days",
+            "type": "integer"
+          },
+          "variable_delay": {
+            "default": false,
+            "title": "Variable Delay",
+            "type": "boolean"
+          },
+          "holding_cost_multiplier": {
+            "default": 1.0,
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Holding Cost Multiplier",
+            "type": "number"
+          },
+          "shortage_penalty_multiplier": {
+            "default": 1.0,
+            "maximum": 5.0,
+            "minimum": 0.1,
+            "title": "Shortage Penalty Multiplier",
+            "type": "number"
+          },
           "version": {
             "anyOf": [
               {
@@ -5356,6 +8310,20 @@
             "default": null,
             "title": "Item Id"
           },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Artifact Id"
+          },
           "model_name": {
             "anyOf": [
               {
@@ -5396,39 +8364,6 @@
             "title": "Current Inventory",
             "type": "number"
           },
-          "demand_multiplier": {
-            "default": 1.0,
-            "exclusiveMinimum": 0.1,
-            "maximum": 3.0,
-            "title": "Demand Multiplier",
-            "type": "number"
-          },
-          "lead_time_delta_days": {
-            "default": 0,
-            "maximum": 10,
-            "minimum": -5,
-            "title": "Lead Time Delta Days",
-            "type": "integer"
-          },
-          "variable_delay": {
-            "default": false,
-            "title": "Variable Delay",
-            "type": "boolean"
-          },
-          "holding_cost_multiplier": {
-            "default": 1.0,
-            "maximum": 5.0,
-            "minimum": 0.1,
-            "title": "Holding Cost Multiplier",
-            "type": "number"
-          },
-          "shortage_penalty_multiplier": {
-            "default": 1.0,
-            "maximum": 5.0,
-            "minimum": 0.1,
-            "title": "Shortage Penalty Multiplier",
-            "type": "number"
-          },
           "n_paths": {
             "default": 200,
             "maximum": 1000,
@@ -5445,6 +8380,20 @@
           },
           "params": {
             "$ref": "#/components/schemas/CustomInventoryParams"
+          },
+          "horizon_days": {
+            "default": 14,
+            "maximum": 28,
+            "minimum": 1,
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "batch_size": {
+            "default": 50,
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Batch Size",
+            "type": "integer"
           }
         },
         "title": "CustomMonteCarloRequest",
@@ -5540,6 +8489,20 @@
             "default": null,
             "description": "Dataset version (defaults to latest).",
             "title": "Version"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model Artifact Id"
           },
           "model_name": {
             "anyOf": [

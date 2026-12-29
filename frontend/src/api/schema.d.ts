@@ -221,6 +221,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/datasets/{dataset_id}/skus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Dataset Skus
+         * @description Scalable server-side SKU search, store/category filtering, and pagination.
+         */
+        get: operations["search_dataset_skus_api_v1_datasets__dataset_id__skus_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/datasets/{dataset_id}/quality-examples": {
         parameters: {
             query?: never;
@@ -338,6 +358,26 @@ export interface paths {
         };
         /** Get Dataset Forecasts */
         get: operations["get_dataset_forecasts_api_v1_datasets__dataset_id__forecasts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/{dataset_id}/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dataset Explainability
+         * @description Return native LightGBM gain importance and per-SKU TreeSHAP log-link contributions for custom data.
+         */
+        get: operations["get_dataset_explainability_api_v1_datasets__dataset_id__explain_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -476,6 +516,23 @@ export interface paths {
         put?: never;
         /** Inventory Monte Carlo */
         post: operations["inventory_monte_carlo_api_v1_datasets__dataset_id__inventory_monte_carlo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/{dataset_id}/inventory/monte-carlo/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare Monte Carlo */
+        post: operations["compare_monte_carlo_api_v1_datasets__dataset_id__inventory_monte_carlo_compare_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -694,6 +751,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AllocationRow */
+        AllocationRow: {
+            /** Store Id */
+            store_id: string;
+            /** Item Id */
+            item_id: string;
+            /**
+             * Allocation Status
+             * @enum {string}
+             */
+            allocation_status: "funded" | "partial" | "deferred" | "no_order_needed";
+            /** Allocation Reason */
+            allocation_reason: string;
+            /** Standalone Order Qty */
+            standalone_order_qty: number;
+            /** Order Qty */
+            order_qty: number;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * BacktestRequest
          * @description Chronological rolling-origin backtest request for baseline models.
@@ -748,6 +825,102 @@ export interface components {
             /** Dataset Id */
             dataset_id?: string | null;
         };
+        /** CalculationSteps */
+        CalculationSteps: {
+            /** Signed Target Adjustment */
+            signed_target_adjustment: number;
+            /**
+             * Selected Target Source
+             * @enum {string}
+             */
+            selected_target_source: "cycle_service_level" | "fill_rate" | "tied";
+            /** Order Up To Cycle Sl */
+            order_up_to_cycle_sl: number;
+            /** Order Up To Fill Rate */
+            order_up_to_fill_rate: number | null;
+            /** Expected Protection Demand */
+            expected_protection_demand: number;
+            /** Safety Stock */
+            safety_stock: number;
+            /** Target Order Up To */
+            target_order_up_to: number;
+            /** Inventory Position */
+            inventory_position: number;
+            /** Preliminary Order Qty */
+            preliminary_order_qty: number;
+            /** After Moq Qty */
+            after_moq_qty: number;
+            /** After Case Pack Qty */
+            after_case_pack_qty: number;
+            /** After Capacity Qty */
+            after_capacity_qty: number;
+            /** Recommended Order Qty */
+            recommended_order_qty: number;
+            /** Binding Constraints */
+            binding_constraints: string[];
+            /** Estimated Unit Cost */
+            estimated_unit_cost: number;
+            /** Estimated Procurement Spend */
+            estimated_procurement_spend: number;
+            /** Observed Total Volume */
+            observed_total_volume: number;
+        };
+        /** CalibrationEntry */
+        CalibrationEntry: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string;
+            /** Experiment Id */
+            experiment_id: string;
+            /** Artifact Sha256 */
+            artifact_sha256: string;
+            /** Manifest Sha256 */
+            manifest_sha256: string;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number;
+            /** Validation Days */
+            validation_days: number;
+            /** Validation Start Date */
+            validation_start_date: string;
+            /** Validation End Date */
+            validation_end_date: string;
+            /** Evaluated Sample Count */
+            evaluated_sample_count: number;
+            /** Calibration Method */
+            calibration_method: string;
+            /** Calibration */
+            calibration: {
+                [key: string]: unknown;
+            } | null;
+            /** Rmse */
+            rmse: number | null;
+            /** Wmape */
+            wmape: number | null;
+        };
+        /** CalibrationResponse */
+        CalibrationResponse: {
+            /**
+             * Dataset Scope
+             * @constant
+             */
+            dataset_scope: "custom_upload";
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /** Models */
+            models: components["schemas"]["CalibrationEntry"][];
+        };
         /**
          * CapabilitiesResponse
          * @description Machine-readable limits, supported models, history rules & worker state for frontend clients.
@@ -800,6 +973,133 @@ export interface components {
             };
             /** Notes */
             notes: string[];
+        };
+        /** ComparisonRequest */
+        ComparisonRequest: {
+            /**
+             * Version
+             * @description Dataset version (defaults to latest).
+             */
+            version?: number | null;
+            /** Store Id */
+            store_id?: string | null;
+            /** Item Id */
+            item_id?: string | null;
+            /** Model Artifact Id */
+            model_artifact_id?: string | null;
+            /** Model Name */
+            model_name?: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie") | null;
+            /**
+             * Strict Model
+             * @description Reject unavailable model instead of causal fallback.
+             * @default false
+             */
+            strict_model: boolean;
+            /**
+             * Strict Horizon
+             * @description Reject horizon extension beyond trained_horizon_days.
+             * @default false
+             */
+            strict_horizon: boolean;
+            /**
+             * Current Inventory
+             * @description Opening on-hand inventory units.
+             * @default 10
+             */
+            current_inventory: number;
+            /**
+             * N Paths
+             * @default 200
+             */
+            n_paths: number;
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
+            params?: components["schemas"]["CustomInventoryParams"];
+            /**
+             * Horizon Days
+             * @default 14
+             */
+            horizon_days: number;
+            /**
+             * Batch Size
+             * @default 50
+             */
+            batch_size: number;
+            /** Policy Ids */
+            policy_ids?: ("seasonal_naive_7" | "lgbm_forecast_driven" | "ss_policy")[];
+            stress: components["schemas"]["ScenarioStress"];
+        };
+        /** ComparisonResponse */
+        ComparisonResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Artifact Sha256 */
+            artifact_sha256: string | null;
+            /** Manifest Sha256 */
+            manifest_sha256: string | null;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number | null;
+            /** Validation Days */
+            validation_days: number | null;
+            /** Result Id */
+            result_id: string;
+            /** Store Id */
+            store_id: string;
+            /** Item Id */
+            item_id: string;
+            /** Seed */
+            seed: number;
+            /** N Paths */
+            n_paths: number;
+            /** Horizon Days */
+            horizon_days: number;
+            /**
+             * Crn Scheme
+             * @constant
+             */
+            crn_scheme: "path_indexed_v1";
+            /**
+             * Delta Direction
+             * @constant
+             */
+            delta_direction: "stress_minus_baseline";
+            /**
+             * Paired
+             * @constant
+             */
+            paired: true;
+            /** Effective Config */
+            effective_config: {
+                [key: string]: unknown;
+            };
+            /** Baseline Scenario */
+            baseline_scenario: {
+                [key: string]: unknown;
+            };
+            /** Stress Scenario */
+            stress_scenario: {
+                [key: string]: unknown;
+            };
+            /** Policies */
+            policies: {
+                [key: string]: components["schemas"]["PolicyComparison"];
+            };
         };
         /**
          * CustomInventoryParams
@@ -888,35 +1188,6 @@ export interface components {
         /** CustomMonteCarloRequest */
         CustomMonteCarloRequest: {
             /**
-             * Version
-             * @description Dataset version (defaults to latest).
-             */
-            version?: number | null;
-            /** Store Id */
-            store_id?: string | null;
-            /** Item Id */
-            item_id?: string | null;
-            /** Model Name */
-            model_name?: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie") | null;
-            /**
-             * Strict Model
-             * @description Reject unavailable model instead of causal fallback.
-             * @default false
-             */
-            strict_model: boolean;
-            /**
-             * Strict Horizon
-             * @description Reject horizon extension beyond trained_horizon_days.
-             * @default false
-             */
-            strict_horizon: boolean;
-            /**
-             * Current Inventory
-             * @description Opening on-hand inventory units.
-             * @default 10
-             */
-            current_inventory: number;
-            /**
              * Demand Multiplier
              * @default 1
              */
@@ -942,6 +1213,37 @@ export interface components {
              */
             shortage_penalty_multiplier: number;
             /**
+             * Version
+             * @description Dataset version (defaults to latest).
+             */
+            version?: number | null;
+            /** Store Id */
+            store_id?: string | null;
+            /** Item Id */
+            item_id?: string | null;
+            /** Model Artifact Id */
+            model_artifact_id?: string | null;
+            /** Model Name */
+            model_name?: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie") | null;
+            /**
+             * Strict Model
+             * @description Reject unavailable model instead of causal fallback.
+             * @default false
+             */
+            strict_model: boolean;
+            /**
+             * Strict Horizon
+             * @description Reject horizon extension beyond trained_horizon_days.
+             * @default false
+             */
+            strict_horizon: boolean;
+            /**
+             * Current Inventory
+             * @description Opening on-hand inventory units.
+             * @default 10
+             */
+            current_inventory: number;
+            /**
              * N Paths
              * @default 200
              */
@@ -952,6 +1254,16 @@ export interface components {
              */
             seed: number;
             params?: components["schemas"]["CustomInventoryParams"];
+            /**
+             * Horizon Days
+             * @default 14
+             */
+            horizon_days: number;
+            /**
+             * Batch Size
+             * @default 50
+             */
+            batch_size: number;
         };
         /**
          * CustomOptimizeRequest
@@ -972,6 +1284,8 @@ export interface components {
              * @description Dataset version (defaults to latest).
              */
             version?: number | null;
+            /** Model Artifact Id */
+            model_artifact_id?: string | null;
             /** Model Name */
             model_name?: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie") | null;
             /**
@@ -1044,6 +1358,8 @@ export interface components {
              * @description Dataset version (defaults to latest).
              */
             version?: number | null;
+            /** Model Artifact Id */
+            model_artifact_id?: string | null;
             /**
              * Model Name
              * @description Requested model name; must match a trained validation window to avoid fallback.
@@ -1143,6 +1459,74 @@ export interface components {
              */
             created_at: string;
         };
+        /** ExplanationResponse */
+        ExplanationResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string;
+            /** Experiment Id */
+            experiment_id: string;
+            /** Artifact Sha256 */
+            artifact_sha256: string;
+            /** Manifest Sha256 */
+            manifest_sha256: string;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number;
+            /** Validation Days */
+            validation_days: number;
+            /**
+             * Dataset Scope
+             * @constant
+             */
+            dataset_scope: "custom_upload";
+            /**
+             * Available
+             * @constant
+             */
+            available: true;
+            /** Method */
+            method: string;
+            /** Causal Warning */
+            causal_warning: string;
+            /** Feature Schema Version */
+            feature_schema_version: string;
+            /** Feature Importance */
+            feature_importance: {
+                [key: string]: unknown;
+            }[];
+            sku_contributions: components["schemas"]["SkuContributions"];
+        };
+        /** ExplanationUnavailable */
+        ExplanationUnavailable: {
+            /**
+             * Dataset Scope
+             * @constant
+             */
+            dataset_scope: "custom_upload";
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /** Model Artifact Id */
+            model_artifact_id: null;
+            /**
+             * Available
+             * @constant
+             */
+            available: false;
+            /** Reason */
+            reason: string;
+        };
         /** FeatureBuildRequest */
         FeatureBuildRequest: {
             /**
@@ -1180,6 +1564,147 @@ export interface components {
              */
             idempotency_key?: string | null;
         };
+        /** FeatureContribution */
+        FeatureContribution: {
+            /** Feature */
+            feature: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value: number | null;
+            /** Contribution Margin */
+            contribution_margin: number;
+        };
+        /** ForecastResponse */
+        ForecastResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Artifact Sha256 */
+            artifact_sha256: string | null;
+            /** Manifest Sha256 */
+            manifest_sha256: string | null;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number | null;
+            /** Validation Days */
+            validation_days: number | null;
+            /**
+             * Dataset Scope
+             * @constant
+             */
+            dataset_scope: "custom_upload";
+            /** Model Requested */
+            model_requested: string | null;
+            /**
+             * Model Used
+             * @enum {string}
+             */
+            model_used: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Horizon Days */
+            horizon_days: number;
+            /** Requested Horizon Days */
+            requested_horizon_days: number;
+            /** Directly Predicted Days */
+            directly_predicted_days: number;
+            /** Extrapolated Days */
+            extrapolated_days: number;
+            /** Returned Days */
+            returned_days: number;
+            /** Truncated Days */
+            truncated_days: number;
+            /** Extension Method */
+            extension_method: string;
+            /** Fallback Used */
+            fallback_used: boolean;
+            /** Fallback Reason */
+            fallback_reason: string | null;
+            /** Forecast Provenance */
+            forecast_provenance: string;
+            /** Dates */
+            dates: string[];
+            /** Point Source */
+            point_source: ("direct" | "extension" | "fallback")[];
+            /** Intervals Source */
+            intervals_source: string;
+            /** Calibrated Interval Days */
+            calibrated_interval_days: number;
+            /** Direct Horizon Intervals Available */
+            direct_horizon_intervals_available: boolean;
+            /** Interval Calibration Applicable */
+            interval_calibration_applicable: boolean;
+            /** Series */
+            series: components["schemas"]["ForecastSeries"][];
+        };
+        /** ForecastSeries */
+        ForecastSeries: {
+            /** Store Id */
+            store_id: string;
+            /** Item Id */
+            item_id: string;
+            /** Category */
+            category: string;
+            /** Point Forecast */
+            point_forecast: number[];
+            /** P10 */
+            p10?: (number | null)[] | null;
+            /** P90 */
+            p90?: (number | null)[] | null;
+        };
+        /** FuturePrediction */
+        FuturePrediction: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string;
+            /** Experiment Id */
+            experiment_id: string;
+            /** Artifact Sha256 */
+            artifact_sha256: string;
+            /** Manifest Sha256 */
+            manifest_sha256: string;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number;
+            /** Validation Days */
+            validation_days: number;
+            /** Origin Date */
+            origin_date: string;
+            /** Dates */
+            dates: string[];
+            /** Values */
+            values: number[];
+            /** Requested Horizon Days */
+            requested_horizon_days: number;
+            /** Directly Predicted Days */
+            directly_predicted_days: number;
+            /** Returned Days */
+            returned_days: number;
+            /** Truncated Days */
+            truncated_days: number;
+            /** Extrapolated Days */
+            extrapolated_days: number;
+            extension?: components["schemas"]["TailExtension"] | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1198,6 +1723,48 @@ export interface components {
             version: string;
             /** Environment */
             environment: string;
+        };
+        /** InventoryResponse */
+        InventoryResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Artifact Sha256 */
+            artifact_sha256: string | null;
+            /** Manifest Sha256 */
+            manifest_sha256: string | null;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number | null;
+            /** Validation Days */
+            validation_days: number | null;
+            /** Result Id */
+            result_id: string;
+            /** Model Used */
+            model_used: string;
+            /** Fallback Used */
+            fallback_used: boolean;
+            /** Effective Config */
+            effective_config: {
+                [key: string]: unknown;
+            };
+            /** Residual Sampling */
+            residual_sampling: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
         };
         /** JobActionResponse */
         JobActionResponse: {
@@ -1288,20 +1855,41 @@ export interface components {
         JobSubmitRequest: components["schemas"]["JobSubmit_feature_build"] | components["schemas"]["JobSubmit_train_models"] | components["schemas"]["JobSubmit_inventory_simulate"] | components["schemas"]["JobSubmit_monte_carlo"] | components["schemas"]["JobSubmit_optimize_budget"] | components["schemas"]["JobSubmit_full_workflow"];
         /** ModelArtifactResponse */
         ModelArtifactResponse: {
-            /** Id */
-            id: string;
-            /** Experiment Id */
-            experiment_id: string;
             /** Dataset Id */
             dataset_id: string;
             /** Dataset Version */
             dataset_version: number;
-            /** Model Name */
-            model_name: string;
-            /** Artifact Format */
-            artifact_format: string;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string;
+            /** Experiment Id */
+            experiment_id: string;
             /** Artifact Sha256 */
             artifact_sha256: string;
+            /** Manifest Sha256 */
+            manifest_sha256: string;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number;
+            /** Validation Days */
+            validation_days: number;
+            /** Id */
+            id: string;
+            /** Validation Start Date */
+            validation_start_date: string;
+            /** Validation End Date */
+            validation_end_date: string;
+            /** Training Rows By Step */
+            training_rows_by_step: number[] | null;
+            /** Is Latest */
+            is_latest: boolean;
+            /** Artifact Format */
+            artifact_format: string;
             /** Metrics */
             metrics: {
                 [key: string]: unknown;
@@ -1315,6 +1903,123 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** OptimizationResponse */
+        OptimizationResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Artifact Sha256 */
+            artifact_sha256: string | null;
+            /** Manifest Sha256 */
+            manifest_sha256: string | null;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number | null;
+            /** Validation Days */
+            validation_days: number | null;
+            /** Result Id */
+            result_id: string;
+            /** Model Used */
+            model_used: string;
+            /** Fallback Used */
+            fallback_used: boolean;
+            /** Effective Config */
+            effective_config: {
+                [key: string]: unknown;
+            };
+            /** Residual Sampling */
+            residual_sampling: {
+                [key: string]: unknown;
+            };
+            /** Recommendations */
+            recommendations: components["schemas"]["AllocationRow"][];
+            /** Solution Available */
+            solution_available: boolean;
+            /** Actionable Export Allowed */
+            actionable_export_allowed: boolean;
+            /**
+             * Feasibility Status
+             * @enum {string}
+             */
+            feasibility_status: "feasible_optimal_on_grid" | "feasible_incumbent_timeout" | "feasible_tolerance_on_grid" | "verification_failed" | "timeout_no_incumbent" | "infeasible" | "grid_limited_infeasible" | "solver_error";
+            /** Diagnostics */
+            diagnostics: {
+                [key: string]: unknown;
+            };
+            /** Optimization */
+            optimization: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** OrderPlan */
+        OrderPlan: {
+            calculation_steps: components["schemas"]["CalculationSteps"];
+            /** Recommended Order Qty */
+            recommended_order_qty: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** PairedStat */
+        PairedStat: {
+            /** N Pairs */
+            n_pairs: number;
+            /** Baseline Mean */
+            baseline_mean: number | null;
+            /** Stress Mean */
+            stress_mean: number | null;
+            /** Mean Delta */
+            mean_delta: number | null;
+            /** Sd Delta */
+            sd_delta: number | null;
+            /** Mc Se Delta */
+            mc_se_delta: number | null;
+            /** Ci95 Low Mc */
+            ci95_low_mc: number | null;
+            /** Ci95 High Mc */
+            ci95_high_mc: number | null;
+        };
+        /** PolicyComparison */
+        PolicyComparison: {
+            /**
+             * Policy Id
+             * @enum {string}
+             */
+            policy_id: "seasonal_naive_7" | "lgbm_forecast_driven" | "ss_policy";
+            /** Forecast Model Used */
+            forecast_model_used: string;
+            relevant_cost: components["schemas"]["PairedStat"];
+            fill_rate: components["schemas"]["PairedStat"];
+            cycle_service_level: components["schemas"]["PairedStat"];
+            units_short: components["schemas"]["PairedStat"];
+            stockout_probability: components["schemas"]["PairedStat"];
+            /** Baseline P95 Cost */
+            baseline_p95_cost: number;
+            /** Stress P95 Cost */
+            stress_p95_cost: number;
+            /** P95 Cost Delta */
+            p95_cost_delta: number;
+            /** Probability Stress Cost Higher */
+            probability_stress_cost_higher: number;
+            /** Probability Cost Tie */
+            probability_cost_tie: number;
+            /** Zero Demand Paths Baseline */
+            zero_demand_paths_baseline: number;
+            /** Zero Demand Paths Stress */
+            zero_demand_paths_stress: number;
         };
         /** ReadinessResponse */
         ReadinessResponse: {
@@ -1337,6 +2042,113 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** RecommendationResponse */
+        RecommendationResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string | null;
+            /** Experiment Id */
+            experiment_id: string | null;
+            /** Artifact Sha256 */
+            artifact_sha256: string | null;
+            /** Manifest Sha256 */
+            manifest_sha256: string | null;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number | null;
+            /** Validation Days */
+            validation_days: number | null;
+            /** Result Id */
+            result_id: string;
+            /** Model Used */
+            model_used: string;
+            /** Fallback Used */
+            fallback_used: boolean;
+            /** Effective Config */
+            effective_config: {
+                [key: string]: unknown;
+            };
+            /** Residual Sampling */
+            residual_sampling: {
+                [key: string]: unknown;
+            };
+            plan: components["schemas"]["OrderPlan"];
+            /** Protection Days */
+            protection_days: number;
+            /** Forecast Metadata */
+            forecast_metadata: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** ScenarioStress */
+        ScenarioStress: {
+            /**
+             * Demand Multiplier
+             * @default 1
+             */
+            demand_multiplier: number;
+            /**
+             * Lead Time Delta Days
+             * @default 0
+             */
+            lead_time_delta_days: number;
+            /**
+             * Variable Delay
+             * @default false
+             */
+            variable_delay: boolean;
+            /**
+             * Holding Cost Multiplier
+             * @default 1
+             */
+            holding_cost_multiplier: number;
+            /**
+             * Shortage Penalty Multiplier
+             * @default 1
+             */
+            shortage_penalty_multiplier: number;
+        };
+        /** SkuContributions */
+        SkuContributions: {
+            /** Store Id */
+            store_id: string;
+            /** Item Id */
+            item_id: string;
+            /** Horizon Step */
+            horizon_step: number;
+            /** Target Date */
+            target_date: string;
+            /** Feature Schema Version */
+            feature_schema_version: string;
+            /** Base Raw Margin */
+            base_raw_margin: number;
+            /** Predicted Raw Margin */
+            predicted_raw_margin: number;
+            /** Predicted Units */
+            predicted_units: number;
+            /** Saved Forecast Units */
+            saved_forecast_units: number;
+            /**
+             * Link Function
+             * @constant
+             */
+            link_function: "exp";
+            /** Note */
+            note: string;
+            /** Contributions */
+            contributions: components["schemas"]["FeatureContribution"][];
+        };
         /** SkuRecommendRequest */
         SkuRecommendRequest: {
             /**
@@ -1348,6 +2160,8 @@ export interface components {
             store_id?: string | null;
             /** Item Id */
             item_id?: string | null;
+            /** Model Artifact Id */
+            model_artifact_id?: string | null;
             /**
              * Model Name
              * @description Requested model name; defaults to best available saved model or causal SN7.
@@ -1378,6 +2192,51 @@ export interface components {
              */
             outstanding_orders: number;
             params?: components["schemas"]["CustomInventoryParams"];
+        };
+        /** SkuSeriesResponse */
+        SkuSeriesResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /** Sku Meta */
+            sku_meta: {
+                [key: string]: unknown;
+            };
+            /** Dates */
+            dates: string[];
+            /** Actual */
+            actual: (number | null)[];
+            /** Missing Dates Represented As Null */
+            missing_dates_represented_as_null: boolean;
+            /** Available Models */
+            available_models: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie")[];
+            /** Val Predictions */
+            val_predictions: {
+                [key: string]: components["schemas"]["ValidationPrediction"];
+            };
+            /** Future Predictions */
+            future_predictions: {
+                [key: string]: components["schemas"]["FuturePrediction"];
+            };
+            /** Catalog Sample */
+            catalog_sample: {
+                [key: string]: string;
+            }[];
+        };
+        /** TailExtension */
+        TailExtension: {
+            /** Dates */
+            dates: string[];
+            /** Values */
+            values: number[];
+            /** Method */
+            method: string;
+            /**
+             * Calibrated
+             * @constant
+             */
+            calibrated: false;
         };
         /**
          * TrainRequest
@@ -1452,6 +2311,40 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ValidationPrediction */
+        ValidationPrediction: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Dataset Version */
+            dataset_version: number;
+            /**
+             * Model Name
+             * @enum {string}
+             */
+            model_name: "last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie";
+            /** Model Artifact Id */
+            model_artifact_id: string;
+            /** Experiment Id */
+            experiment_id: string;
+            /** Artifact Sha256 */
+            artifact_sha256: string;
+            /** Manifest Sha256 */
+            manifest_sha256: string;
+            /** Forecast Origin Date */
+            forecast_origin_date: string;
+            /** Trained Horizon Days */
+            trained_horizon_days: number;
+            /** Validation Days */
+            validation_days: number;
+            /** Origin Date */
+            origin_date: string;
+            /** Eval Start Date */
+            eval_start_date: string;
+            /** Eval End Date */
+            eval_end_date: string;
+            /** Values */
+            values: (number | null)[];
         };
         /** FeatureBuildRequest */
         JobPayload_feature_build: {
@@ -1609,6 +2502,11 @@ export interface components {
              */
             version: number | null;
             /**
+             * Model Artifact Id
+             * @default null
+             */
+            model_artifact_id: string | null;
+            /**
              * Model Name
              * @description Requested model name; must match a trained validation window to avoid fallback.
              * @default null
@@ -1654,45 +2552,6 @@ export interface components {
         /** CustomMonteCarloRequest */
         JobPayload_monte_carlo: {
             /**
-             * Version
-             * @description Dataset version (defaults to latest).
-             * @default null
-             */
-            version: number | null;
-            /**
-             * Store Id
-             * @default null
-             */
-            store_id: string | null;
-            /**
-             * Item Id
-             * @default null
-             */
-            item_id: string | null;
-            /**
-             * Model Name
-             * @default null
-             */
-            model_name: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie") | null;
-            /**
-             * Strict Model
-             * @description Reject unavailable model instead of causal fallback.
-             * @default false
-             */
-            strict_model: boolean;
-            /**
-             * Strict Horizon
-             * @description Reject horizon extension beyond trained_horizon_days.
-             * @default false
-             */
-            strict_horizon: boolean;
-            /**
-             * Current Inventory
-             * @description Opening on-hand inventory units.
-             * @default 10
-             */
-            current_inventory: number;
-            /**
              * Demand Multiplier
              * @default 1
              */
@@ -1718,6 +2577,50 @@ export interface components {
              */
             shortage_penalty_multiplier: number;
             /**
+             * Version
+             * @description Dataset version (defaults to latest).
+             * @default null
+             */
+            version: number | null;
+            /**
+             * Store Id
+             * @default null
+             */
+            store_id: string | null;
+            /**
+             * Item Id
+             * @default null
+             */
+            item_id: string | null;
+            /**
+             * Model Artifact Id
+             * @default null
+             */
+            model_artifact_id: string | null;
+            /**
+             * Model Name
+             * @default null
+             */
+            model_name: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "lgbm_tweedie") | null;
+            /**
+             * Strict Model
+             * @description Reject unavailable model instead of causal fallback.
+             * @default false
+             */
+            strict_model: boolean;
+            /**
+             * Strict Horizon
+             * @description Reject horizon extension beyond trained_horizon_days.
+             * @default false
+             */
+            strict_horizon: boolean;
+            /**
+             * Current Inventory
+             * @description Opening on-hand inventory units.
+             * @default 10
+             */
+            current_inventory: number;
+            /**
              * N Paths
              * @default 200
              */
@@ -1728,6 +2631,16 @@ export interface components {
              */
             seed: number;
             params?: components["schemas"]["CustomInventoryParams"];
+            /**
+             * Horizon Days
+             * @default 14
+             */
+            horizon_days: number;
+            /**
+             * Batch Size
+             * @default 50
+             */
+            batch_size: number;
         };
         /** JobSubmitRequest (monte_carlo) */
         JobSubmit_monte_carlo: {
@@ -1767,6 +2680,11 @@ export interface components {
              * @default null
              */
             version: number | null;
+            /**
+             * Model Artifact Id
+             * @default null
+             */
+            model_artifact_id: string | null;
             /**
              * Model Name
              * @default null
@@ -2382,8 +3300,52 @@ export interface operations {
                 item_id?: string | null;
                 history_days?: number;
                 include_val_pred?: boolean;
+                include_extension?: boolean;
+                model_artifact_id?: string | null;
                 horizon_days?: number;
                 model_name?: string | null;
+            };
+            header?: {
+                "X-API-Key"?: string | null;
+                "X-Owner-Id"?: string | null;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkuSeriesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_dataset_skus_api_v1_datasets__dataset_id__skus_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                /** @description Partial case-insensitive search on store_id or item_id. */
+                q?: string | null;
+                store?: string | null;
+                category?: string | null;
+                limit?: number;
+                offset?: number;
             };
             header?: {
                 "X-API-Key"?: string | null;
@@ -2617,6 +3579,7 @@ export interface operations {
     list_dataset_models_api_v1_datasets__dataset_id__models_get: {
         parameters: {
             query?: {
+                latest_only?: boolean;
                 version?: number | null;
             };
             header?: {
@@ -2655,6 +3618,8 @@ export interface operations {
             query?: {
                 version?: number | null;
                 model_name?: string | null;
+                model_artifact_id?: string | null;
+                include_extension?: boolean | null;
                 horizon_days?: number;
                 /** @description When true, return HTTP 422 instead of falling back if model_name is unavailable. */
                 strict_model?: boolean;
@@ -2681,9 +3646,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ForecastResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dataset_explainability_api_v1_datasets__dataset_id__explain_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                store_id?: string | null;
+                item_id?: string | null;
+                horizon_step?: number;
+                model_artifact_id?: string | null;
+            };
+            header?: {
+                "X-API-Key"?: string | null;
+                "X-Owner-Id"?: string | null;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationResponse"] | components["schemas"]["ExplanationUnavailable"];
                 };
             };
             /** @description Validation Error */
@@ -2700,6 +3703,8 @@ export interface operations {
     get_dataset_calibration_api_v1_datasets__dataset_id__calibration_get: {
         parameters: {
             query?: {
+                model_name?: string | null;
+                model_artifact_id?: string | null;
                 version?: number | null;
             };
             header?: {
@@ -2719,9 +3724,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CalibrationResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2847,9 +3850,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["RecommendationResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2887,9 +3888,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["InventoryResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2927,9 +3926,45 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["InventoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_monte_carlo_api_v1_datasets__dataset_id__inventory_monte_carlo_compare_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-API-Key"?: string | null;
+                "X-Owner-Id"?: string | null;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComparisonRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComparisonResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2967,9 +4002,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OptimizationResponse"];
                 };
             };
             /** @description Validation Error */

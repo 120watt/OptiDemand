@@ -188,18 +188,23 @@ def _verify_timing_fixture() -> dict[str, Any]:
 
 def _eval_store_corrected(sid: str, roll_dir: Path, cfg) -> dict[str, Any]:
     meta_s, sales_w, price_w, active_w = load_store_meta_and_wide(
-        cfg.dataset.sales_dir, cfg.dataset.dim_items_parquet, cfg.dataset.sell_prices_parquet, sid
+        cfg.dataset.sales_parquet_dir,
+        cfg.dataset.dim_items_parquet,
+        cfg.dataset.dim_stores_parquet,
+        max_d_num=TRAIN_END_D,
+        store_ids=[sid],
     )
-    n_items = sales_w.shape[0]
+    n_items = len(meta_s)
     y_sim = sales_w[:, SIM_START_D - 1 : SIM_END_D].astype(np.float64)
-    p_slice = price_w[:, SIM_START_D - 1 : SIM_END_D].astype(np.float64)
-    pre_p = np.where(active_w[:, : SIM_START_D - 1], price_w[:, : SIM_START_D - 1], np.nan)
-    with np.errstate(all="ignore"):
-        sku_med = np.nanmedian(pre_p, axis=1)
-        g_med = float(np.nanmedian(pre_p))
-        p_fb = np.where(np.isfinite(sku_med) & (sku_med > 0), sku_med, g_med if np.isfinite(g_med) and g_med > 0 else 3.0)
-        p_m = np.nanmedian(np.where(p_slice > 0, p_slice, np.nan), axis=1)
-    prices = np.where(np.isfinite(p_m) & (p_m > 0), p_m, p_fb).astype(np.float64)
+    p_hist = price_w[:, : SIM_START_D - 1]
+    prices = np.empty(n_items, dtype=np.float64)
+    for i in range(n_items):
+        fin = np.flatnonzero(np.isfinite(p_hist[i]) & (p_hist[i] > 0.0))
+        prices[i] = float(p_hist[i, fin[-1]]) if fin.size > 0 else 2.50
+    valid_p = prices > 0
+    if np.any(valid_p):
+        med_p = float(np.median(prices[valid_p]))
+        prices = np.where(valid_p, prices, med_p)
 
     tail_s = sales_w[:, SIM_START_D - 91 : SIM_START_D - 1].astype(np.float64)
     tail_m = active_w[:, SIM_START_D - 91 : SIM_START_D - 1]
@@ -263,7 +268,7 @@ def _eval_store_corrected(sid: str, roll_dir: Path, cfg) -> dict[str, Any]:
 
         res = simulate_panel_vectorized(
             y_sim, prices, params, _ord, initial_on_hand=np.round(hm * 14.0),
-            record_daily_totals=True, assert_conservation=False,
+            record_daily_totals=True, assert_conservation=True,
         )
         m = res["metrics"]
         dt = res["daily_totals"]
@@ -449,7 +454,11 @@ def main() -> None:
         "duration_sec": round(time.perf_counter() - t0, 2),
         "resources": {
             "available_ram_start_gb": snap_start.available_ram_gb,
-            "peak_rss_mb": mon.peak_rss_mb if hasattr(mon, "peak_rss_mb") else None,
+            "available_ram_min_gb": mon.metrics.available_ram_min_gb,
+            "peak_rss_mb": mon.metrics.process_rss_peak_mb,
+            "cpu_avg_percent": mon.metrics.cpu_avg_percent,
+            "cpu_peak_percent": mon.metrics.cpu_peak_percent,
+            "temp_disk_peak_mb": mon.metrics.temp_disk_peak_mb,
         },
         "aggregated_lost_sales_112d": agg10,
         "sub3_lost_sales_112d": agg3,
