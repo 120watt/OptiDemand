@@ -131,9 +131,12 @@ class APISettings(BaseSettings):
         return self.database_url.startswith("sqlite")
 
     def ensure_directories(self) -> None:
-        if self.is_sqlite and self.database_url.startswith("sqlite:///") and ":memory:" not in self.database_url:
-            db_path = Path(self.database_url.removeprefix("sqlite:///"))
-            db_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.is_sqlite:
+            from sqlalchemy.engine import make_url
+
+            db_file = make_url(self.database_url).database
+            if db_file and db_file != ":memory:":
+                Path(db_file).parent.mkdir(parents=True, exist_ok=True)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
 
 

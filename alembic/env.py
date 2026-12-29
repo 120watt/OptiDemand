@@ -8,6 +8,7 @@ from pathlib import Path
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import make_url
 
 from optidemand.api.db import models as _models  # noqa: F401 — register metadata
 from optidemand.api.db.base import Base
@@ -31,12 +32,10 @@ else:
     effective_url = APISettings().database_url
     config.set_main_option("sqlalchemy.url", effective_url.replace("%", "%%"))
 
-if (
-    config.attributes.get("connection") is None
-    and effective_url.startswith("sqlite:///")
-    and ":memory:" not in effective_url
-):
-    Path(effective_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+if config.attributes.get("connection") is None and effective_url.startswith("sqlite"):
+    db_file = make_url(effective_url).database
+    if db_file and db_file != ":memory:":
+        Path(db_file).parent.mkdir(parents=True, exist_ok=True)
 
 target_metadata = Base.metadata
 
