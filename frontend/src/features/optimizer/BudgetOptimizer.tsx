@@ -910,7 +910,9 @@ export function BudgetOptimizer() {
                   ),
                   "Procurement spend": formatUsd(
                     Number(
-                      (unconstRef as Record<string, unknown>).total_spend ?? 0,
+                      (unconstRef as Record<string, unknown>).budget_utilized ??
+                        (unconstRef as Record<string, unknown>).total_spend ??
+                        0,
                     ),
                   ),
                   "Expected fill rate":
@@ -924,6 +926,35 @@ export function BudgetOptimizer() {
                           2,
                         )
                       : "—",
+                  ...((unconstRef as Record<string, unknown>)
+                    .additional_funding_required != null &&
+                  Number(
+                    (unconstRef as Record<string, unknown>)
+                      .additional_funding_required,
+                  ) > 0
+                    ? {
+                        "Additional funding required": formatUsd(
+                          Number(
+                            (unconstRef as Record<string, unknown>)
+                              .additional_funding_required,
+                          ),
+                        ),
+                      }
+                    : {}),
+                  ...(Array.isArray(
+                    (unconstRef as Record<string, unknown>).relaxed_constraints,
+                  ) &&
+                  (
+                    (unconstRef as Record<string, unknown>)
+                      .relaxed_constraints as string[]
+                  ).length > 0
+                    ? {
+                        "Relaxed constraints": (
+                          (unconstRef as Record<string, unknown>)
+                            .relaxed_constraints as string[]
+                        ).join(", "),
+                      }
+                    : {}),
                 }}
               />
             </Card>

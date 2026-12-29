@@ -287,6 +287,13 @@ describe("RC2 Codex B UI: InventoryPlanner CalculationSteps & BudgetOptimizer al
         },
         optimization: {
           methods: {
+            unconstrained: {
+              expected_relevant_cost: 30.43,
+              budget_utilized: 1531.51,
+              expected_fill_rate: 0.99949,
+              additional_funding_required: 1281.51,
+              relaxed_constraints: ["budget"],
+            },
             milp_highs: {
               expected_relevant_cost: 90,
               expected_fill_rate: 0.9,
@@ -335,5 +342,7 @@ describe("RC2 Codex B UI: InventoryPlanner CalculationSteps & BudgetOptimizer al
     });
     expect(screen.getByText("No order")).toBeVisible();
     expect(screen.getByText(/0 funded · 1 partial · 0 deferred · 1 no order/i)).toBeVisible();
+    expect(screen.getByText("$1,531.51")).toBeVisible();
+    expect(screen.getByText("$1,281.51")).toBeVisible();
   });
 });

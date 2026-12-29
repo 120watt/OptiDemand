@@ -210,35 +210,41 @@ function HoldoutTab() {
                   n: Number(r.n ?? 0),
                 }))}
                 columns={[
-                  { accessorKey: "model", header: "Model", size: 220 },
+                  { accessorKey: "model", header: "Model", size: 190 },
                   {
                     accessorKey: "wrmsse",
                     header: "WRMSSE",
+                    size: 86,
                     cell: ({ row }) => formatNum(row.original.wrmsse, 5),
                   },
                   {
                     accessorKey: "wmape",
                     header: "WMAPE %",
+                    size: 86,
                     cell: ({ row }) => formatPct(row.original.wmape, 2),
                   },
                   {
                     accessorKey: "rmse",
                     header: "RMSE",
+                    size: 84,
                     cell: ({ row }) => formatNum(row.original.rmse, 5),
                   },
                   {
                     accessorKey: "mae",
                     header: "MAE",
+                    size: 84,
                     cell: ({ row }) => formatNum(row.original.mae, 5),
                   },
                   {
                     accessorKey: "pct_bias",
                     header: "Rel. Bias %",
+                    size: 92,
                     cell: ({ row }) => formatPct(row.original.pct_bias, 2),
                   },
                   {
                     accessorKey: "n",
                     header: "Obs.",
+                    size: 88,
                     cell: ({ row }) => row.original.n.toLocaleString(),
                   },
                 ]}

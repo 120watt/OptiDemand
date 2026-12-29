@@ -311,7 +311,10 @@ def test_full_custom_non_m5_end_to_end_workflow_and_parity(tmp_path: Path):
         attr = client.get(f"/api/v1/datasets/{ds_id}/inventory/attribution")
         assert attr.status_code == 200 and attr.json()["status"] == "not_generated_for_custom_dataset"
         m5 = client.get("/api/v1/benchmarks/m5/summary")
-        assert m5.status_code == 200 and m5.json()["dataset_scope"] == "m5_official_benchmark"
+        if (settings.m5_benchmarks_dir / "phase5_final_holdout_report.json").exists():
+            assert m5.status_code == 200 and m5.json()["dataset_scope"] == "m5_official_benchmark"
+        else:
+            assert m5.status_code == 404
 
 
 def test_short_history_honest_fallback(tmp_path: Path):
