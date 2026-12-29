@@ -1,0 +1,120 @@
+import type { components, paths } from "./schema";
+import type { SkuSeries } from "../types/series";
+import { request, download } from "./client";
+type S = components["schemas"];
+type Params<P extends keyof paths> = NonNullable<
+  paths[P] extends { get: { parameters: { query?: infer Q } } } ? Q : never
+>;
+export type DatasetParams = Params<"/api/v1/datasets">;
+export type JobParams = Params<"/api/v1/jobs">;
+export type Filters = Params<"/api/v1/datasets/{dataset_id}/eda">;
+export type SeriesParams = Params<"/api/v1/datasets/{dataset_id}/series">;
+export type QualityParams =
+  Params<"/api/v1/datasets/{dataset_id}/quality-examples">;
+type ExportParams = Params<"/api/v1/datasets/{dataset_id}/export-filtered">;
+import type {
+  DatasetSchema,
+  UploadPreview,
+  Eda,
+  QualityExamples,
+  JobResult,
+} from "../types/responses";
+type Preview = { file: File; column_mapping_json?: string };
+type Upload = Preview & {
+  name: string;
+  description?: string;
+  dataset_id?: string;
+};
+function multipart(input: Preview | Upload) {
+  const data = new FormData();
+  for (const [name, value] of Object.entries(input))
+    if (value != null) data.set(name, value);
+  return data;
+}
+function pathId(id: string) {
+  if (!id || id === "." || id === "..") throw new Error("Invalid resource ID");
+  return encodeURIComponent(id);
+}
+const datasetPath = (id: string) => "/datasets/" + pathId(id);
+export const jobPath = (id: string) => "/jobs/" + pathId(id);
+export const api = {
+  health: (signal?: AbortSignal) =>
+    request<S["HealthResponse"]>("/health", { signal }),
+  ready: (signal?: AbortSignal) =>
+    request<S["ReadinessResponse"]>("/ready", { signal }),
+  capabilities: (signal?: AbortSignal) =>
+    request<S["CapabilitiesResponse"]>("/capabilities", { signal }),
+  datasets: (query: DatasetParams = {}, signal?: AbortSignal) =>
+    request<S["DatasetListResponse"]>("/datasets", { query, signal }),
+  sample: (signal?: AbortSignal) => download("/datasets/sample", signal),
+  schema: (signal?: AbortSignal) =>
+    request<DatasetSchema>("/datasets/schema", { signal }),
+  preview: (input: Preview, signal?: AbortSignal) =>
+    request<UploadPreview>("/datasets/preview", {
+      method: "POST",
+      body: multipart(input),
+      signal,
+    }),
+  upload: (input: Upload, signal?: AbortSignal) =>
+    request<S["DatasetResponse"]>("/datasets/upload", {
+      method: "POST",
+      body: multipart(input),
+      signal,
+    }),
+  dataset: (id: string, signal?: AbortSignal) =>
+    request<S["DatasetResponse"]>(datasetPath(id), { signal }),
+  deleteDataset: (id: string, signal?: AbortSignal) =>
+    request<void>(datasetPath(id), { method: "DELETE", signal }),
+  versions: (id: string, signal?: AbortSignal) =>
+    request<S["DatasetVersionResponse"][]>(datasetPath(id) + "/versions", {
+      signal,
+    }),
+  eda: (id: string, query: Filters = {}, signal?: AbortSignal) =>
+    request<Eda>(datasetPath(id) + "/eda", { query, signal }),
+  series: (id: string, query: SeriesParams = {}, signal?: AbortSignal) =>
+    request<SkuSeries>(datasetPath(id) + "/series", { query, signal }),
+  qualityExamples: (
+    id: string,
+    query: QualityParams = {},
+    signal?: AbortSignal,
+  ) =>
+    request<QualityExamples>(datasetPath(id) + "/quality-examples", {
+      query,
+      signal,
+    }),
+  exportFiltered: (
+    id: string,
+    query: ExportParams = {},
+    signal?: AbortSignal,
+  ) => download(datasetPath(id) + "/export-filtered", signal, query),
+  jobs: (query: JobParams = {}, signal?: AbortSignal) =>
+    request<S["JobListResponse"]>("/jobs", { query, signal }),
+  submitJob: (input: S["JobSubmitRequest"], signal?: AbortSignal) =>
+    request<S["JobResponse"]>("/jobs", { method: "POST", body: input, signal }),
+  jobDetail: (id: string, signal?: AbortSignal) =>
+    request<S["JobResponse"]>(jobPath(id), { signal }),
+  jobLogs: (id: string, signal?: AbortSignal) =>
+    download(jobPath(id) + "/logs", signal),
+  jobResult: (id: string, signal?: AbortSignal) =>
+    request<JobResult>(jobPath(id) + "/result", { signal }),
+  cancel: (id: string, signal?: AbortSignal) =>
+    request<S["JobActionResponse"]>(jobPath(id) + "/cancel", {
+      method: "POST",
+      signal,
+    }),
+  pause: (id: string, signal?: AbortSignal) =>
+    request<S["JobActionResponse"]>(jobPath(id) + "/pause", {
+      method: "POST",
+      signal,
+    }),
+  resume: (id: string, signal?: AbortSignal) =>
+    request<S["JobActionResponse"]>(jobPath(id) + "/resume", {
+      method: "POST",
+      signal,
+    }),
+  retry: (id: string, signal?: AbortSignal) =>
+    request<S["JobActionResponse"]>(jobPath(id) + "/retry", {
+      method: "POST",
+      signal,
+    }),
+};
