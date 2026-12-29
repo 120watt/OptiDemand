@@ -3,12 +3,35 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+def resolve_app_root() -> Path:
+    """Resolve application root reliably for both editable repo installs and non-editable wheels.
+
+    Priority:
+      1. Explicit `OPTIDEMAND_APP_ROOT` environment variable.
+      2. Source repository root (only when `alembic.ini` exists there — true for editable installs).
+      3. Current working directory (when `alembic.ini` exists there — e.g. `/app` in containers).
+      4. Fallback to source ancestor for path validation errors to surface clearly.
+    """
+    env_root = os.environ.get("OPTIDEMAND_APP_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).resolve()
+    repo_candidate = Path(__file__).resolve().parents[3]
+    if (repo_candidate / "alembic.ini").is_file() and (repo_candidate / "alembic").is_dir():
+        return repo_candidate
+    cwd = Path.cwd().resolve()
+    if (cwd / "alembic.ini").is_file() and (cwd / "alembic").is_dir():
+        return cwd
+    return repo_candidate
+
+
+_REPO_ROOT = resolve_app_root()
 
 
 class APISettings(BaseSettings):
@@ -34,6 +57,11 @@ class APISettings(BaseSettings):
 
     # Physically separate storage for uploaded datasets, custom models, checkpoints, job logs
     storage_dir: Path = Field(default=_REPO_ROOT / "data" / "api" / "storage")
+    # Application root & Alembic migration assets (explicit, never tied blindly to site-packages)
+    app_root: Path = Field(default_factory=resolve_app_root)
+    alembic_ini: Path | None = Field(default=None)
+    alembic_dir: Path | None = Field(default=None)
+
     # Read-only reference to existing official M5 benchmarks (never written by custom routes)
     m5_benchmarks_dir: Path = Field(default=_REPO_ROOT / "artifacts" / "benchmarks")
     bundled_benchmarks_dir: Path = Field(default=_REPO_ROOT / "benchmarks" / "m5_summary")
@@ -136,6 +164,14 @@ class APISettings(BaseSettings):
     @property
     def auth_required(self) -> bool:
         return bool(self.api_key or self.api_keys_json) or not (self.allow_unauthenticated_local and self.is_local_dev_env)
+
+    @property
+    def alembic_ini_path(self) -> Path:
+        return (self.alembic_ini or (self.app_root / "alembic.ini")).resolve()
+
+    @property
+    def alembic_script_dir(self) -> Path:
+        return (self.alembic_dir or (self.app_root / "alembic")).resolve()
 
     @property
     def is_sqlite(self) -> bool:

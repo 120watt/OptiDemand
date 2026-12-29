@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from optidemand.api.app import create_app
 from optidemand.api.settings import APISettings
-from optidemand.inventory.lab_server import app as lab_app
 
 
 def _make_client(tmp_path: Path, *, max_csv_rows: int = 100) -> tuple[TestClient, Path]:
@@ -128,17 +127,3 @@ def test_register_detects_moved_missing_file_and_rejects_bad_paths(tmp_path: Pat
         dele = client.delete(f"/api/v1/datasets/local/{sid}")
         assert dele.status_code == 204
         assert moved.exists()
-
-
-def test_lab_server_rejects_unknown_fields_medium12() -> None:
-    with TestClient(lab_app) as lab_client:
-        resp = lab_client.post(
-            "/api/sku-plan",
-            json={"store_id": "CA_1", "item_id": "FOODS_1_001", "bogus_field": 123},
-        )
-        assert resp.status_code == 422
-        resp2 = lab_client.post(
-            "/api/optimize",
-            json={"budget": 500, "unexpected_key": True},
-        )
-        assert resp2.status_code == 422

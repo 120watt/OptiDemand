@@ -175,9 +175,10 @@ export function HelpPage() {
               href="http://127.0.0.1:8000/docs"
               target="_blank"
               rel="noreferrer"
+              title="Available when running native Windows mode on port 8000 (Docker Compose keeps /docs internal by default)."
             >
               <ExternalLink size={14} />
-              Local API docs (OpenAPI)
+              Native API docs (:8000)
             </a>
             <Link className="btn secondary" to="/settings">
               <Settings size={14} />

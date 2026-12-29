@@ -12,7 +12,6 @@ from optidemand.api.repositories.experiments import ExperimentRepository
 from optidemand.api.services import forecasting as fc
 from optidemand.api.services.ingestion import _calendar_dates
 from optidemand.api.settings import APISettings
-from optidemand.inventory.lab_server import app as lab_app
 
 
 def _make_settings(tmp_path: Path) -> APISettings:
@@ -22,22 +21,6 @@ def _make_settings(tmp_path: Path) -> APISettings:
         storage_dir=tmp_path / "storage",
         enable_dispatcher=False,
     )
-
-
-def test_lab_server_rejects_nan_and_exposes_rc2_c34_banner():
-    client = TestClient(lab_app)
-    r_nan = client.post(
-        "/api/optimize",
-        content=b'{"budget": NaN}',
-        headers={"Content-Type": "application/json"},
-    )
-    assert r_nan.status_code == 422
-
-    r_html = client.get("/")
-    assert r_html.status_code == 200
-    assert "RC2-C34" in r_html.text
-    assert "$457,680.69" in r_html.text
-    assert "$484,673.72" in r_html.text
 
 
 def test_calendar_dates_accepts_4digit_timestamps_and_rejects_ambiguous_or_2digit():

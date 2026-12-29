@@ -12,8 +12,6 @@ from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
-
 
 def create_db_engine(database_url: str) -> Engine:
     """Create a SQLAlchemy 2.0 engine configured for SQLite WAL or PostgreSQL pooling."""
@@ -49,11 +47,46 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
 
 
-def run_alembic_migrations(engine: Engine, target: str = "head") -> None:
+def resolve_alembic_paths(
+    alembic_ini: Path | None = None,
+    script_location: Path | None = None,
+) -> tuple[Path, Path]:
+    """Resolve and validate Alembic config file and script directory with explicit failures."""
+    from optidemand.api.settings import resolve_app_root
+
+    root = resolve_app_root()
+    ini_path = (alembic_ini if alembic_ini is not None else (root / "alembic.ini")).resolve()
+    script_dir = (script_location if script_location is not None else (root / "alembic")).resolve()
+
+    if not ini_path.is_file():
+        raise FileNotFoundError(
+            f"Alembic config file not found at '{ini_path}'. "
+            "Set OPTIDEMAND_APP_ROOT or OPTIDEMAND_ALEMBIC_INI explicitly for non-editable installs."
+        )
+    if not script_dir.is_dir():
+        raise FileNotFoundError(
+            f"Alembic script directory not found at '{script_dir}'. "
+            "Set OPTIDEMAND_APP_ROOT or OPTIDEMAND_ALEMBIC_DIR explicitly for non-editable installs."
+        )
+    versions_dir = script_dir / "versions"
+    if not versions_dir.is_dir() or not any(versions_dir.glob("*.py")):
+        raise FileNotFoundError(
+            f"Alembic versions directory missing or empty at '{versions_dir}'."
+        )
+    return ini_path, script_dir
+
+
+def run_alembic_migrations(
+    engine: Engine,
+    target: str = "head",
+    *,
+    alembic_ini: Path | None = None,
+    script_location: Path | None = None,
+) -> None:
     """Run Alembic migrations programmatically against an existing SQLAlchemy engine."""
-    alembic_ini = _REPO_ROOT / "alembic.ini"
-    cfg = Config(str(alembic_ini))
-    cfg.set_main_option("script_location", str(_REPO_ROOT / "alembic").replace("%", "%%"))
+    ini_path, script_dir = resolve_alembic_paths(alembic_ini, script_location)
+    cfg = Config(str(ini_path))
+    cfg.set_main_option("script_location", str(script_dir).replace("%", "%%"))
     cfg.set_main_option("sqlalchemy.url", engine.url.render_as_string(hide_password=False).replace("%", "%%"))
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn

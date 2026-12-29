@@ -40,7 +40,12 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if cfg.auto_migrate:
-            run_alembic_migrations(engine, "head")
+            run_alembic_migrations(
+                engine,
+                "head",
+                alembic_ini=cfg.alembic_ini_path,
+                script_location=cfg.alembic_script_dir,
+            )
         dispatcher.start()
         try:
             yield

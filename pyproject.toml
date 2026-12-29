@@ -74,6 +74,7 @@ addopts = "-q --strict-markers"
 markers = [
     "slow: long-running full-scale integration tests",
     "requires_m5_artifacts: tests requiring local git-ignored M5 artifacts or processed panels",
+    "research_lab: tests requiring optional research extra (plotly/lab_server)",
 ]
 
 [tool.ruff]

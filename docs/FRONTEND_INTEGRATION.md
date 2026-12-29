@@ -55,5 +55,5 @@ Call `GET /api/v1/capabilities` on startup. Use its response to drive UI constra
 - Provide **Pause**, **Resume** (resumes post-training checkpoints without retraining), **Cancel**, **Retry**, **Download Logs** (`/logs`), and **View Result** (`/result`).
 
 ## 6. Research vs. Custom Scope Separation
-- Keep uploaded-dataset screens cleanly separated from the read-only **M5 Benchmark** tab (`/api/v1/benchmarks/m5/*`). Never show M5 numbers (`-46.62%`, `WRMSSE 0.64816`) as predictions or savings for a customer's uploaded dataset.
+- Keep uploaded-dataset screens cleanly separated from the read-only **M5 Benchmark** tab (`/api/v1/benchmarks/m5/*`). Never show M5 numbers (`-41.80%` RC2-C34 Shapley, `WRMSSE 0.64816`) as predictions or savings for a customer's uploaded dataset.
 - Every error displays `error.message` and `error.request_id` (plus `error.details[].hint` on `422 validation_error`).
