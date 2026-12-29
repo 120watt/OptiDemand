@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import { Download, Play, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
 import { queryKeys } from "../../api/queryKeys";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
+import { useUrlSkuContext } from "../../hooks/useUrlSkuContext";
 import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
 import {
   Badge,
@@ -21,7 +22,7 @@ import {
 import { Facts } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
-import { SkuPicker, type SkuChoice } from "../../components/ui/SkuPicker";
+import { SkuPicker } from "../../components/ui/SkuPicker";
 import { SavedScenarios } from "../../components/ui/SavedScenarios";
 import { saveFile } from "../../lib/csv";
 import {
@@ -91,18 +92,22 @@ function formatSnapCap(cap: number | null): string {
 
 export function InventoryPlanner() {
   const { dataset, version, density } = useApp();
-  const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMedia("(max-width: 639px)");
   const verNum = version ? Number(version) : undefined;
   const scopeKey = `${dataset}@${version || "latest"}`;
   const [activeTab, setActiveTab] = useState("SKU Planner");
 
-  const urlStore = searchParams.get("store");
-  const urlItem = searchParams.get("item");
-  const urlModel = searchParams.get("model");
+  const {
+    skuChoice,
+    urlModel,
+    partialUrlSku,
+    setSkuInUrl,
+    setModelInUrl,
+    buildWorkspaceHref,
+  } = useUrlSkuContext(dataset, version);
 
   // Shared inventory params (units match backend schema explicitly)
-  const [modelName, setModelName] = useState(urlModel ?? "");
+  const [modelName, setModelName] = useState(urlModel);
   const [strictModel, setStrictModel] = useState(false);
   const [strictHorizon, setStrictHorizon] = useState(false);
   const [mode, setMode] = useState<"lost_sales" | "backorder">("lost_sales");
@@ -120,9 +125,6 @@ export function InventoryPlanner() {
   const [maxCap, setMaxCap] = useState("");
 
   // SKU planner state
-  const [skuChoice, setSkuChoice] = useState<SkuChoice | null>(
-    urlStore && urlItem ? { store_id: urlStore, item_id: urlItem } : null,
-  );
   const [onHand, setOnHand] = useState(10);
   const [onOrder, setOnOrder] = useState(0);
 
@@ -130,21 +132,10 @@ export function InventoryPlanner() {
   const [evalDays, setEvalDays] = useState(14);
   const [initDos, setInitDos] = useState(14);
 
-  useEffect(() => {
-    setSkuChoice(null);
-  }, [scopeKey]);
-
-  const setSkuAndUrl = (choice: SkuChoice | null) => {
-    setSkuChoice(choice);
-    const next = new URLSearchParams(searchParams);
-    if (choice) {
-      next.set("store", choice.store_id);
-      next.set("item", choice.item_id);
-    } else {
-      next.delete("store");
-      next.delete("item");
-    }
-    setSearchParams(next, { replace: true });
+  const setSkuAndUrl = setSkuInUrl;
+  const handleModelChange = (nextModel: string) => {
+    setModelName(nextModel);
+    setModelInUrl(nextModel);
   };
 
   const protectionDays = reviewPeriod + Math.max(leadTime - 1, 0);
@@ -156,14 +147,29 @@ export function InventoryPlanner() {
     enabled: !!dataset,
   });
 
-  const artifactKey = useMemo(
-    () =>
-      (modelsQuery.data ?? [])
-        .map((m) => `${m.model_name}:${m.id}:${m.artifact_sha256.slice(0, 8)}`)
-        .sort()
-        .join("|"),
+  const availableModelNames = useMemo(
+    () => [...new Set((modelsQuery.data ?? []).map((m) => m.model_name))],
     [modelsQuery.data],
   );
+
+  // Scope artifact invalidation to the selected model (or resolved best model) so unrelated retraining does not invalidate fresh results.
+  const artifactKey = useMemo(() => {
+    const items = modelsQuery.data ?? [];
+    if (!items.length) return "";
+    if (modelName) {
+      const hit = items.find((m) => m.model_name === modelName);
+      return hit
+        ? `${hit.model_name}:${hit.id}:${hit.artifact_sha256.slice(0, 8)}`
+        : `missing:${modelName}`;
+    }
+    const sorted = [...items].sort(
+      (a, b) => (a.metrics?.rmse ?? Infinity) - (b.metrics?.rmse ?? Infinity),
+    );
+    const best = sorted[0];
+    return best
+      ? `auto:${best.model_name}:${best.id}:${best.artifact_sha256.slice(0, 8)}`
+      : "";
+  }, [modelsQuery.data, modelName]);
 
   const sharedParams: SharedParams = useMemo(
     () => ({
@@ -686,7 +692,21 @@ export function InventoryPlanner() {
                           ))}
                           <Link
                             className="link"
-                            to={`/risk?dataset=${encodeURIComponent(dataset)}${verNum ? `&version=${verNum}` : ""}&store=${encodeURIComponent(rec.store_id)}&item=${encodeURIComponent(rec.item_id)}`}
+                            to={buildWorkspaceHref("/forecasting", {
+                              store_id: rec.store_id,
+                              item_id: rec.item_id,
+                              model: rec.model_used,
+                            })}
+                          >
+                            View forecast →
+                          </Link>
+                          <Link
+                            className="link"
+                            to={buildWorkspaceHref("/risk", {
+                              store_id: rec.store_id,
+                              item_id: rec.item_id,
+                              model: rec.model_used,
+                            })}
                           >
                             Stress-test →
                           </Link>
@@ -1062,7 +1082,7 @@ export function InventoryPlanner() {
             <Select
               id="inv-model"
               value={modelName}
-              onChange={(e) => setModelName(e.target.value)}
+              onChange={(e) => handleModelChange(e.target.value)}
             >
               <option value="">Default (causal baseline / best saved)</option>
               {MODEL_OPTIONS.filter(Boolean).map((m) => (
@@ -1070,20 +1090,6 @@ export function InventoryPlanner() {
                   {friendlyModelName(m)}
                 </option>
               ))}
-            </Select>
-          </label>
-          <label htmlFor="inv-mode">
-            Shortage regime
-            <span className="param-unit">Accounting mode</span>
-            <Select
-              id="inv-mode"
-              value={mode}
-              onChange={(e) =>
-                setMode(e.target.value as "lost_sales" | "backorder")
-              }
-            >
-              <option value="lost_sales">Lost sales</option>
-              <option value="backorder">Backorder</option>
             </Select>
           </label>
           <label htmlFor="inv-lead-time">
@@ -1100,124 +1106,148 @@ export function InventoryPlanner() {
               }
             />
           </label>
-          <label htmlFor="inv-review-period">
-            Review period (R)
-            <span className="param-unit">Days (1–14)</span>
-            <Input
-              id="inv-review-period"
-              type="number"
-              min={1}
-              max={14}
-              value={reviewPeriod}
-              onChange={(e) =>
-                setReviewPeriod(
-                  Math.min(14, Math.max(1, Number(e.target.value))),
-                )
-              }
-            />
-          </label>
-          <label htmlFor="inv-target-sl">
-            Target cycle SL
-            <span className="param-unit">Decimal (0.05–0.999)</span>
-            <Input
-              id="inv-target-sl"
-              type="number"
-              step={0.01}
-              min={0.06}
-              max={0.998}
-              value={targetSL}
-              onChange={(e) => setTargetSL(Number(e.target.value))}
-            />
-          </label>
-          <label htmlFor="inv-target-fr">
-            Target fill rate
-            <span className="param-unit">Decimal (0.05–0.999)</span>
-            <Input
-              id="inv-target-fr"
-              type="number"
-              step={0.01}
-              min={0.06}
-              max={0.998}
-              value={targetFR}
-              onChange={(e) => setTargetFR(Number(e.target.value))}
-            />
-          </label>
-          <label htmlFor="inv-gross-margin">
-            Gross margin proxy
-            <span className="param-unit">Fraction (0.05–0.89)</span>
-            <Input
-              id="inv-gross-margin"
-              type="number"
-              step={0.05}
-              min={0.05}
-              max={0.89}
-              value={grossMargin}
-              onChange={(e) => setGrossMargin(Number(e.target.value))}
-            />
-          </label>
-          <label htmlFor="inv-holding-rate">
-            Annual holding rate
-            <span className="param-unit">Fraction of unit cost</span>
-            <Input
-              id="inv-holding-rate"
-              type="number"
-              step={0.05}
-              min={0}
-              max={2}
-              value={holdingRate}
-              onChange={(e) => setHoldingRate(Number(e.target.value))}
-            />
-          </label>
-          <label htmlFor="inv-order-cost">
-            Fixed order fee
-            <span className="param-unit">USD per SKU PO</span>
-            <Input
-              id="inv-order-cost"
-              type="number"
-              min={0}
-              step={0.5}
-              value={orderCost}
-              onChange={(e) => setOrderCost(Math.max(0, Number(e.target.value)))}
-            />
-          </label>
-          <label htmlFor="inv-moq">
-            MOQ
-            <span className="param-unit">Units (0 = none)</span>
-            <Input
-              id="inv-moq"
-              type="number"
-              min={0}
-              value={moq}
-              onChange={(e) => setMoq(Math.max(0, Number(e.target.value)))}
-            />
-          </label>
-          <label htmlFor="inv-case-pack">
-            Case pack
-            <span className="param-unit">Multiple (≥ 1)</span>
-            <Input
-              id="inv-case-pack"
-              type="number"
-              min={1}
-              value={casePack}
-              onChange={(e) => setCasePack(Math.max(1, Number(e.target.value)))}
-            />
-          </label>
-          <label htmlFor="inv-max-cap">
-            Max storage cap
-            <span className="param-unit">Optional units/SKU</span>
-            <Input
-              id="inv-max-cap"
-              type="number"
-              min={0}
-              placeholder="Unlimited"
-              value={maxCap}
-              onChange={(e) => setMaxCap(e.target.value)}
-            />
-          </label>
         </div>
-        <details className="advanced-params">
-          <summary>Advanced cost assumptions</summary>
+        <details className="advanced-params" open={!isMobile}>
+          <summary>Review period &amp; service levels</summary>
           <div className="form-grid">
+            <label htmlFor="inv-mode">
+              Shortage regime
+              <span className="param-unit">Accounting mode</span>
+              <Select
+                id="inv-mode"
+                value={mode}
+                onChange={(e) =>
+                  setMode(e.target.value as "lost_sales" | "backorder")
+                }
+              >
+                <option value="lost_sales">Lost sales</option>
+                <option value="backorder">Backorder</option>
+              </Select>
+            </label>
+            <label htmlFor="inv-review-period">
+              Review period (R)
+              <span className="param-unit">Days (1–14)</span>
+              <Input
+                id="inv-review-period"
+                type="number"
+                min={1}
+                max={14}
+                value={reviewPeriod}
+                onChange={(e) =>
+                  setReviewPeriod(
+                    Math.min(14, Math.max(1, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+            <label htmlFor="inv-target-sl">
+              Target cycle SL
+              <span className="param-unit">Decimal (0.05–0.999)</span>
+              <Input
+                id="inv-target-sl"
+                type="number"
+                step={0.01}
+                min={0.06}
+                max={0.998}
+                value={targetSL}
+                onChange={(e) => setTargetSL(Number(e.target.value))}
+              />
+            </label>
+            <label htmlFor="inv-target-fr">
+              Target fill rate
+              <span className="param-unit">Decimal (0.05–0.999)</span>
+              <Input
+                id="inv-target-fr"
+                type="number"
+                step={0.01}
+                min={0.06}
+                max={0.998}
+                value={targetFR}
+                onChange={(e) => setTargetFR(Number(e.target.value))}
+              />
+            </label>
+          </div>
+        </details>
+        <details className="advanced-params" open={!isMobile}>
+          <summary>Ordering constraints (MOQ, case pack, capacity)</summary>
+          <div className="form-grid">
+            <label htmlFor="inv-moq">
+              MOQ
+              <span className="param-unit">Units (0 = none)</span>
+              <Input
+                id="inv-moq"
+                type="number"
+                min={0}
+                value={moq}
+                onChange={(e) => setMoq(Math.max(0, Number(e.target.value)))}
+              />
+            </label>
+            <label htmlFor="inv-case-pack">
+              Case pack
+              <span className="param-unit">Multiple (≥ 1)</span>
+              <Input
+                id="inv-case-pack"
+                type="number"
+                min={1}
+                value={casePack}
+                onChange={(e) => setCasePack(Math.max(1, Number(e.target.value)))}
+              />
+            </label>
+            <label htmlFor="inv-max-cap">
+              Max storage cap
+              <span className="param-unit">Optional units/SKU</span>
+              <Input
+                id="inv-max-cap"
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={maxCap}
+                onChange={(e) => setMaxCap(e.target.value)}
+              />
+            </label>
+          </div>
+        </details>
+        <details className="advanced-params" open={!isMobile}>
+          <summary>Cost assumptions</summary>
+          <div className="form-grid">
+            <label htmlFor="inv-gross-margin">
+              Gross margin proxy
+              <span className="param-unit">Fraction (0.05–0.89)</span>
+              <Input
+                id="inv-gross-margin"
+                type="number"
+                step={0.05}
+                min={0.05}
+                max={0.89}
+                value={grossMargin}
+                onChange={(e) => setGrossMargin(Number(e.target.value))}
+              />
+            </label>
+            <label htmlFor="inv-holding-rate">
+              Annual holding rate
+              <span className="param-unit">Fraction of unit cost</span>
+              <Input
+                id="inv-holding-rate"
+                type="number"
+                step={0.05}
+                min={0}
+                max={2}
+                value={holdingRate}
+                onChange={(e) => setHoldingRate(Number(e.target.value))}
+              />
+            </label>
+            <label htmlFor="inv-order-cost">
+              Fixed order fee
+              <span className="param-unit">USD per SKU PO</span>
+              <Input
+                id="inv-order-cost"
+                type="number"
+                min={0}
+                step={0.5}
+                value={orderCost}
+                onChange={(e) => setOrderCost(Math.max(0, Number(e.target.value)))}
+              />
+            </label>
             <label htmlFor="inv-default-price">
               Fallback retail price
               <span className="param-unit">USD (&gt; 0, used if missing)</span>
@@ -1254,10 +1284,19 @@ export function InventoryPlanner() {
             </label>
           </div>
         </details>
+        {partialUrlSku && (
+          <div className="callout-warn" role="status">
+            Incomplete SKU link in URL (both <code>store</code> and <code>item</code> are required).
+            Using explicit picker or leading SKU by volume until both are selected.
+          </div>
+        )}
         <SavedScenarios
           type="inventory"
           datasetId={dataset}
           datasetVersion={verNum ?? null}
+          activeStoreId={skuChoice?.store_id ?? null}
+          activeItemId={skuChoice?.item_id ?? null}
+          availableModels={availableModelNames}
           currentAssumptions={{
             modelName,
             mode,

@@ -325,9 +325,12 @@ function Dashboard({ data: d }: { data: Eda }) {
               </p>
               <ForecastComparisonChart
                 data={s}
-                crossLinks={{
-                  inventoryHref: `/inventory?dataset=${encodeURIComponent(dataset)}&version=${d.dataset_version}&store=${encodeURIComponent(s.sku_meta.store_id)}&item=${encodeURIComponent(s.sku_meta.item_id)}`,
-                  riskHref: `/risk?dataset=${encodeURIComponent(dataset)}&version=${d.dataset_version}&store=${encodeURIComponent(s.sku_meta.store_id)}&item=${encodeURIComponent(s.sku_meta.item_id)}`,
+                buildCrossLinks={(activeModel) => {
+                  const qs = `dataset=${encodeURIComponent(dataset)}&version=${d.dataset_version}&store=${encodeURIComponent(s.sku_meta.store_id)}&item=${encodeURIComponent(s.sku_meta.item_id)}${activeModel ? `&model=${encodeURIComponent(activeModel)}` : ""}`;
+                  return {
+                    inventoryHref: `/inventory?${qs}`,
+                    riskHref: `/risk?${qs}`,
+                  };
                 }}
               />
             </div>

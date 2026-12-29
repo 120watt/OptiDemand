@@ -29,13 +29,26 @@ function useSettings() {
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.density = density;
-    localStorage.setItem("theme", theme);
-    localStorage.setItem("density", density);
+    try {
+      localStorage.setItem("theme", theme);
+      localStorage.setItem("density", density);
+    } catch {
+      // Restricted browser storage must not crash app rendering.
+    }
   }, [theme, density]);
   function select(id: string, v = "") {
     const next = new URLSearchParams(params);
     if (id !== dataset)
-      for (const k of ["start_date", "end_date", "stores", "categories", "q"])
+      for (const k of [
+        "start_date",
+        "end_date",
+        "stores",
+        "categories",
+        "q",
+        "store",
+        "item",
+        "model",
+      ])
         next.delete(k);
     if (id) next.set("dataset", id);
     else next.delete("dataset");

@@ -168,14 +168,25 @@ export function BudgetOptimizer() {
     enabled: !!dataset,
   });
 
-  const artifactKey = useMemo(
-    () =>
-      (modelsQuery.data ?? [])
-        .map((m) => `${m.model_name}:${m.id}:${m.artifact_sha256.slice(0, 8)}`)
-        .sort()
-        .join("|"),
+  const availableModelNames = useMemo(
+    () => [...new Set((modelsQuery.data ?? []).map((m) => m.model_name))],
     [modelsQuery.data],
   );
+
+  // Scope artifact invalidation to the selected model (or resolved best model) so unrelated retraining does not invalidate fresh results.
+  const artifactKey = useMemo(() => {
+    const items = modelsQuery.data ?? [];
+    if (!items.length) return "";
+    if (modelName) {
+      const hit = items.find((m) => m.model_name === modelName);
+      return hit ? `${hit.model_name}:${hit.id}:${hit.artifact_sha256.slice(0, 8)}` : `missing:${modelName}`;
+    }
+    const sortedByRmse = [...items].sort(
+      (a, b) => (a.metrics?.rmse ?? Infinity) - (b.metrics?.rmse ?? Infinity),
+    );
+    const best = sortedByRmse[0];
+    return best ? `auto:${best.model_name}:${best.id}:${best.artifact_sha256.slice(0, 8)}` : "";
+  }, [modelsQuery.data, modelName]);
 
   const optParams: OptSnapParams = useMemo(
     () => ({
@@ -659,6 +670,7 @@ export function BudgetOptimizer() {
           type="optimizer"
           datasetId={dataset}
           datasetVersion={verNum ?? null}
+          availableModels={availableModelNames}
           currentAssumptions={{
             modelName,
             budget,
@@ -951,8 +963,17 @@ export function BudgetOptimizer() {
             const remaining = Math.max(0, used.budget - totalSpend);
             const utilPct =
               used.budget > 0 ? Math.min(100, (totalSpend / used.budget) * 100) : 0;
-            const deferredSkus = res.recommendations.filter(
-              (r) => Number(r.deferred_qty ?? 0) > 0,
+            const fullyFunded = res.recommendations.filter(
+              (r) => Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) <= 1e-6,
+            ).length;
+            const partialSkus = res.recommendations.filter(
+              (r) => Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) > 1e-6,
+            ).length;
+            const fullyDeferred = res.recommendations.filter(
+              (r) => Number(r.order_qty ?? 0) <= 0 && Number(r.deferred_qty ?? 0) > 1e-6,
+            ).length;
+            const noOrderNeeded = res.recommendations.filter(
+              (r) => Number(r.order_qty ?? 0) <= 0 && Number(r.deferred_qty ?? 0) <= 1e-6,
             ).length;
             const milp = res.optimization.methods.milp_highs as
               | Record<string, unknown>
@@ -967,7 +988,10 @@ export function BudgetOptimizer() {
                 <Card className="tabular-nums">
                   <small>Remaining Budget</small>
                   <div className="kpi">{formatUsd(remaining)}</div>
-                  <small>{plural(deferredSkus, "SKU")} deferred</small>
+                  <small>
+                    {fullyFunded} funded · {partialSkus} partial · {fullyDeferred} deferred
+                    {noOrderNeeded > 0 ? ` · ${noOrderNeeded} no order` : ""}
+                  </small>
                 </Card>
                 <Card className="tabular-nums">
                   <small>Expected Fill Rate</small>
@@ -1047,6 +1071,30 @@ export function BudgetOptimizer() {
                         : "—",
                   },
                   {
+                    id: "allocation_status",
+                    header: "Status",
+                    size: 112,
+                    accessorFn: (r) => {
+                      const q = Number(r.order_qty ?? 0);
+                      const d = Number(r.deferred_qty ?? 0);
+                      if (q > 0 && d <= 1e-6) return "Fully funded";
+                      if (q > 0 && d > 1e-6) return "Partially funded";
+                      if (q <= 0 && d > 1e-6) return "Fully deferred";
+                      return "No order needed";
+                    },
+                    cell: ({ row }) => {
+                      const q = Number(row.original.order_qty ?? 0);
+                      const d = Number(row.original.deferred_qty ?? 0);
+                      if (q > 0 && d <= 1e-6)
+                        return <Badge tone="positive">Funded</Badge>;
+                      if (q > 0 && d > 1e-6)
+                        return <Badge tone="warning">Partial</Badge>;
+                      if (q <= 0 && d > 1e-6)
+                        return <Badge tone="negative">Deferred</Badge>;
+                      return <Badge tone="info">No order</Badge>;
+                    },
+                  },
+                  {
                     accessorKey: "order_qty",
                     header: "Order Qty",
                     size: 80,
@@ -1056,8 +1104,8 @@ export function BudgetOptimizer() {
                   },
                   {
                     accessorKey: "deferred_qty",
-                    header: "Deferred",
-                    size: 74,
+                    header: "Deferred Qty",
+                    size: 92,
                     cell: ({ row }) =>
                       row.original.deferred_qty != null
                         ? formatNum(row.original.deferred_qty, 1)

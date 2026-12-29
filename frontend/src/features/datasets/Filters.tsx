@@ -31,6 +31,7 @@ export function useAnalysis() {
 export function useSeries(
   version?: number,
   sku?: { store_id: string; item_id: string },
+  horizonDays = 14,
 ) {
   const { dataset } = useApp();
   const query = {
@@ -38,7 +39,7 @@ export function useSeries(
     store_id: sku?.store_id,
     item_id: sku?.item_id,
     history_days: 90,
-    horizon_days: 28,
+    horizon_days: horizonDays,
     include_val_pred: true,
   };
   return useQuery({

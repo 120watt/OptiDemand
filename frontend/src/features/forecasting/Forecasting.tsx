@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import { Download, Play, FlaskConical, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
 import { queryKeys } from "../../api/queryKeys";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
+import { useUrlSkuContext } from "../../hooks/useUrlSkuContext";
 import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
 import {
   Badge,
@@ -21,7 +22,7 @@ import {
 import { Facts, Load } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
-import { SkuPicker, type SkuChoice } from "../../components/ui/SkuPicker";
+import { SkuPicker } from "../../components/ui/SkuPicker";
 import {
   ForecastComparisonChart,
   type IntervalStatusInfo,
@@ -173,47 +174,34 @@ type TrainSnapParams = {
 
 export function Forecasting() {
   const { dataset, version, density, openJob } = useApp();
-  const [searchParams, setSearchParams] = useSearchParams();
   const client = useQueryClient();
   const verNum = version ? Number(version) : undefined;
   const scopeKey = `${dataset}@${version || "latest"}`;
 
-  const urlStore = searchParams.get("store");
-  const urlItem = searchParams.get("item");
+  const {
+    skuChoice,
+    urlModel,
+    partialUrlSku,
+    setSkuInUrl,
+    buildWorkspaceHref,
+  } = useUrlSkuContext(dataset, version);
   const [selected, setSelected] = useState<ModelKey[]>(DEFAULT_SELECTED);
   const [horizonDays, setHorizonDays] = useState(14);
   const [validationDays, setValidationDays] = useState(14);
   const [boostRounds, setBoostRounds] = useState(80);
   const [seed, setSeed] = useState(42);
   const [nFolds, setNFolds] = useState(2);
-  const [skuChoice, setSkuChoice] = useState<SkuChoice | null>(
-    urlStore && urlItem ? { store_id: urlStore, item_id: urlItem } : null,
-  );
   const [chartHorizon, setChartHorizon] = useState(14);
   const [baselineModel, setBaselineModel] = useState("seasonal_naive_7");
   const [activeTab, setActiveTab] = useState("SKU Forecast");
   const [exportErr, setExportErr] = useState<string | null>(null);
   const [asyncPending, setAsyncPending] = useState(false);
-  const [userChoseTab, setUserChoseTab] = useState(false);
+  const [userChoseTabScope, setUserChoseTabScope] = useState<string | null>(null);
+  const userChoseTab = userChoseTabScope === scopeKey;
+  const setUserChoseTab = (chosen: boolean) =>
+    setUserChoseTabScope(chosen ? scopeKey : null);
 
-  const prevScopeSku = useMemo(() => scopeKey, [scopeKey]);
-  useEffect(() => {
-    setSkuChoice(null);
-    setUserChoseTab(false);
-  }, [prevScopeSku]);
-
-  const setSkuAndUrl = (choice: SkuChoice | null) => {
-    setSkuChoice(choice);
-    const next = new URLSearchParams(searchParams);
-    if (choice) {
-      next.set("store", choice.store_id);
-      next.set("item", choice.item_id);
-    } else {
-      next.delete("store");
-      next.delete("item");
-    }
-    setSearchParams(next, { replace: true });
-  };
+  const setSkuAndUrl = setSkuInUrl;
 
   const modelsQuery = useQuery({
     queryKey: queryKeys.models(dataset, verNum),
@@ -671,10 +659,14 @@ export function Forecasting() {
       label: "SKU Forecast",
       content: (
         <Load query={seriesQuery}>
-          {(s) => {
-            const baseQs = `dataset=${encodeURIComponent(dataset)}${verNum ? `&version=${verNum}` : ""}&store=${encodeURIComponent(s.sku_meta.store_id)}&item=${encodeURIComponent(s.sku_meta.item_id)}`;
-            return (
+          {(s) => (
               <div className="stack">
+                {partialUrlSku && (
+                  <div className="callout-warn" role="status">
+                    Incomplete SKU link in URL (both <code>store</code> and <code>item</code> are required).
+                    Showing the leading SKU by volume until both are selected.
+                  </div>
+                )}
                 <Card className="stack">
                   <div className="row wrap spread" style={{ alignItems: "end" }}>
                     <SkuPicker
@@ -714,19 +706,27 @@ export function Forecasting() {
                   </EmptyState>
                 ) : null}
                 <ForecastComparisonChart
+                  key={urlModel ? `${scopeKey}:${urlModel}` : scopeKey}
                   data={s}
                   intervals={forecastIntervalQuery.data?.intervals}
                   horizon={chartHorizon}
                   onHorizonChange={setChartHorizon}
                   intervalStatusByModel={intervalStatusMap}
-                  crossLinks={{
-                    inventoryHref: `/inventory?${baseQs}`,
-                    riskHref: `/risk?${baseQs}`,
-                  }}
+                  buildCrossLinks={(activeModel) => ({
+                    inventoryHref: buildWorkspaceHref("/inventory", {
+                      store_id: s.sku_meta.store_id,
+                      item_id: s.sku_meta.item_id,
+                      model: activeModel,
+                    }),
+                    riskHref: buildWorkspaceHref("/risk", {
+                      store_id: s.sku_meta.store_id,
+                      item_id: s.sku_meta.item_id,
+                      model: activeModel,
+                    }),
+                  })}
                 />
               </div>
-            );
-          }}
+            )}
         </Load>
       ),
     },

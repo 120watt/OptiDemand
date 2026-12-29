@@ -33,6 +33,20 @@ const RESEARCH_NAMES: Record<string, string> = {
 };
 const rLabel = (k: string) =>
   Object.hasOwn(RESEARCH_NAMES, k) ? RESEARCH_NAMES[k] : k.replaceAll("_", " ");
+const CHART_SHORT_NAMES: Record<string, string> = {
+  lgbm_store_direct_3bucket: "LGBM Direct\n(p=1.2)",
+  snaive7_rs: "SN7\n(R,S)",
+  snaive7_rss_eoq: "SN7\n(R,s,S)+EOQ",
+  lgbm_rs: "LGBM\n(R,S)",
+  lgbm_rss_no_eoq: "LGBM\n(R,s,S) no EOQ",
+  lgbm_rss_eoq: "LGBM\n(R,s,S)+EOQ",
+  lgbm_ss_policy: "LGBM\n(R,s,S)+EOQ",
+  stsb7_rss_eoq: "STSB7\n(R,s,S)+EOQ",
+  lgbm_rs_block: "LGBM\n(R,S) Block",
+  lgbm_rss_eoq_block: "LGBM\n(R,s,S)+EOQ",
+};
+const rChartLabel = (k: string) =>
+  Object.hasOwn(CHART_SHORT_NAMES, k) ? CHART_SHORT_NAMES[k] : rLabel(k);
 
 export const formatEvalWindow = (raw: unknown, days: unknown) => {
   const txt = String(raw ?? "").trim();
@@ -551,13 +565,12 @@ function FullScaleTab() {
           tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true },
           xAxis: {
             type: "category",
-            data: names.map(rLabel),
+            data: names.map(rChartLabel),
             axisLabel: {
               interval: 0,
-              rotate: 18,
+              rotate: isMobile ? 22 : 0,
               fontSize: isMobile ? 9 : 11,
-              width: 115,
-              overflow: "truncate",
+              lineHeight: 14,
             },
           },
           yAxis: { type: "value", name: "USD ($)" },

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import { Download, Play, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
 import { queryKeys } from "../../api/queryKeys";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
+import { useUrlSkuContext } from "../../hooks/useUrlSkuContext";
 import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
 import {
   Badge,
@@ -20,7 +21,7 @@ import {
 import { Facts } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
-import { SkuPicker, type SkuChoice } from "../../components/ui/SkuPicker";
+import { SkuPicker } from "../../components/ui/SkuPicker";
 import { SavedScenarios } from "../../components/ui/SavedScenarios";
 import { saveFile } from "../../lib/csv";
 import { formatPct, formatUsd, friendlyModelName } from "../../lib/format";
@@ -50,17 +51,19 @@ type RiskSnapParams = {
 
 export function RiskAnalysis() {
   const { dataset, version, density } = useApp();
-  const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMedia("(max-width: 639px)");
   const verNum = version ? Number(version) : undefined;
   const scopeKey = `${dataset}@${version || "latest"}`;
 
-  const urlStore = searchParams.get("store");
-  const urlItem = searchParams.get("item");
-  const [skuChoice, setSkuChoice] = useState<SkuChoice | null>(
-    urlStore && urlItem ? { store_id: urlStore, item_id: urlItem } : null,
-  );
-  const [modelName, setModelName] = useState(searchParams.get("model") ?? "");
+  const {
+    skuChoice,
+    urlModel,
+    partialUrlSku,
+    setSkuInUrl,
+    setModelInUrl,
+    buildWorkspaceHref,
+  } = useUrlSkuContext(dataset, version);
+  const [modelName, setModelName] = useState(urlModel);
   const [strictModel, setStrictModel] = useState(false);
   const [strictHorizon, setStrictHorizon] = useState(false);
   const [onHand, setOnHand] = useState(10);
@@ -85,21 +88,13 @@ export function RiskAnalysis() {
   const [basePending, setBasePending] = useState(false);
 
   useEffect(() => {
-    setSkuChoice(null);
     setBaselineRef(null);
   }, [scopeKey]);
 
-  const setSkuAndUrl = (choice: SkuChoice | null) => {
-    setSkuChoice(choice);
-    const next = new URLSearchParams(searchParams);
-    if (choice) {
-      next.set("store", choice.store_id);
-      next.set("item", choice.item_id);
-    } else {
-      next.delete("store");
-      next.delete("item");
-    }
-    setSearchParams(next, { replace: true });
+  const setSkuAndUrl = setSkuInUrl;
+  const handleModelChange = (nextModel: string) => {
+    setModelName(nextModel);
+    setModelInUrl(nextModel);
   };
 
   const modelsQuery = useQuery({
@@ -108,14 +103,29 @@ export function RiskAnalysis() {
     enabled: !!dataset,
   });
 
-  const artifactKey = useMemo(
-    () =>
-      (modelsQuery.data ?? [])
-        .map((m) => `${m.model_name}:${m.id}:${m.artifact_sha256.slice(0, 8)}`)
-        .sort()
-        .join("|"),
+  const availableModelNames = useMemo(
+    () => [...new Set((modelsQuery.data ?? []).map((m) => m.model_name))],
     [modelsQuery.data],
   );
+
+  // Scope artifact invalidation to the selected model (or resolved best model) so unrelated retraining does not invalidate fresh results.
+  const artifactKey = useMemo(() => {
+    const items = modelsQuery.data ?? [];
+    if (!items.length) return "";
+    if (modelName) {
+      const hit = items.find((m) => m.model_name === modelName);
+      return hit
+        ? `${hit.model_name}:${hit.id}:${hit.artifact_sha256.slice(0, 8)}`
+        : `missing:${modelName}`;
+    }
+    const sorted = [...items].sort(
+      (a, b) => (a.metrics?.rmse ?? Infinity) - (b.metrics?.rmse ?? Infinity),
+    );
+    const best = sorted[0];
+    return best
+      ? `auto:${best.model_name}:${best.id}:${best.artifact_sha256.slice(0, 8)}`
+      : "";
+  }, [modelsQuery.data, modelName]);
 
   const chosenSku = useMemo(
     () =>
@@ -439,7 +449,7 @@ export function RiskAnalysis() {
             <Select
               id="risk-model"
               value={modelName}
-              onChange={(e) => setModelName(e.target.value)}
+              onChange={(e) => handleModelChange(e.target.value)}
             >
               <option value="">Default</option>
               <option value="lgbm_tweedie">LightGBM (Tweedie p=1.2)</option>
@@ -578,10 +588,19 @@ export function RiskAnalysis() {
           </div>
         </details>
 
+        {partialUrlSku && (
+          <div className="callout-warn" role="status">
+            Incomplete SKU link in URL (both <code>store</code> and <code>item</code> are required).
+            Using explicit picker or leading SKU by volume until both are selected.
+          </div>
+        )}
         <SavedScenarios
           type="risk"
           datasetId={dataset}
           datasetVersion={verNum ?? null}
+          activeStoreId={skuChoice?.store_id ?? null}
+          activeItemId={skuChoice?.item_id ?? null}
+          availableModels={availableModelNames}
           currentAssumptions={{
             modelName,
             onHand,
@@ -712,6 +731,16 @@ export function RiskAnalysis() {
                 >
                   JSON
                 </Button>
+                <Link
+                  className="btn"
+                  to={buildWorkspaceHref("/inventory", {
+                    store_id: mcSnap.data.store_id,
+                    item_id: mcSnap.data.item_id,
+                    model: mcSnap.data.model_used,
+                  })}
+                >
+                  Plan this SKU →
+                </Link>
               </div>
             </div>
             <small>
@@ -797,7 +826,8 @@ export function RiskAnalysis() {
                     },
                     {
                       accessorKey: "exp_short",
-                      header: "Exp. Short",
+                      header: "Expected Shortage",
+                      size: 120,
                       cell: ({ row }) => row.original.exp_short.toFixed(1),
                     },
                   ]}

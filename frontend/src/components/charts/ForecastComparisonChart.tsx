@@ -24,6 +24,7 @@ export function ForecastComparisonChart({
   onHorizonChange,
   intervalStatusByModel,
   crossLinks,
+  buildCrossLinks,
 }: {
   data: SkuSeries;
   intervals?: Intervals;
@@ -31,6 +32,10 @@ export function ForecastComparisonChart({
   onHorizonChange?: (h: number) => void;
   intervalStatusByModel?: Record<string, IntervalStatusInfo>;
   crossLinks?: { inventoryHref: string; riskHref: string };
+  buildCrossLinks?: (activeModel: string | null) => {
+    inventoryHref: string;
+    riskHref: string;
+  };
 }) {
   const { theme } = useApp();
   const [selected, setSelected] = useState("lgbm_tweedie");
@@ -86,6 +91,10 @@ export function ForecastComparisonChart({
       "Direct-horizon P10–P90 residual intervals enabled (extrapolated tail excluded)."
     : pStatus?.message ||
       "No valid calibrated direct-horizon intervals for the selected model.";
+
+  const resolvedLinks = buildCrossLinks
+    ? buildCrossLinks(primary ?? null)
+    : crossLinks;
 
   const idBase = `fc-${data.sku_meta.store_id}-${data.sku_meta.item_id}`.replace(
     /[^A-Za-z0-9_-]/g,
@@ -188,7 +197,7 @@ export function ForecastComparisonChart({
           <span>P10–P90</span>
         </label>
       </div>
-      {((primary && pStatus) || crossLinks) && (
+      {((primary && pStatus) || resolvedLinks) && (
         <div className="row spread wrap">
           {primary && pStatus ? (
             <small
@@ -207,12 +216,12 @@ export function ForecastComparisonChart({
                 : ""}
             </small>
           )}
-          {crossLinks && (
+          {resolvedLinks && (
             <div className="row wrap" style={{ gap: 8 }}>
-              <Link className="link" to={crossLinks.inventoryHref}>
+              <Link className="link" to={resolvedLinks.inventoryHref}>
                 Plan this SKU →
               </Link>
-              <Link className="link" to={crossLinks.riskHref}>
+              <Link className="link" to={resolvedLinks.riskHref}>
                 Stress-test →
               </Link>
             </div>
