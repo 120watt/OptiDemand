@@ -10,7 +10,8 @@ import {
 import { useApp } from "../../app/AppContext";
 import { Badge, Button, Card, Input, Select } from "../../components/ui";
 
-const FALLBACK_EMAIL = "120watt@users.noreply.github.com";
+const FALLBACK_EMAIL = "devsrivastava54@gmail.com";
+const GITHUB_PROFILE_URL = "https://github.com/120watt";
 
 export function HelpPage() {
   const { openTour, dataset, version } = useApp();
@@ -19,7 +20,7 @@ export function HelpPage() {
     import.meta.env.VITE_SUPPORT_EMAIL as string | undefined
   )?.trim();
   const supportEmail = envEmail || FALLBACK_EMAIL;
-  const usingFallback = !envEmail;
+  const usingEnvOverride = Boolean(envEmail);
 
   const [feature, setFeature] = useState("Datasets & Local Files");
   const [title, setTitle] = useState("");
@@ -68,20 +69,20 @@ export function HelpPage() {
               <Mail size={18} />
               Report an issue
             </h2>
-            {usingFallback && (
-              <Badge tone="warning">Set VITE_SUPPORT_EMAIL for direct inbox</Badge>
+            {usingEnvOverride && (
+              <Badge tone="info">Configured via VITE_SUPPORT_EMAIL</Badge>
             )}
           </div>
           <small>
-            Recipient: <code>{supportEmail}</code>
+            Maintainer email:{" "}
+            <a href={`mailto:${encodeURIComponent(supportEmail)}`}>
+              {supportEmail}
+            </a>{" "}
+            · GitHub:{" "}
+            <a href={GITHUB_PROFILE_URL} target="_blank" rel="noreferrer">
+              github.com/120watt
+            </a>
           </small>
-          {usingFallback && (
-            <small>
-              Using the repository&apos;s public GitHub noreply address until
-              you set <code>VITE_SUPPORT_EMAIL</code> in{" "}
-              <code>frontend/.env.local</code>.
-            </small>
-          )}
           <div className="stack" style={{ gap: 10 }}>
             <label htmlFor="help-feature">
               Feature area
@@ -124,6 +125,15 @@ export function HelpPage() {
               <a className="btn primary" href={mailtoHref}>
                 <Mail size={14} />
                 Open email draft
+              </a>
+              <a
+                className="btn secondary"
+                href={GITHUB_PROFILE_URL}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ExternalLink size={14} />
+                GitHub Profile
               </a>
               <a
                 className="btn secondary"

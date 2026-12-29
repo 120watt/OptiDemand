@@ -919,7 +919,17 @@ export function BudgetOptimizer() {
             const uViolated = Array.isArray(u.violated_constraints)
               ? (u.violated_constraints as string[])
               : [];
-            const uRelaxedMet = uRelaxed.filter((c) => !uViolated.includes(c));
+            const uRelaxedMet = uRelaxed.filter((c) => {
+              const lc = c.toLowerCase();
+              return !uViolated.some((v) => {
+                const lv = v.toLowerCase();
+                if (lv === lc || lv.startsWith(lc)) return true;
+                if (lc === "total_capacity" && lv.startsWith("capacity")) return true;
+                if (lc === "min_portfolio_fill_rate" && lv.includes("fill")) return true;
+                if (lc === "category_budgets" && lv.includes("category")) return true;
+                return false;
+              });
+            });
             return (
               <Card className="stack">
                 <div className="row spread wrap">

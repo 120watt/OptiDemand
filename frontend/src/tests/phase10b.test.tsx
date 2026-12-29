@@ -67,15 +67,19 @@ describe("Phase 10B UI features & audit fixes", () => {
     );
   });
 
-  it("builds mailto issue report link on HelpPage with fallback noreply address", () => {
+  it("builds mailto issue report link on HelpPage with maintainer email and GitHub link", () => {
     localStorage.setItem(TOUR_STORAGE_KEY, "1");
     wrap(<HelpPage />, "/help");
-    expect(screen.getByText(/120watt@users\.noreply\.github\.com/)).toBeVisible();
+    expect(screen.getByText(/devsrivastava54@gmail\.com/)).toBeVisible();
+    expect(screen.getByRole("link", { name: /GitHub Profile/i })).toHaveAttribute(
+      "href",
+      "https://github.com/120watt",
+    );
     fireEvent.change(screen.getByLabelText("Short issue title"), {
       target: { value: "Broken path test" },
     });
     const draft = screen.getByRole("link", { name: /Open email draft/i });
-    expect(draft.getAttribute("href")).toContain("mailto:120watt%40users.noreply.github.com");
+    expect(draft.getAttribute("href")).toContain("mailto:devsrivastava54%40gmail.com");
     expect(draft.getAttribute("href")).toContain("Broken%20path%20test");
   });
 
