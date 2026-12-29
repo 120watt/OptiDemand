@@ -627,3 +627,9 @@ progress {
   text-align: right;
   overflow-wrap: anywhere;
 }
+.record-value .truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}

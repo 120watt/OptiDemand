@@ -124,7 +124,10 @@ jobs:
         run: docker compose up -d --no-build --pull never --wait --wait-timeout 90
       - name: Run deterministic container smoke tests (including restart persistence)
         run: |
-          docker compose exec -T api python -c "import os, optidemand.api.db.session as s; print('uid=', os.getuid(), 'paths=', s.resolve_alembic_paths())"
+          docker compose exec -T api python -c "import os, optidemand.api.db.session as s; ini, d = s.resolve_alembic_paths(); assert os.getuid() != 0 and os.geteuid() != 0, 'API must not run as root'; assert ini.is_file() and d.is_dir() and any((d / 'versions').glob('*.py')), f'Missing Alembic assets: {ini}, {d}'; print('api_uid=', os.getuid(), 'paths=', (str(ini), str(d)))"
+          web_uid="$(docker compose exec -T web id -u | tr -d '[:space:]')"
+          test "$web_uid" -ne 0
+          echo "web_uid=$web_uid"
           python3 scripts/container_smoke_test.py --base-url "http://127.0.0.1:$OPTIDEMAND_WEB_PORT" \
             --check-restart --project-name "$COMPOSE_PROJECT_NAME" \
             --expected-api-image "$OPTIDEMAND_API_IMAGE" --expected-web-image "$OPTIDEMAND_WEB_IMAGE"

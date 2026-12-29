@@ -194,10 +194,12 @@ jobs:
           with open("/tmp/candidates/IMAGE_IDENTITIES.json", "w") as out:
               json.dump(identities, out, indent=2)
           PY
-      - name: Inspect non-root UID & resolved Alembic paths inside candidate API image
+      - name: Assert non-root UID & resolved Alembic paths inside candidate images
         run: |
-          docker run --rm --entrypoint python "$OPTIDEMAND_API_IMAGE" -c "import os, optidemand.api.db.session as s; print('uid=', os.getuid(), 'mod=', s.__file__, 'paths=', s.resolve_alembic_paths())"
-          docker run --rm --entrypoint id "$OPTIDEMAND_WEB_IMAGE" -u
+          docker run --rm --entrypoint python "$OPTIDEMAND_API_IMAGE" -c "import os, optidemand.api.db.session as s; ini, d = s.resolve_alembic_paths(); assert os.getuid() != 0 and os.geteuid() != 0, 'API image runs as root'; assert ini.is_file() and d.is_dir() and any((d / 'versions').glob('*.py')), f'Missing Alembic assets: {ini}, {d}'; print('api_uid=', os.getuid(), 'mod=', s.__file__, 'paths=', (str(ini), str(d)))"
+          web_uid="$(docker run --rm --entrypoint id "$OPTIDEMAND_WEB_IMAGE" -u | tr -d '[:space:]')"
+          test "$web_uid" -ne 0
+          echo "web_uid=$web_uid"
       - name: Generate masked verification key
         id: prod_key
         run: |
@@ -296,11 +298,17 @@ jobs:
       packages: write
     env:
       REGISTRY: ghcr.io
-      API_IMAGE: ghcr.io/${{ github.repository_owner }}/optidemand-api
-      WEB_IMAGE: ghcr.io/${{ github.repository_owner }}/optidemand-web
       CAND_API: optidemand-api:cand-${{ needs.resolve-and-validate.outputs.sha_tag }}
       CAND_WEB: optidemand-web:cand-${{ needs.resolve-and-validate.outputs.sha_tag }}
     steps:
+      - name: Normalize GHCR repository owner to lowercase
+        id: ghcr
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          owner_lc="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "api_image=${REGISTRY}/${owner_lc}/optidemand-api" >> "$GITHUB_OUTPUT"
+          echo "web_image=${REGISTRY}/${owner_lc}/optidemand-web" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.resolve-and-validate.outputs.sha }}
@@ -340,6 +348,8 @@ jobs:
       - name: Publish both versioned images, then revalidate immediately before latest
         shell: bash
         env:
+          API_IMAGE: ${{ steps.ghcr.outputs.api_image }}
+          WEB_IMAGE: ${{ steps.ghcr.outputs.web_image }}
           EXPECTED_SHA: ${{ needs.resolve-and-validate.outputs.sha }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_PUBLISH: ${{ inputs.publish }}

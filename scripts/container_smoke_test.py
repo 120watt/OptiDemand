@@ -9,8 +9,10 @@ multi-project isolation (`--other-base-url`), and restart/recreate persistence (
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -99,7 +101,12 @@ def _wait_ready(base: str, timeout_sec: float = 60.0) -> None:
     raise RuntimeError(f"Container stack at {base} did not become ready within {timeout_sec}s.")
 
 
-def _check_restart(args: argparse.Namespace, base: str, dataset_id: str) -> None:
+def _check_restart(
+    args: argparse.Namespace,
+    base: str,
+    dataset_id: str,
+    baseline_forecast: dict | None = None,
+) -> None:
     """Pin Compose interpolation and check the running stack around each transition."""
     env = os.environ.copy()
     for key, value in (
@@ -181,6 +188,31 @@ def _check_restart(args: argparse.Namespace, base: str, dataset_id: str) -> None
     if status != 200 or len(json.loads(raw)) < 2:
         raise RuntimeError(f"Models missing after recreation: HTTP {status}")
     print("[PASS] Models persist across container recreation")
+
+    if baseline_forecast is not None:
+        st_fc, fc_raw, _ = _req(
+            "GET",
+            f"{dataset}/forecasts?model_name=lgbm_tweedie&horizon_days=14"
+            f"&store_id={baseline_forecast['store_id']}&item_id={baseline_forecast['item_id']}",
+        )
+        after_fc = json.loads(fc_raw.decode())
+        if (
+            st_fc != 200
+            or after_fc.get("model_artifact_id") != baseline_forecast["model_artifact_id"]
+            or after_fc.get("artifact_sha256") != baseline_forecast["artifact_sha256"]
+            or after_fc.get("manifest_sha256") != baseline_forecast["manifest_sha256"]
+            or after_fc["series"][0]["point_forecast"] != baseline_forecast["point_forecast"]
+        ):
+            raise RuntimeError("Forecast artifact or deterministic output drifted after recreation.")
+        print("[PASS] Deterministic forecast identity & values match after recreation")
+
+    if getattr(args, "other_base_url", ""):
+        other_api = f"{args.other_base_url.rstrip('/')}/api/v1"
+        st_b, b_raw, _ = _req("GET", f"{other_api}/datasets")
+        b_ids = {d["id"] for d in json.loads(b_raw.decode()).get("items", [])}
+        if st_b != 200 or dataset_id in b_ids:
+            raise RuntimeError(f"Multi-project isolation violated after recreation: {dataset_id} in B")
+        print("[PASS] Project B remains isolated after Project A recreation")
 
 
 def main() -> int:
@@ -282,11 +314,16 @@ def main() -> int:
         print("[SKIP] PyArrow not installed on host runner; Parquet import skipped.")
 
     # Verify arbitrary host path blocked
-    st_bad, _, _ = _req("POST", f"{api}/datasets/local/register", json_body={"path": "/etc/passwd"})
+    outside_path = (
+        str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts")
+        if os.name == "nt"
+        else "/etc/passwd"
+    )
+    st_bad, _, _ = _req("POST", f"{api}/datasets/local/register", json_body={"path": outside_path})
     assert_ok("Arbitrary path registration blocked (403)", st_bad == 403, st_bad)
 
     # 4. Multi-project volume isolation check (Project B must NOT see Project A's datasets)
-    if args.other_base_url:
+    if getattr(args, "other_base_url", ""):
         other_api = f"{args.other_base_url.rstrip('/')}/api/v1"
         _wait_ready(args.other_base_url.rstrip("/"))
         st_b, b_raw, _ = _req("GET", f"{other_api}/datasets")
@@ -305,33 +342,148 @@ def main() -> int:
     st_fc, fc_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/forecasts?model_name=lgbm_tweedie&horizon_days=14")
     fc = json.loads(fc_raw.decode())
     assert_ok("Forecasts + calibrated intervals returned", st_fc == 200 and fc.get("direct_horizon_intervals_available") is True, fc.get("calibrated_interval_days"))
+    lead_sku = fc["series"][0]
+    lead_store, lead_item = lead_sku["store_id"], lead_sku["item_id"]
+    baseline_fc = {
+        "store_id": lead_store,
+        "item_id": lead_item,
+        "model_artifact_id": fc.get("model_artifact_id"),
+        "artifact_sha256": fc.get("artifact_sha256"),
+        "manifest_sha256": fc.get("manifest_sha256"),
+        "point_forecast": lead_sku["point_forecast"],
+    }
 
     st_ex, ex_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/explain")
     ex = json.loads(ex_raw.decode())
     assert_ok("Explainability TreeSHAP returned", st_ex == 200 and ex.get("available") is True, ex.get("method"))
 
-    st_rec, rec_raw, _ = _req("POST", f"{api}/datasets/{ds_id}/inventory/recommend", json_body={"model_name": "lgbm_tweedie"})
-    assert_ok("Inventory recommend succeeds", st_rec == 200 and "recommended_order_qty" in json.loads(rec_raw.decode()), st_rec)
+    rec_params = {"min_order_qty": 2, "case_pack_size": 2, "max_storage_capacity": 500}
+    st_rec, rec_raw, _ = _req(
+        "POST",
+        f"{api}/datasets/{ds_id}/inventory/recommend",
+        json_body={
+            "model_name": "lgbm_tweedie",
+            "store_id": lead_store,
+            "item_id": lead_item,
+            "current_inventory": 10,
+            "params": rec_params,
+        },
+    )
+    rec = json.loads(rec_raw.decode())
+    rec_q = float(rec.get("plan", {}).get("recommended_order_qty", -1))
+    assert_ok(
+        "Inventory recommend schema, identity & constraints",
+        st_rec == 200
+        and rec.get("model_name") == "lgbm_tweedie"
+        and rec.get("store_id") == lead_store
+        and rec.get("item_id") == lead_item
+        and math.isfinite(rec_q)
+        and rec_q >= 0
+        and abs(rec_q - round(rec_q)) < 1e-9
+        and (rec_q == 0 or (rec_q >= 2 and int(round(rec_q)) % 2 == 0))
+        and (10 + rec_q <= 500 + 1e-9),
+        f"q={rec_q}, model={rec.get('model_name')}",
+    )
 
     st_sim, _, _ = _req("POST", f"{api}/datasets/{ds_id}/inventory/simulate", json_body={"model_name": "lgbm_tweedie", "eval_days": 14})
     assert_ok("Inventory simulation succeeds", st_sim == 200, st_sim)
 
-    st_mc, _, _ = _req("POST", f"{api}/datasets/{ds_id}/inventory/monte-carlo", json_body={"model_name": "lgbm_tweedie", "n_paths": 100})
-    assert_ok("Monte Carlo succeeds", st_mc == 200, st_mc)
+    st_mc, mc_raw, _ = _req(
+        "POST",
+        f"{api}/datasets/{ds_id}/inventory/monte-carlo",
+        json_body={
+            "model_name": "lgbm_tweedie",
+            "store_id": lead_store,
+            "item_id": lead_item,
+            "n_paths": 100,
+            "seed": 42,
+        },
+    )
+    mc = json.loads(mc_raw.decode())
+    mc_block = mc.get("monte_carlo", {})
+    mc_policies = mc_block.get("policies", {})
+    expected_policies = {"seasonal_naive_7", "lgbm_forecast_driven", "ss_policy"}
+    mc_valid = st_mc == 200 and mc_block.get("n_paths") == 100 and expected_policies.issubset(mc_policies)
+    if mc_valid:
+        for _pname, ps in mc_policies.items():
+            costs_ok = all(
+                isinstance(ps.get(k), (int, float)) and math.isfinite(float(ps[k]))
+                for k in ("mean_relevant_cost", "p50_cost", "p95_cost", "mean_holding_cost", "mean_ordering_cost", "mean_shortage_cost")
+            )
+            mf = ps.get("mean_fill_rate")
+            vp = int(ps.get("valid_fill_paths", -1))
+            zp = int(ps.get("zero_demand_paths", -1))
+            fill_ok = (vp + zp == 100) and ((mf is None and vp == 0) or (mf is not None and 0.0 <= float(mf) <= 1.0))
+            if not (ps.get("n_paths") == 100 and costs_ok and fill_ok):
+                mc_valid = False
+                break
+    assert_ok("Monte Carlo paths, finite costs, fill bounds & policies", mc_valid, sorted(mc_policies))
 
-    st_opt, opt_raw, _ = _req("POST", f"{api}/datasets/{ds_id}/inventory/optimize", json_body={"budget": 250, "max_skus": 12, "model_name": "lgbm_tweedie"})
+    # Zero-demand MC semantics check (fill rate must be None, never fabricated 0.0 or 1.0)
+    zero_lines = ["date,store_id,item_id,units_sold,unit_price"]
+    for day in range(1, 32):
+        zero_lines.append(f"2026-01-{day:02d},Z1,Z_SKU,0,10.0")
+    st_z, z_ds = _multipart_upload(f"{api}/datasets/upload", "zero_sales_smoke.csv", "\n".join(zero_lines).encode(), "Smoke Zero Demand")
+    assert_ok("Zero-demand CSV upload (201)", st_z == 201 and "id" in z_ds, st_z)
+    st_zmc, zmc_raw, _ = _req(
+        "POST",
+        f"{api}/datasets/{z_ds['id']}/inventory/monte-carlo",
+        json_body={"store_id": "Z1", "item_id": "Z_SKU", "n_paths": 20, "seed": 42, "current_inventory": 0},
+    )
+    zmc_pols = json.loads(zmc_raw.decode()).get("monte_carlo", {}).get("policies", {})
+    zmc_ok = st_zmc == 200 and bool(zmc_pols) and all(
+        ps.get("zero_demand_paths") == 20 and ps.get("valid_fill_paths") == 0 and ps.get("mean_fill_rate") is None
+        for ps in zmc_pols.values()
+    )
+    assert_ok("Monte Carlo zero-demand semantics (fill_rate=None)", zmc_ok, len(zmc_pols))
+
+    opt_budget = 250.0
+    opt_cap = 500.0
+    st_opt, opt_raw, _ = _req(
+        "POST",
+        f"{api}/datasets/{ds_id}/inventory/optimize",
+        json_body={
+            "budget": opt_budget,
+            "total_capacity": opt_cap,
+            "max_skus": 12,
+            "model_name": "lgbm_tweedie",
+            "params": {"min_order_qty": 2, "case_pack_size": 2},
+        },
+    )
     opt = json.loads(opt_raw.decode())
     assert_ok("Budget optimizer feasible", st_opt == 200 and opt.get("solution_available") is True, opt.get("feasibility_status"))
 
     rid = opt["result_id"]
     st_csv, csv_raw, _ = _req("GET", f"{api}/exports/{rid}?fmt=csv&mode=actionable")
-    assert_ok("Exported CSV returned", st_csv == 200 and b"order_qty" in csv_raw, f"bytes={len(csv_raw)}")
+    csv_rows = list(csv.DictReader(io.StringIO(csv_raw.decode("utf-8"))))
+    recomputed_spend = sum(float(r["order_qty"]) * float(r["unit_cost"]) for r in csv_rows)
+    recomputed_units = sum(float(r["opening_inventory"]) + float(r["order_qty"]) for r in csv_rows)
+    milp_spend = float(opt["optimization"]["methods"]["milp_highs"]["budget_utilized"])
+    csv_ok = (
+        st_csv == 200
+        and len(csv_rows) > 0
+        and all(
+            r.get("result_id") == rid
+            and r.get("export_mode") == "ACTIONABLE"
+            and r.get("model_name") == "lgbm_tweedie"
+            and (float(r["order_qty"]) == 0.0 or (float(r["order_qty"]) >= 2.0 - 1e-6 and abs(float(r["order_qty"]) / 2.0 - round(float(r["order_qty"]) / 2.0)) < 1e-6))
+            for r in csv_rows
+        )
+        and recomputed_spend <= opt_budget + 1e-4
+        and abs(recomputed_spend - milp_spend) <= 0.05
+        and recomputed_units <= opt_cap + 1e-4
+    )
+    assert_ok(
+        "Exported CSV matches optimization ID, spend, capacity, MOQ & pack",
+        csv_ok,
+        f"rows={len(csv_rows)}, spend={recomputed_spend:.2f} vs milp={milp_spend:.2f}, units={recomputed_units:.1f}",
+    )
     st_js, js_raw, _ = _req("GET", f"{api}/exports/{rid}?fmt=json&mode=actionable")
     assert_ok("Exported JSON returned", st_js == 200 and json.loads(js_raw.decode()).get("result_id") == rid, st_js)
 
     # 6. Restart & container-recreation persistence checks (volumes preserved!)
     if args.check_restart:
-        _check_restart(args, base, ds_id)
+        _check_restart(args, base, ds_id, baseline_forecast=baseline_fc)
 
     print("CONTAINER SMOKE TEST: ALL CHECKS PASSED.")
     return 0

@@ -246,3 +246,23 @@ def test_empty_prod_key_skips_prod_down_but_checks_resources(tmp_path, failure):
         assert "::error::optidemand_verify_prod still has resources" in result.stdout
     for query in ("ps -aq", "volume ls -q", "network ls -q"):
         assert f"{query} --filter label=com.docker.compose.project=optidemand_verify_prod" in result.stderr
+
+
+def test_non_root_alembic_assertions_and_ghcr_lowercase_normalization():
+    ci_runs = "\n".join(s.get("run", "") for s in workflow("ci")["jobs"]["container"]["steps"])
+    assert "assert os.getuid() != 0 and os.geteuid() != 0" in ci_runs
+    assert "any((d / 'versions').glob('*.py'))" in ci_runs
+    assert 'test "$web_uid" -ne 0' in ci_runs
+
+    rel = workflow("release")["jobs"]
+    build_runs = "\n".join(s.get("run", "") for s in rel["build-and-verify"]["steps"])
+    assert "assert os.getuid() != 0 and os.geteuid() != 0" in build_runs
+    assert "any((d / 'versions').glob('*.py'))" in build_runs
+    assert 'test "$web_uid" -ne 0' in build_runs
+
+    ghcr_step = next(s for s in rel["publish"]["steps"] if s.get("id") == "ghcr")
+    assert "tr '[:upper:]' '[:lower:]'" in ghcr_step["run"]
+    assert "api_image=" in ghcr_step["run"] and "web_image=" in ghcr_step["run"]
+    pub_step = rel["publish"]["steps"][-1]
+    assert pub_step["env"]["API_IMAGE"] == "${{ steps.ghcr.outputs.api_image }}"
+    assert pub_step["env"]["WEB_IMAGE"] == "${{ steps.ghcr.outputs.web_image }}"
