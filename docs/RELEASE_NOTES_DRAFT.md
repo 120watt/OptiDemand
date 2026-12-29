@@ -1,6 +1,6 @@
 # OptiDemand v1.0.0 — Draft Release Notes (Not Published)
 
-> **Draft only — no Git remote, push, package publish, image publish, deployment, or release tag has been performed.**
+> **Draft release notes — no versioned Git release tag or GHCR container images have been published yet.**
 
 ## Highlights
 - **End-to-End Forecasting & Inventory Optimization Platform:**
