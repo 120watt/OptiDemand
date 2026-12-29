@@ -19,13 +19,18 @@ import numpy as np
 
 from optidemand.api.errors import APIError
 from optidemand.api.schemas.inventory import (
+    POLICY_IDS,
+    ComparisonRequest,
     CustomInventoryParams,
     CustomMonteCarloRequest,
     CustomOptimizeRequest,
     CustomSimulateRequest,
+    ScenarioStress,
     SkuRecommendRequest,
 )
+from optidemand.api.services.analytics import SKU_KEYS, _rank_volume, resolve_sku_idx
 from optidemand.api.services.forecasting import (
+    ArtifactBundle,
     CustomPanel,
     _masked_active_weekday_tail,
     load_custom_panel,
@@ -40,9 +45,14 @@ from optidemand.inventory.monte_carlo import (
     CumulativeResidualPool,
     StressScenario,
     compute_sku_protection_plan,
+    paired_policy_metrics,
     run_mc_policy_comparison,
 )
-from optidemand.inventory.optimizer import build_candidate_grid, compare_allocation_methods
+from optidemand.inventory.optimizer import (
+    allocation_status,
+    build_candidate_grid,
+    compare_allocation_methods,
+)
 from optidemand.inventory.policies import (
     PolicyDecisionConfig,
     compute_protection_days,
@@ -74,7 +84,11 @@ def _to_policy_params(
 
 def _hist_stats(panel: CustomPanel, end_t: int | None = None) -> tuple[np.ndarray, np.ndarray]:
     n = panel.sales_wide.shape[0]
-    cut = panel.sales_wide.shape[1] if end_t is None else max(1, min(end_t, panel.sales_wide.shape[1]))
+    cut = (
+        panel.sales_wide.shape[1]
+        if end_t is None
+        else max(1, min(end_t, panel.sales_wide.shape[1]))
+    )
     h_mean = np.zeros(n, dtype=np.float64)
     h_std = np.zeros(n, dtype=np.float64)
     for i in range(n):
@@ -100,70 +114,104 @@ def _origin_prices_at(panel: CustomPanel, end_t: int, default_price: float) -> n
 LEADING_SKU_RULE = "highest_observed_volume_tiebreak_store_item"
 
 
-def _observed_totals(panel: CustomPanel, end_t: int | None = None) -> np.ndarray:
-    """Total genuinely observed sales strictly prior to `end_t` (zero future leakage!)."""
-    cut = panel.sales_wide.shape[1] if end_t is None else max(0, min(end_t, panel.sales_wide.shape[1]))
-    if cut == 0:
-        return np.zeros(panel.sales_wide.shape[0], dtype=np.float64)
-    return np.sum(np.where(panel.active_wide[:, :cut], panel.sales_wide[:, :cut], 0.0), axis=1)
-
-
-def _rank_indices_by_volume(panel: CustomPanel, indices: np.ndarray, end_t: int | None = None) -> np.ndarray:
-    """Sort SKU indices by (-observed_total_volume, store_id ASC, item_id ASC)."""
-    totals = _observed_totals(panel, end_t=end_t)
-    stores = panel.meta_df["store_id"].astype(str).to_numpy()
-    items = panel.meta_df["item_id"].astype(str).to_numpy()
-    ordered = sorted(
-        (int(i) for i in indices),
-        key=lambda i: (-float(totals[i]), str(stores[i]), str(items[i])),
-    )
-    return np.asarray(ordered, dtype=np.int64)
-
-
 def _resolve_sku_idx(
-    panel: CustomPanel,
-    store_id: str | None,
-    item_id: str | None,
-    *,
-    end_t: int | None = None,
+    panel: CustomPanel, store_id: str | None, item_id: str | None
 ) -> tuple[int, str]:
-    """Resolve store/SKU deterministically.
-
-    - Both provided: exact match (404 if absent).
-    - Either or both omitted: highest total observed volume within the matching slice
-      (strictly <= `end_t`), deterministic tie-break `(store_id ASC, item_id ASC)`.
-    """
-    df = panel.meta_df
-    mask = np.ones(len(df), dtype=bool)
-    if store_id is not None:
-        mask &= df["store_id"].to_numpy() == store_id
-    if item_id is not None:
-        mask &= df["item_id"].to_numpy() == item_id
-    idxs = np.flatnonzero(mask)
-    if idxs.size == 0:
-        raise APIError(404, "sku_not_found", f"SKU ({store_id}, {item_id}) not found in uploaded dataset.")
-    if store_id is not None and item_id is not None:
-        return int(idxs[0]), "explicit_selection"
-    ranked = _rank_indices_by_volume(panel, idxs, end_t=end_t)
-    return int(ranked[0]), LEADING_SKU_RULE
+    # load_custom_panel already populated meta_df through canonical_sku_aggregate.
+    idx = resolve_sku_idx(panel.meta_df, store_id, item_id)
+    return (
+        idx,
+        "explicit_selection" if store_id is not None and item_id is not None else LEADING_SKU_RULE,
+    )
 
 
-def _residual_pool_from_panel(panel: CustomPanel, end_t: int | None = None) -> CumulativeResidualPool:
+def _forecast(panel, source, req, days):
+    bundle = source if isinstance(source, ArtifactBundle) else None
+    if req.model_artifact_id and bundle is None:
+        raise APIError(
+            422, "artifact_not_resolved", "Pinned model requires a verified artifact bundle."
+        )
+    return load_forecast_with_metadata(
+        panel,
+        None if bundle else source,
+        req.model_name,
+        horizon_days=days,
+        bundle=bundle,
+        strict_model=req.strict_model,
+        strict_horizon=req.strict_horizon,
+    )
+
+
+def _residual_disclosure(pool: CumulativeResidualPool, p: int, selected=None) -> dict[str, Any]:
+    counts = pool.observed_counts if selected is None else pool.observed_counts[selected]
+    return {
+        "method": "historical_mean_proxy",
+        "history_days": pool.t_oof,
+        "minimum_observed_days": int(np.min(counts)),
+        "limited_support_skus": int(np.sum(counts - p + 1 < pool.min_own_blocks)),
+        "note": (
+            "Residuals are deviations from the observed historical mean over up to 56 days. "
+            "These are not out-of-fold forecast errors. Historical gaps use resampled observed deviations. "
+            "Short histories use pooled donors or resampled days. Constant or single-observation "
+            "histories can provide no variation. No observed history gives a zero own residual."
+        ),
+    }
+
+
+def _residual_pool_from_panel(
+    panel: CustomPanel, end_t: int | None = None, *, rows: np.ndarray | slice = slice(None)
+) -> CumulativeResidualPool:
     """Build strictly historical residual pool using ONLY observations < end_t (no future leakage!)."""
-    t_cut = panel.sales_wide.shape[1] if end_t is None else max(1, min(end_t, panel.sales_wide.shape[1]))
+    t_cut = (
+        panel.sales_wide.shape[1]
+        if end_t is None
+        else max(1, min(end_t, panel.sales_wide.shape[1]))
+    )
     win = min(t_cut, 56)
-    y_hist = panel.sales_wide[:, t_cut - win : t_cut]
-    act = panel.active_wide[:, t_cut - win : t_cut]
+    y_hist = panel.sales_wide[rows, t_cut - win : t_cut]
+    act = panel.active_wide[rows, t_cut - win : t_cut]
     denom = np.maximum(np.sum(act, axis=1, keepdims=True), 1)
     base_mean = np.sum(np.where(act, y_hist, 0.0), axis=1, keepdims=True) / denom
-    y_clean = np.where(act, y_hist, base_mean)
+    y_clean = y_hist.copy()
+    rng = np.random.default_rng(42)
+    for i in np.flatnonzero(~act.all(axis=1)):
+        values = y_hist[i, act[i]]
+        y_clean[i, ~act[i]] = rng.choice(values, size=int((~act[i]).sum())) if values.size else 0.0
     yhat_hist = np.repeat(base_mean, win, axis=1)
     return CumulativeResidualPool(
         y_clean,
         yhat_hist,
-        store_ids=panel.meta_df["store_id"].to_numpy().astype(str),
-        regimes=np.full(len(panel.meta_df), "Custom", dtype=str),
+        store_ids=panel.meta_df["store_id"].to_numpy()[rows].astype(str),
+        regimes=np.full(len(y_hist), "Custom", dtype=object),
+        observed_counts=act.sum(axis=1),
     )
+
+
+def _protection_samples(
+    panel: CustomPanel, preds: np.ndarray, selected: np.ndarray, p: int, n_paths: int
+):
+    """Keep just the requested series and the donors needed for sparse histories."""
+    mask = panel.active_wide[:, -56:]
+    counts = mask.sum(axis=1)
+    sparse = selected[counts[selected] - p + 1 < 20]
+    rows = selected
+    if sparse.size:
+        stores = panel.meta_df["store_id"].to_numpy()
+        eligible = counts >= 2
+        local = eligible & np.isin(stores, stores[sparse])
+        # Preserve the store -> regime fallback when the local pool is too small.
+        blocks = max(1, mask.shape[1] - p + 1)
+        keys, sizes = np.unique(stores[local], return_counts=True)
+        if len(keys) < len(np.unique(stores[sparse])) or np.any(sizes * blocks < 20):
+            local = eligible
+        rows = np.union1d(selected, np.flatnonzero(local))
+    indices = np.searchsorted(rows, selected) if sparse.size else np.arange(len(rows))
+    pool = _residual_pool_from_panel(panel, rows=rows)
+    demand = np.sum(preds[rows, :p], axis=1)
+    samples = pool.sample_protection_demand(
+        demand, p, n_paths=n_paths, seed=42, sku_indices=indices
+    )
+    return samples, _residual_disclosure(pool, p, indices)
 
 
 def _assumptions_note(has_price: bool) -> str:
@@ -190,15 +238,20 @@ def _list_supported_eval_windows(models_dir: Path, panel: CustomPanel) -> list[d
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
             if not isinstance(meta, dict):
                 continue
-            mname = str(meta.get("model_name") or meta_file.stem.removeprefix("val_pred_").removesuffix("_meta"))
+            mname = str(
+                meta.get("model_name")
+                or meta_file.stem.removeprefix("val_pred_").removesuffix("_meta")
+            )
             if int(meta.get("n_skus", -1)) == n_skus and meta.get("eval_end_date") == end_date:
-                out.append({
-                    "model_name": mname,
-                    "origin_date": meta.get("origin_date"),
-                    "eval_start_date": meta.get("eval_start_date"),
-                    "eval_end_date": meta.get("eval_end_date"),
-                    "eval_days": int(meta.get("eval_days", 0)),
-                })
+                out.append(
+                    {
+                        "model_name": mname,
+                        "origin_date": meta.get("origin_date"),
+                        "eval_start_date": meta.get("eval_start_date"),
+                        "eval_end_date": meta.get("eval_end_date"),
+                        "eval_days": int(meta.get("eval_days", 0)),
+                    }
+                )
         except (ValueError, TypeError, OSError):
             continue
     return out
@@ -264,16 +317,20 @@ def _verify_allocation(
     if min_fill_rate is not None:
         tot_d = float(np.sum(grid.expected_demands))
         if tot_d > 0.0:
-            tot_short = float(sum(grid.expected_shortages[i][int(chosen_k[i])] for i in range(grid.n_skus)))
+            tot_short = float(
+                sum(grid.expected_shortages[i][int(chosen_k[i])] for i in range(grid.n_skus))
+            )
             fill_actual = max(0.0, 1.0 - tot_short / tot_d)
             if fill_actual + 1e-6 < min_fill_rate:
-                errs.append(f"fill_below_minimum ({fill_actual * 100:.2f}% < {min_fill_rate * 100:.2f}%)")
+                errs.append(
+                    f"fill_below_minimum ({fill_actual * 100:.2f}% < {min_fill_rate * 100:.2f}%)"
+                )
     return len(errs) == 0, errs
 
 
 def recommend_sku_order(
     parquet_path: Path,
-    models_dir: Path,
+    models_dir: Path | ArtifactBundle | None,
     req: SkuRecommendRequest,
     has_price_col: bool,
 ) -> dict[str, Any]:
@@ -281,18 +338,11 @@ def recommend_sku_order(
     idx, selection_rule = _resolve_sku_idx(panel, req.store_id, req.item_id)
     inv_params = _to_policy_params(req.params)
     p_days = compute_protection_days(inv_params.lead_time_days, inv_params.review_period_days)
-    fc_res = load_forecast_with_metadata(
-        panel,
-        models_dir,
-        req.model_name,
-        horizon_days=max(p_days, 14),
-        strict_model=req.strict_model,
-        strict_horizon=req.strict_horizon,
+    fc_res = _forecast(panel, models_dir, req, p_days)
+    samples, residual_sampling = _protection_samples(
+        panel, fc_res.preds, np.array([idx]), p_days, 1000
     )
-    pool = _residual_pool_from_panel(panel)
-    yhat_cum_all = np.sum(fc_res.preds[:, :p_days], axis=1)
-    samples_all = pool.sample_protection_demand(yhat_cum_all, p_days, n_paths=1000, seed=42)
-    sku_samples = samples_all[idx]
+    sku_samples = samples[0]
 
     inv_pos = float(req.current_inventory + req.outstanding_orders)
     plan = compute_sku_protection_plan(
@@ -302,6 +352,7 @@ def recommend_sku_order(
         target_fill_rate=req.params.target_fill_rate,
         min_order_qty=inv_params.min_order_qty,
         case_pack_size=inv_params.case_pack_size,
+        round_shortage_display=False,
     )
     # Compute transparent backend-derived intermediate constraint steps (pure Python math)
     raw_target = float(plan["order_up_to_selected"])
@@ -335,30 +386,36 @@ def recommend_sku_order(
     if abs(after_pack - after_moq) > 1e-9:
         binding_parts.append("case_pack_size")
     if not binding_parts:
-        binding_parts.append("service_target" if rec_post_cap > 0 else "adequate_inventory_position")
+        binding_parts.append(
+            "service_target" if rec_post_cap > 0 else "adequate_inventory_position"
+        )
 
-    plan["recommended_order_qty"] = round(rec_post_cap, 4)
+    plan["recommended_order_qty"] = rec_post_cap
     plan["capacity_clamped"] = cap_clamped
     plan["shortage_prob_after_order_pre_cap"] = plan["shortage_prob_after_order"]
     plan["expected_shortage_after_order_pre_cap"] = plan["expected_shortage_after_order"]
-    plan["shortage_prob_after_order"] = round(float(np.mean(sku_samples > end_pos + 1e-9)), 4)
-    plan["expected_shortage_after_order"] = round(float(np.mean(np.maximum(sku_samples - end_pos, 0.0))), 4)
-    plan["estimated_unit_cost"] = round(unit_cost, 4)
-    plan["estimated_procurement_spend"] = round(rec_post_cap * unit_cost, 2)
+    plan["shortage_prob_after_order"] = float(np.mean(sku_samples > end_pos + 1e-9))
+    plan["expected_shortage_after_order"] = float(np.mean(np.maximum(sku_samples - end_pos, 0.0)))
+    plan["estimated_unit_cost"] = unit_cost
+    plan["estimated_procurement_spend"] = rec_post_cap * unit_cost
     plan["calculation_steps"] = {
-        "expected_protection_demand": round(float(plan.get("expected_protection_demand", 0.0)), 4),
-        "safety_stock": round(float(plan.get("safety_stock", 0.0)), 4),
-        "target_order_up_to": round(raw_target, 4),
-        "inventory_position": round(inv_pos, 4),
-        "preliminary_order_qty": round(raw_prelim, 4),
-        "after_moq_qty": round(after_moq, 4),
-        "after_case_pack_qty": round(after_pack, 4),
-        "after_capacity_qty": round(rec_post_cap, 4),
-        "recommended_order_qty": round(rec_post_cap, 4),
+        "signed_target_adjustment": plan["signed_target_adjustment"],
+        "selected_target_source": plan["selected_target_source"],
+        "order_up_to_cycle_sl": plan["order_up_to_cycle_sl"],
+        "order_up_to_fill_rate": plan["order_up_to_fill_rate"],
+        "expected_protection_demand": float(plan.get("expected_protection_demand", 0.0)),
+        "safety_stock": float(plan.get("safety_stock", 0.0)),
+        "target_order_up_to": raw_target,
+        "inventory_position": inv_pos,
+        "preliminary_order_qty": raw_prelim,
+        "after_moq_qty": after_moq,
+        "after_case_pack_qty": after_pack,
+        "after_capacity_qty": rec_post_cap,
+        "recommended_order_qty": rec_post_cap,
         "binding_constraints": binding_parts,
-        "estimated_unit_cost": round(unit_cost, 4),
-        "estimated_procurement_spend": round(rec_post_cap * unit_cost, 2),
-        "observed_total_volume": round(float(_observed_totals(panel)[idx]), 2),
+        "estimated_unit_cost": unit_cost,
+        "estimated_procurement_spend": rec_post_cap * unit_cost,
+        "observed_total_volume": float(row["total_quantity"]),
     }
 
     return {
@@ -374,6 +431,7 @@ def recommend_sku_order(
         "retail_price_used": round(price, 2),
         "calculated_at": datetime.now(UTC).isoformat(),
         "plan": plan,
+        "residual_sampling": residual_sampling,
         "effective_config": req.model_dump(mode="json"),
         "assumptions_disclosure": _assumptions_note(has_price_col),
     }
@@ -381,27 +439,53 @@ def recommend_sku_order(
 
 def simulate_custom_inventory(
     parquet_path: Path,
-    models_dir: Path,
+    models_dir: Path | ArtifactBundle | None,
     req: CustomSimulateRequest,
     has_price_col: bool,
 ) -> dict[str, Any]:
     """Strictly causal historical inventory simulation (Review 016 B2 / Phase 7G consistency).
 
     ALL origin stats (mean, std, prices, residual pool) are fit strictly on `t < start_t`.
-    Forecast providers consume strictly history `< start_t + t` (never future-refit full-history models!).
+    Rolling forecast providers consume history through `start_t + t` (never future-refit full-history models!).
     """
     panel = load_custom_panel(parquet_path, default_price=req.params.default_retail_price)
     n_skus, t_len = panel.sales_wide.shape
     eval_days = min(req.eval_days, max(t_len - 7, 7))
     if t_len <= eval_days:
-        raise APIError(400, "insufficient_history", f"Need > {eval_days} days of history; dataset has {t_len}.")
+        raise APIError(
+            400, "insufficient_history", f"Need > {eval_days} days of history; dataset has {t_len}."
+        )
     start_t = t_len - eval_days
     y_eval = panel.sales_wide[:, start_t:t_len]
     missing_eval_cells = int(np.sum(~panel.active_wide[:, start_t:t_len]))
+    if missing_eval_cells:
+        raise APIError(
+            422,
+            "incomplete_evaluation_panel",
+            f"Evaluation window has {missing_eval_cells} missing SKU-days. Select a complete window.",
+            {"missing_calendar_cells_in_eval": missing_eval_cells, "eval_days": eval_days},
+        )
     origin_date = panel.dates[start_t - 1]
     eval_start_date = panel.dates[start_t]
     eval_end_date = panel.dates[t_len - 1]
-    supported_windows = _list_supported_eval_windows(models_dir, panel)
+    bundle = models_dir if isinstance(models_dir, ArtifactBundle) else None
+    if req.model_artifact_id and not bundle:
+        raise APIError(
+            422, "artifact_not_resolved", "Pinned model requires a verified artifact bundle."
+        )
+    if bundle:
+        req = req.model_copy(update={"model_name": bundle.row.model_name})
+        supported_windows = [
+            {
+                "model_name": req.model_name,
+                "origin_date": bundle.meta["validation_origin_date"],
+                "eval_start_date": bundle.meta["validation_start_date"],
+                "eval_end_date": bundle.meta["validation_end_date"],
+                "eval_days": bundle.meta["validation_days"],
+            }
+        ]
+    else:
+        supported_windows = _list_supported_eval_windows(models_dir, panel) if models_dir else []
 
     prices = _origin_prices_at(panel, start_t, req.params.default_retail_price)
     h_mean, h_std = _hist_stats(panel, end_t=start_t)
@@ -409,11 +493,11 @@ def simulate_custom_inventory(
     inv_params = _to_policy_params(req.params, warm_up_days=0, init_dos=req.initial_days_of_supply)
 
     def _causal_sn7(t: int, h: int) -> np.ndarray:
-        cut = max(1, start_t + t)
+        cut = start_t + t + 1
         return _masked_active_weekday_tail(panel.sales_wide[:, :cut], panel.active_wide[:, :cut], h)
 
     def _causal_ma28(t: int, h: int) -> np.ndarray:
-        cut = max(1, start_t + t)
+        cut = start_t + t + 1
         s_w = panel.sales_wide[:, max(0, cut - 28) : cut]
         a_w = panel.active_wide[:, max(0, cut - 28) : cut]
         den = np.maximum(np.sum(a_w, axis=1, keepdims=True), 1)
@@ -430,52 +514,54 @@ def simulate_custom_inventory(
     primary_prov = _causal_ma28
 
     oof_pad_state = {"padded": False, "max_padded_days": 0}
-    if req.model_name:
+    arr = None
+    if bundle:
+        if (
+            bundle.meta["validation_origin_date"] == origin_date
+            and bundle.meta["validation_days"] == eval_days
+        ):
+            arr = bundle.validation
+    elif req.model_name and models_dir:
+        # Compatibility for uncommitted, fenced workflow attempts.
         vp = (models_dir / f"val_pred_{req.model_name}.npy").resolve()
         vm = (models_dir / f"val_pred_{req.model_name}_meta.json").resolve()
         try:
             vp.relative_to(models_dir.resolve())
             vm.relative_to(models_dir.resolve())
-            if vp.exists() and vm.exists():
-                meta_v = json.loads(vm.read_text(encoding="utf-8"))
-                if not isinstance(meta_v, dict):
-                    raise ValueError("Validation metadata must be a JSON object.")
-                origin_ok = start_t == 0 or meta_v.get("origin_date") == origin_date
-                dates_match = (
-                    origin_ok
-                    and meta_v.get("eval_start_date") == eval_start_date
-                    and meta_v.get("eval_end_date") == eval_end_date
-                    and int(meta_v.get("eval_days")) == eval_days
-                    and int(meta_v.get("n_skus")) == n_skus
-                )
-                if not dates_match:
-                    fallback_reason = (
-                        f"Saved validation window for '{req.model_name}' "
-                        f"({meta_v.get('eval_start_date')}..{meta_v.get('eval_end_date')}, {meta_v.get('eval_days')}d) "
-                        f"does not match requested window ({eval_start_date}..{eval_end_date}, {eval_days}d)."
-                    )
-                else:
-                    arr = np.load(vp, allow_pickle=False).astype(np.float64)
-                    if arr.shape == (n_skus, eval_days) and np.all(np.isfinite(arr)):
-                        def _oof_prov(t: int, h: int, _arr=arr, _ps=oof_pad_state) -> np.ndarray:
-                            if t + h <= _arr.shape[1]:
-                                return np.maximum(_arr[:, t : t + h], 0.0)
-                            rem = _arr[:, t:] if t < _arr.shape[1] else _arr[:, -1:]
-                            need = h - rem.shape[1]
-                            _ps["padded"] = True
-                            _ps["max_padded_days"] = max(_ps["max_padded_days"], int(need))
-                            pad = np.repeat(rem[:, -1:], need, axis=1)
-                            return np.maximum(np.concatenate([rem, pad], axis=1), 0.0)
-                        primary_prov = _oof_prov
-                        model_used = f"{req.model_name}_oof_val"
-                        fallback_used = False
-                        fallback_reason = None
-                    else:
-                        fallback_reason = f"Validation array shape/finiteness mismatch for '{req.model_name}'."
-        except (ValueError, TypeError, AttributeError, OSError, EOFError):
-            fallback_reason = f"Validation metadata or array unreadable for '{req.model_name}'."
+            meta = json.loads(vm.read_text(encoding="utf-8"))
+            if (
+                isinstance(meta, dict)
+                and meta.get("origin_date") == origin_date
+                and meta.get("eval_start_date") == eval_start_date
+                and meta.get("eval_end_date") == eval_end_date
+                and meta.get("eval_days") == eval_days
+                and meta.get("n_skus") == n_skus
+            ):
+                saved = np.load(vp, allow_pickle=False, mmap_mode="r")
+                if saved.shape == (n_skus, eval_days) and np.isfinite(saved).all():
+                    arr = saved
+        except (ValueError, OSError, TypeError, EOFError):
+            fallback_reason = "Validation metadata or array unavailable."
 
-    if req.strict_model and fallback_used:
+    if arr is not None:
+
+        def _oof_prov(t: int, h: int) -> np.ndarray:
+            remaining = arr[:, t + 1 : t + 1 + h]
+            need = h - remaining.shape[1]
+            if need:
+                oof_pad_state["padded"] = True
+                oof_pad_state["max_padded_days"] = max(oof_pad_state["max_padded_days"], need)
+                remaining = np.concatenate(
+                    [remaining, np.repeat(arr[:, -1:], need, axis=1)], axis=1
+                )
+            return np.maximum(remaining.astype(np.float64), 0.0)
+
+        primary_prov = _oof_prov
+        model_used = f"{req.model_name}_oof_val"
+        fallback_used = False
+        fallback_reason = None
+
+    if (req.strict_model or req.model_artifact_id) and fallback_used:
         raise APIError(
             422,
             "model_window_unavailable",
@@ -503,7 +589,12 @@ def simulate_custom_inventory(
         return pool.empirical_safety_stock_quantile(p_days, sl, yhat_cum_current=yh_cum)
 
     policies_out: dict[str, Any] = {}
-    for pname in ("seasonal_naive_7", "lgbm_forecast_driven", "lgbm_uncertainty_aware", "ss_policy"):
+    for pname in (
+        "seasonal_naive_7",
+        "lgbm_forecast_driven",
+        "lgbm_uncertainty_aware",
+        "ss_policy",
+    ):
         res = run_policy_backtest(
             policy_name=pname,
             demand=y_eval,
@@ -524,6 +615,10 @@ def simulate_custom_inventory(
         "eval_days": eval_days,
         "eval_origin_index": start_t,
         "prediction_origin": origin_date,
+        "review_forecast_offset_days": 1,
+        "residual_sampling": _residual_disclosure(
+            pool, compute_protection_days(inv_params.lead_time_days, inv_params.review_period_days)
+        ),
         "eval_start_date": eval_start_date,
         "eval_end_date": eval_end_date,
         "missing_calendar_cells_in_eval": missing_eval_cells,
@@ -533,7 +628,9 @@ def simulate_custom_inventory(
         "fallback_reason": fallback_reason,
         "prediction_boundary_padded": bool(oof_pad_state["padded"]),
         "prediction_boundary_max_padded_days": int(oof_pad_state["max_padded_days"]),
-        "prediction_boundary_extension_method": "repeat_final_day" if oof_pad_state["padded"] else "none",
+        "prediction_boundary_extension_method": "repeat_final_day"
+        if oof_pad_state["padded"]
+        else "none",
         "prediction_boundary_note": (
             f"Protection period P exceeded remaining saved validation days near the evaluation boundary; "
             f"up to {oof_pad_state['max_padded_days']} day(s) repeated the final validation prediction."
@@ -544,131 +641,191 @@ def simulate_custom_inventory(
         "policies": policies_out,
         "effective_config": req.model_dump(mode="json"),
         "causality_note": (
-            "Origin prices, demand mean/std, residual pool, and forecasts use strictly data prior to evaluation origin "
-            "(rolling causal providers at each review step t)."
+            "Origin prices, demand mean/std and residuals use pre-evaluation data. "
+            "Rolling providers use observations through review day t and forecast from t+1."
         ),
         "assumptions_disclosure": _assumptions_note(has_price_col),
     }
 
 
+def _scenario(shock: ScenarioStress, name: str) -> StressScenario:
+    return StressScenario(
+        name=name,
+        description="Custom historical-mean residual proxy with configured stress.",
+        synthetic_stress=any(
+            getattr(shock, k) != v for k, v in ScenarioStress().model_dump().items()
+        ),
+        demand_multiplier=shock.demand_multiplier,
+        lead_time_delta_days=shock.lead_time_delta_days,
+        variable_delay_probs=((0, 0.5), (1, 0.25), (2, 0.15), (3, 0.10))
+        if shock.variable_delay
+        else None,
+        holding_cost_multiplier=shock.holding_cost_multiplier,
+        shortage_penalty_multiplier=shock.shortage_penalty_multiplier,
+    )
+
+
+def _sku_mc_pool(panel: CustomPanel, idx: int) -> CumulativeResidualPool:
+    """Use only observed deviations. Borrow a same-store donor per path for sparse histories."""
+    hist = panel.sales_wide[:, -56:]
+    mask = panel.active_wide[:, -56:]
+    own = hist[idx, mask[idx]]
+    donors = []
+    if len(own) < 20:
+        stores = panel.meta_df.store_id.to_numpy()
+        eligible = mask.sum(axis=1) >= 2
+        local = eligible & (stores == stores[idx])
+        for i in np.flatnonzero(local if local.any() else eligible):
+            y = hist[i, mask[i]]
+            donors.append((y - y.mean()) / np.sqrt(max(y.mean(), 0.25)))
+    y = own if len(own) else np.zeros(1)
+    return CumulativeResidualPool(
+        y[None, :],
+        np.full((1, len(y)), y.mean()),
+        daily_donors=donors,
+        observed_counts=np.array([len(own)]),
+    )
+
+
 def run_custom_monte_carlo(
     parquet_path: Path,
-    models_dir: Path,
-    req: CustomMonteCarloRequest,
+    models_dir: Path | ArtifactBundle | None,
+    req: CustomMonteCarloRequest | ComparisonRequest,
     has_price_col: bool,
 ) -> dict[str, Any]:
+    compare = isinstance(req, ComparisonRequest)
+    shock = req.stress if compare else req
+    policies = tuple(req.policy_ids) if compare else POLICY_IDS
     panel = load_custom_panel(parquet_path, default_price=req.params.default_retail_price)
     idx, selection_rule = _resolve_sku_idx(panel, req.store_id, req.item_id)
-    inv_params = _to_policy_params(req.params)
-    max_lt = max(0, req.params.lead_time_days + req.lead_time_delta_days + (3 if req.variable_delay else 0))
-    p_days = compute_protection_days(max_lt, req.params.review_period_days)
-    if p_days > 28:
-        raise APIError(422, "horizon_exceeded", f"Max protection period P={p_days} exceeds 28-day horizon.")
-
-    fc_res = load_forecast_with_metadata(
-        panel,
-        models_dir,
-        req.model_name,
-        horizon_days=max(p_days, 14),
-        strict_model=req.strict_model,
-        strict_horizon=req.strict_horizon,
+    row = panel.meta_df.iloc[idx]
+    params = _to_policy_params(req.params)
+    r = params.review_period_days
+    max_lead = (
+        params.lead_time_days + shock.lead_time_delta_days + (3 if shock.variable_delay else 0)
     )
-    full_pool = _residual_pool_from_panel(panel)
-    sub_pool = CumulativeResidualPool(
-        full_pool.resid_daily[idx : idx + 1] + full_pool.yhat_daily[idx : idx + 1],
-        full_pool.yhat_daily[idx : idx + 1],
-        store_ids=[str(panel.meta_df.iloc[idx]["store_id"])],
-        regimes=["Custom"],
+    if compare:
+        max_lead = max(params.lead_time_days, max_lead)
+    max_p = compute_protection_days(max_lead, r)
+    last_review = (req.horizon_days - 1) // r * r
+    # Day 0 is the first future demand. The EOD review at t needs points t+1 through t+P.
+    support = max(req.horizon_days, last_review + 1 + max_p)
+    fc = _forecast(panel, models_dir, req, support)
+    forecast = fc.preds[idx : idx + 1]
+    sn7 = _masked_active_weekday_tail(
+        panel.sales_wide[idx : idx + 1], panel.active_wide[idx : idx + 1], support
     )
-    h_mean, h_std = _hist_stats(panel)
-    row_fut = fc_res.preds[idx : idx + 1]
-    price_arr = np.array([float(panel.meta_df.iloc[idx]["origin_price"])], dtype=np.float64)
-
-    def _mc_sn7(_t: int, h: int) -> np.ndarray:
-        return _masked_active_weekday_tail(
-            panel.sales_wide[idx : idx + 1], panel.active_wide[idx : idx + 1], h
-        )
-
-    provs = {
-        "lgbm": lambda _t, h: row_fut[:, :h] if h <= row_fut.shape[1] else np.tile(row_fut[:, -min(7, row_fut.shape[1]) :], (1, int(np.ceil(h / min(7, row_fut.shape[1])))))[:, :h],
-        "seasonal_naive_7": _mc_sn7,
-        "snaive7": _mc_sn7,
-        "moving_average_28": lambda _t, h: np.repeat(np.array([[h_mean[idx]]]), h, axis=1),
-        "ma28": lambda _t, h: np.repeat(np.array([[h_mean[idx]]]), h, axis=1),
+    providers = {
+        "lgbm": lambda t, h: forecast[:, t + 1 : t + 1 + h],
+        "snaive7": lambda t, h: sn7[:, t + 1 : t + 1 + h],
+    }
+    pool = _sku_mc_pool(panel, idx)
+    residuals = _residual_disclosure(pool, max_p)
+    residuals["daily_donor_count"] = len(pool.daily_donors or [])
+    residuals["daily_history_basis"] = "observed_days_only"
+    residuals["limited_support_skus"] = int(pool.observed_counts[0] < 20)
+    residuals["note"] = (
+        "Daily deviations from the observed historical mean over the last 56 calendar days. "
+        "Missing days are excluded. With fewer than 20 observations, each path samples a "
+        "normalized donor from the same store or the wider catalog when available. "
+        "Constant histories or insufficient donor support can give zero variation."
+    )
+    own = panel.sales_wide[idx, panel.active_wide[idx]]
+    config = {
+        **req.model_dump(mode="json"),
+        "last_review_index": last_review,
+        "max_protection_days": max_p,
+        "required_forecast_days": support,
+        "forecast_metadata": fc.as_meta(),
+        "residual_sampling": residuals,
+        "review_forecast_offset_days": 1,
+        "assumptions_disclosure": _assumptions_note(has_price_col),
     }
 
-    scen = StressScenario(
-        name="custom_api_scenario",
-        description="Custom API scenario with configured multipliers and lead time.",
-        demand_multiplier=req.demand_multiplier,
-        lead_time_delta_days=req.lead_time_delta_days,
-        variable_delay_probs=((0, 0.5), (1, 0.25), (2, 0.15), (3, 0.10)) if req.variable_delay else None,
-        holding_cost_multiplier=req.holding_cost_multiplier,
-        shortage_penalty_multiplier=req.shortage_penalty_multiplier,
-        synthetic_stress=(req.demand_multiplier != 1.0 or req.lead_time_delta_days != 0 or req.variable_delay),
-    )
+    def run(scenario, metrics=None):
+        return run_mc_policy_comparison(
+            policies=policies,
+            yhat_daily=forecast[:, : req.horizon_days],
+            retail_prices=np.array([float(row.origin_price)]),
+            base_params=params,
+            hist_daily_mean=np.array([own.mean()]),
+            hist_daily_std=np.array([own.std(ddof=1) if len(own) > 1 else 0.0]),
+            pool=pool,
+            forecast_providers=providers,
+            n_paths=req.n_paths,
+            batch_size=req.batch_size,
+            seed=req.seed,
+            scenario=scenario,
+            initial_on_hand=np.array([req.current_inventory]),
+            record_fan_sku_idx=None if compare else 0,
+            reference_policy="ss_policy",
+            path_metrics=metrics,
+        )
 
-    mc = run_mc_policy_comparison(
-        policies=("seasonal_naive_7", "lgbm_forecast_driven", "ss_policy"),
-        yhat_daily=row_fut,
-        retail_prices=price_arr,
-        base_params=inv_params,
-        hist_daily_mean=np.array([h_mean[idx]]),
-        hist_daily_std=np.array([h_std[idx]]),
-        pool=sub_pool,
-        forecast_providers=provs,
-        n_paths=req.n_paths,
-        batch_size=min(50, req.n_paths),
-        seed=req.seed,
-        scenario=scen,
-        initial_on_hand=np.array([req.current_inventory]),
-        record_fan_sku_idx=0,
-        reference_policy="ss_policy",
-    )
+    common = {
+        "store_id": str(row.store_id),
+        "item_id": str(row.item_id),
+        "effective_config": config,
+    }
+    scenario = _scenario(shock, "stress" if compare else "custom_api_scenario")
+    if not compare:
+        return {
+            **common,
+            "dataset_scope": "custom_upload",
+            "selection_rule": selection_rule,
+            "model_used": fc.model_used,
+            "fallback_used": fc.fallback_used,
+            "forecast_metadata": fc.as_meta(),
+            "calculated_at": datetime.now(UTC).isoformat(),
+            "monte_carlo": run(scenario),
+            "residual_sampling": residuals,
+            "assumptions_disclosure": _assumptions_note(has_price_col),
+        }
+    baseline = _scenario(ScenarioStress(), "baseline")
+    base_paths, stress_paths = {}, {}
+    run(baseline, base_paths)
+    run(scenario, stress_paths)
     return {
-        "dataset_scope": "custom_upload",
-        "store_id": str(panel.meta_df.iloc[idx]["store_id"]),
-        "item_id": str(panel.meta_df.iloc[idx]["item_id"]),
-        "selection_rule": selection_rule,
-        "model_used": fc_res.model_used,
-        "fallback_used": fc_res.fallback_used,
-        "forecast_metadata": fc_res.as_meta(),
-        "calculated_at": datetime.now(UTC).isoformat(),
-        "monte_carlo": mc,
-        "effective_config": req.model_dump(mode="json"),
-        "assumptions_disclosure": _assumptions_note(has_price_col),
+        **common,
+        "seed": req.seed,
+        "n_paths": req.n_paths,
+        "horizon_days": req.horizon_days,
+        "crn_scheme": "path_indexed_v1",
+        "delta_direction": "stress_minus_baseline",
+        "paired": True,
+        "baseline_scenario": {**baseline.to_dict(), "variable_delay": False},
+        "stress_scenario": {**scenario.to_dict(), "variable_delay": shock.variable_delay},
+        "policies": {
+            p: {
+                "policy_id": p,
+                "forecast_model_used": p if p == "seasonal_naive_7" else fc.model_used,
+                **paired_policy_metrics(base_paths[p], stress_paths[p]),
+            }
+            for p in policies
+        },
     }
 
 
 def run_custom_optimization(
     parquet_path: Path,
-    models_dir: Path,
+    models_dir: Path | ArtifactBundle | None,
     req: CustomOptimizeRequest,
     has_price_col: bool,
 ) -> dict[str, Any]:
     panel = load_custom_panel(parquet_path, default_price=req.params.default_retail_price)
-    all_ranked = _rank_indices_by_volume(panel, np.arange(len(panel.meta_df)))
+    all_ranked = _rank_volume(panel.meta_df, SKU_KEYS)["series_idx"].to_numpy()
     n_use = min(len(all_ranked), req.max_skus)
     sel_idx = all_ranked[:n_use]
     inv_params = _to_policy_params(req.params)
     p_days = compute_protection_days(inv_params.lead_time_days, inv_params.review_period_days)
-    fc_res = load_forecast_with_metadata(
-        panel,
-        models_dir,
-        req.model_name,
-        horizon_days=max(p_days, 14),
-        strict_model=req.strict_model,
-        strict_horizon=req.strict_horizon,
-    )
-    pool = _residual_pool_from_panel(panel)
+    fc_res = _forecast(panel, models_dir, req, p_days)
     h_mean, _ = _hist_stats(panel)
 
     sub_meta = panel.meta_df.iloc[sel_idx].reset_index(drop=True)
     sub_prices = sub_meta["origin_price"].to_numpy(dtype=np.float64)
     sub_cats = sub_meta["category"].astype(str).tolist()
     opening = np.round(h_mean[sel_idx] * req.initial_days_of_supply)
-    yhat_cum_all = np.sum(fc_res.preds[:, :p_days], axis=1)
-    samples = pool.sample_protection_demand(yhat_cum_all, p_days, n_paths=150, seed=42)[sel_idx]
+    samples, residual_sampling = _protection_samples(panel, fc_res.preds, sel_idx, p_days, 150)
 
     grid = build_candidate_grid(
         demand_samples=samples,
@@ -694,7 +851,7 @@ def run_custom_optimization(
     # Phase 7G CRITICAL FIX: read exact `selected_q` / `selected_k` from `raw_results`, NEVER `methods`!
     raw_milp = cmp_res.get("raw_results", {}).get("milp_highs", {})
     milp_sol = cmp_res["methods"].get("milp_highs", {})
-    raw_status = str(milp_sol.get("status", "infeasible"))
+    raw_status = str(milp_sol.get("status", "solver_error"))
     milp_is_feasible = bool(milp_sol.get("is_feasible"))
     raw_q = raw_milp.get("selected_q")
     raw_k = raw_milp.get("selected_k")
@@ -729,31 +886,35 @@ def run_custom_optimization(
         recs = []
         for i in range(n_use):
             q_alloc = chosen_q_list[i]
-            max_cand_q = float(max(grid.quantities[i])) if len(grid.quantities[i]) > 0 else q_alloc
             exp_d = float(grid.expected_demands[i])
-            req_gap = max(0.0, exp_d - float(opening[i]))
-            deferred_qty = max(0.0, req_gap - q_alloc)
-            reason = (
-                "Adequate opening stock"
-                if req_gap <= 1e-6 and q_alloc <= 1e-6
-                else "Deferred (budget / constraint trade-off)"
-                if q_alloc <= 1e-6 and req_gap > 1e-6
-                else "Allocated at max grid candidate"
-                if q_alloc >= max_cand_q - 1e-6
-                else "Optimal marginal-cost allocation"
+            status, target = allocation_status(grid, i, q_alloc)
+            deferred_qty = max(0.0, target - q_alloc)
+            reason = {
+                "partial": "Below the least-cost standalone SKU quantity",
+                "funded": "Meets or exceeds the least-cost standalone SKU quantity",
+                "deferred": "No positive order fits MOQ, pack and capacity"
+                if i in grid.zero_only_blocked_by_moq_cap
+                else "Positive standalone quantity left unfunded",
+                "no_order_needed": "Adequate opening stock"
+                if i in grid.zero_only_adequate_stock
+                else "Zero is the least-cost standalone SKU quantity",
+            }[status]
+            recs.append(
+                {
+                    "store_id": str(sub_meta.iloc[i]["store_id"]),
+                    "item_id": str(sub_meta.iloc[i]["item_id"]),
+                    "category": sub_cats[i],
+                    "opening_inventory": float(opening[i]),
+                    "expected_demand_p": round(exp_d, 2),
+                    "unit_cost": round(float(unit_costs[i]), 4),
+                    "order_qty": q_alloc,
+                    "deferred_qty": round(deferred_qty, 2),
+                    "estimated_spend": round(q_alloc * float(unit_costs[i]), 2),
+                    "allocation_reason": reason,
+                    "allocation_status": status,
+                    "standalone_order_qty": target,
+                }
             )
-            recs.append({
-                "store_id": str(sub_meta.iloc[i]["store_id"]),
-                "item_id": str(sub_meta.iloc[i]["item_id"]),
-                "category": sub_cats[i],
-                "opening_inventory": float(opening[i]),
-                "expected_demand_p": round(exp_d, 2),
-                "unit_cost": round(float(unit_costs[i]), 4),
-                "order_qty": q_alloc,
-                "deferred_qty": round(deferred_qty, 2),
-                "estimated_spend": round(q_alloc * float(unit_costs[i]), 2),
-                "allocation_reason": reason,
-            })
         actionable_export_allowed = True
     else:
         is_zero_order_plan = False
@@ -763,8 +924,12 @@ def run_custom_optimization(
             feasibility_status = "grid_limited_infeasible"
         elif "timeout" in raw_status or "time_limit" in raw_status:
             feasibility_status = "timeout_no_incumbent"
-        else:
+        elif raw_status == "infeasible":
             feasibility_status = "infeasible"
+        elif raw_status == "invalid_incumbent" or raw_status.endswith("_constraint_violated"):
+            feasibility_status = "verification_failed"
+        else:
+            feasibility_status = "solver_error"
         # NEVER emit fake zero-quantity actionable recommendations when infeasible!
         recs = []
         actionable_export_allowed = False
@@ -787,12 +952,10 @@ def run_custom_optimization(
         "zero_procurement_explanation": cmp_clean.get("zero_procurement_explanation"),
     }
     if not solution_available and isinstance(inf_diag, dict):
-        diagnostics["infeasibility_class"] = inf_diag.get("infeasibility_class")
-        diagnostics["max_attainable_fill_rate_within_limits"] = inf_diag.get("max_attainable_fill_rate_within_limits")
-        diagnostics["min_required_budget_for_requested_fill"] = inf_diag.get("min_required_budget_for_requested_fill")
-        diagnostics["existing_stock_on_hand_plus_order"] = inf_diag.get("existing_stock_on_hand_plus_order")
-        diagnostics["capacity_excess_units"] = inf_diag.get("capacity_excess_units")
-        diagnostics["moq_case_pack_notes"] = inf_diag.get("moq_case_pack_notes")
+        diagnostics.update(inf_diag)
+    if not solution_available:
+        diagnostics["zero_procurement_explanation"] = None
+        cmp_clean["zero_procurement_explanation"] = None
 
     return {
         "dataset_scope": "custom_upload",
@@ -802,6 +965,7 @@ def run_custom_optimization(
         "forecast_metadata": fc_res.as_meta(),
         "protection_days": p_days,
         "solution_available": solution_available,
+        "residual_sampling": residual_sampling,
         "feasibility_status": feasibility_status,
         "is_zero_order_plan": is_zero_order_plan,
         "actionable_export_allowed": actionable_export_allowed,

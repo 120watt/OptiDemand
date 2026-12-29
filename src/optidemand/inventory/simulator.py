@@ -432,8 +432,8 @@ def simulate_panel_vectorized(
             tot_goodwill_lost_cost += float(np.sum(gw_c))
             tot_on_hand_sum += float(np.sum(on_hand))
             tot_position_sum += float(np.sum(inv_pos_post))
-            so_mask = short_t > 1e-9
-            pos_d_mask = d_t > 1e-9
+            so_mask = short_t > 0.0
+            pos_d_mask = d_t > 0.0
             tot_stockout_sku_days += int(np.sum(so_mask))
             tot_pos_demand_sku_days += int(np.sum(pos_d_mask))
             tot_stockout_on_pos_demand_days += int(np.sum(so_mask & pos_d_mask))
@@ -576,15 +576,15 @@ def simulate_panel_vectorized(
         "total_days": t_len,
         "warm_up_days": eval_start,
         "eval_days": eval_days,
-        "total_demand": round(tot_demand, 2),
-        "fulfilled_immediate": round(tot_fulfilled_imm, 2),
-        "fulfilled_backorder": round(tot_fulfilled_bo, 2),
-        "fulfilled_opening_backlog": round(tot_fulfilled_open_bo, 2),
-        "fulfilled_eval_backlog": round(tot_fulfilled_eval_bo, 2),
-        "lost_sales": round(tot_lost, 2),
-        "new_backorders": round(tot_new_bo, 2),
-        "ending_backorder": round(float(np.sum(backorder)), 2),
-        "units_short": round(tot_lost if params.mode == "lost_sales" else tot_new_bo, 2),
+        "total_demand": tot_demand,
+        "fulfilled_immediate": tot_fulfilled_imm,
+        "fulfilled_backorder": tot_fulfilled_bo,
+        "fulfilled_opening_backlog": tot_fulfilled_open_bo,
+        "fulfilled_eval_backlog": tot_fulfilled_eval_bo,
+        "lost_sales": tot_lost,
+        "new_backorders": tot_new_bo,
+        "ending_backorder": float(np.sum(backorder)),
+        "units_short": tot_lost if params.mode == "lost_sales" else tot_new_bo,
         "fill_rate": _safe_div(tot_fulfilled_imm, tot_demand),
         "eventual_fill_rate": _safe_div(tot_fulfilled_imm + tot_fulfilled_eval_bo, tot_demand),
         "cycle_service_level": csl_all,
@@ -597,37 +597,37 @@ def simulate_panel_vectorized(
         "stockout_rate_on_pos_demand_days": _safe_div(
             tot_stockout_on_pos_demand_days, tot_pos_demand_sku_days
         ),
-        "avg_on_hand_inventory": round(avg_on_hand, 2),
-        "avg_inventory_position": round(avg_pos, 2),
+        "avg_on_hand_inventory": avg_on_hand,
+        "avg_inventory_position": avg_pos,
         "days_of_inventory": _safe_div(avg_on_hand, avg_daily_demand),
         "inventory_turnover_annualized": _safe_div(annualized_fulfilled, avg_on_hand),
         "order_count": int(tot_order_count),
         "order_frequency_per_sku_day": _safe_div(tot_order_count, total_sku_days),
-        "total_order_qty": round(tot_order_qty, 2),
+        "total_order_qty": tot_order_qty,
         "avg_order_size": _safe_div(tot_order_qty, tot_order_count),
-        "holding_cost": round(tot_holding_cost, 2),
-        "ordering_cost": round(tot_ordering_cost, 2),
-        "stockout_cost": round(tot_shortage_cost, 2),
-        "backorder_cost": round(total_bo_cost, 2),
-        "backorder_event_cost": round(tot_backorder_event_cost, 2),
-        "backorder_daily_cost": round(tot_backorder_daily_cost, 2),
-        "terminal_backlog_liability": round(term_bo_liability, 2),
+        "holding_cost": tot_holding_cost,
+        "ordering_cost": tot_ordering_cost,
+        "stockout_cost": tot_shortage_cost,
+        "backorder_cost": total_bo_cost,
+        "backorder_event_cost": tot_backorder_event_cost,
+        "backorder_daily_cost": tot_backorder_daily_cost,
+        "terminal_backlog_liability": term_bo_liability,
         # PRIMARY policy ranking metric (lower is better; NO double-counting with COGS!)
-        "total_relevant_cost": round(total_relevant_cost, 2),
+        "total_relevant_cost": total_relevant_cost,
         # Separate profit-and-loss and cash accounting diagnostics (DO NOT mix COGS + lost margin!)
-        "simulated_revenue": round(tot_revenue, 2),
-        "cogs_fulfilled_diagnostic": round(tot_cogs_fulfilled, 2),
-        "simulated_gross_profit": round(simulated_gross_profit, 2),
-        "simulated_net_operating_profit": round(simulated_net_operating_profit, 2),
-        "procurement_expenditure_ordered_diagnostic": round(tot_procurement_ordered, 2),
-        "procurement_expenditure_received_diagnostic": round(tot_procurement_received, 2),
-        "opening_inventory_value": round(open_oh_val, 2),
-        "opening_pipeline_value": round(open_oo_val, 2),
-        "terminal_inventory_value": round(term_oh_val, 2),
-        "terminal_pipeline_value": round(term_oo_val, 2),
-        "net_inventory_cost_consumed_diagnostic": round(net_inventory_cost_consumed, 2),
-        "ending_on_hand_units": round(float(np.sum(on_hand)), 2),
-        "ending_on_order_units": round(float(np.sum(on_order)), 2),
+        "simulated_revenue": tot_revenue,
+        "cogs_fulfilled_diagnostic": tot_cogs_fulfilled,
+        "simulated_gross_profit": simulated_gross_profit,
+        "simulated_net_operating_profit": simulated_net_operating_profit,
+        "procurement_expenditure_ordered_diagnostic": tot_procurement_ordered,
+        "procurement_expenditure_received_diagnostic": tot_procurement_received,
+        "opening_inventory_value": open_oh_val,
+        "opening_pipeline_value": open_oo_val,
+        "terminal_inventory_value": term_oh_val,
+        "terminal_pipeline_value": term_oo_val,
+        "net_inventory_cost_consumed_diagnostic": net_inventory_cost_consumed,
+        "ending_on_hand_units": float(np.sum(on_hand)),
+        "ending_on_order_units": float(np.sum(on_order)),
         "products_with_stockout": int(np.sum(sku_stockout_days > 0)),
     }
 

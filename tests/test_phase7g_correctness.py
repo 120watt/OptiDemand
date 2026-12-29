@@ -79,8 +79,8 @@ def _build_synthetic_retail_csv(path: Path) -> Path:
                 "units_sold": 0, "unit_price": 5.0, "promo_flag": 0, "holiday_flag": 0,
                 "category": "CLEARANCE", "region": region, "supplier_note": "zero",
             })
-            # Short-history series (only last 10 days)
-            if dt_i >= 80:
+            # Short-history SKU must cover all 21 evaluation days for strict simulation.
+            if dt_i >= 69:
                 rows.append({
                     "date": dt.date().isoformat(), "store_id": store, "item_id": "SKU_SHORT",
                     "units_sold": 2, "unit_price": 9.0, "promo_flag": 0, "holiday_flag": 0,

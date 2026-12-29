@@ -31,10 +31,11 @@ import heapq
 import itertools
 import time
 from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
 import numpy as np
-from scipy.optimize import LinearConstraint, milp
+from scipy.optimize import LinearConstraint, OptimizeResult, milp
 from scipy.sparse import csc_matrix
 
 from optidemand.inventory.config import InventoryPolicyParams, derive_sku_costs
@@ -136,6 +137,14 @@ def build_candidate_grid(
         q_max_d = float(np.max(d_i)) if exp_d[i] > 0.0 else 0.0
         target_stock = max(q_sl, np.ceil(exp_d[i]), q_max_d if q_sl == 0.0 and exp_d[i] > 0.0 else 0.0)
         q_target_hi = max(target_stock - float(ip[i]), 0.0)
+        # Retain the central grid, reserving one candidate for complete demand coverage.
+        endpoint = np.ceil(max(q_max_d - float(ip[i]), 0.0) / pack) * pack
+        if endpoint > 0:
+            endpoint = max(endpoint, np.ceil(moq / pack) * pack)
+            if np.isfinite(room):
+                endpoint = min(endpoint, np.floor(room / pack + 1e-12) * pack)
+            if endpoint < moq:
+                endpoint = 0.0
 
         if np.isfinite(room):
             max_feas_q = np.floor(room / pack + 1e-12) * pack
@@ -161,8 +170,14 @@ def build_candidate_grid(
                             cands.append(float(qv))
             else:
                 zero_only_blocked.append(i)
-        else:
+        elif q_max_d <= ip[i]:
             zero_only_adequate.append(i)
+        elif not endpoint:
+            zero_only_blocked.append(i)
+        if endpoint > max(cands):
+            if len(cands) == max_candidates_per_sku:
+                cands.pop(-2 if len(cands) > 3 else -1)
+            cands.append(float(endpoint))
         q_arr = np.asarray(sorted(set(cands)), dtype=np.float64)
 
         pos_arr = ip[i] + q_arr
@@ -299,6 +314,16 @@ def _check_user_constraints(
     }
 
 
+def allocation_status(grid: CandidateGrid, i: int, quantity: float) -> tuple[str, float]:
+    """Compare to the least-cost SKU candidate without portfolio constraints."""
+    target = float(grid.quantities[i][int(np.argmin(grid.expected_costs[i]))])
+    if quantity > 0:
+        return ("partial" if quantity < target else "funded"), target
+    if target > 0 or i in grid.zero_only_blocked_by_moq_cap:
+        return "deferred", target
+    return "no_order_needed", target
+
+
 def _evaluate_selection(
     grid: CandidateGrid,
     selected_k: list[int],
@@ -321,7 +346,7 @@ def _evaluate_selection(
     chosen_q = chk["chosen_q"]
     violations = list(extra_violations or []) + list(chk["violations"])
     is_feasible = len(violations) == 0
-    deferred = int(np.sum(chosen_q == 0.0))
+    statuses = [allocation_status(grid, i, qty)[0] for i, qty in enumerate(chosen_q)]
 
     if is_reference_only:
         final_status = status
@@ -366,13 +391,15 @@ def _evaluate_selection(
         "expected_backlog_remaining": round(chk["chosen_bo_rem"], 2),
         "expected_fill_rate": round(chk["exp_fill_raw"], 5) if chk["exp_fill_raw"] is not None else None,
         "total_order_qty": round(float(np.sum(chosen_q)), 2),
-        "skus_ordered_count": int(grid.n_skus - deferred),
-        "skus_deferred_count": deferred,
+        "skus_ordered_count": int(np.count_nonzero(chosen_q)),
+        **{f"skus_{status}_count": statuses.count(status)
+           for status in ("funded", "partial", "deferred", "no_order_needed")},
         "cost_diff_vs_best_feasible": None,
         "cost_diff_pct_vs_best_feasible": None,
         "cost_diff_vs_milp": None,
         "cost_diff_pct_vs_milp": None,
         "is_tied_with_best_feasible": False,
+        "is_near_best_feasible": False,
         "selected_k": selected_k,
         "selected_q": chosen_q,
     }
@@ -504,6 +531,13 @@ def _format_gap(raw_gap: float | None) -> float | None:
     return float(f"{float(raw_gap):.10g}")
 
 
+def _run_milp(**kwargs) -> OptimizeResult:
+    try:
+        return milp(**kwargs)
+    except (RuntimeError, ValueError, ArithmeticError) as exc:
+        return OptimizeResult(status=4, x=None, message=f"Solver error: {exc}")
+
+
 def _certify_diag_status(res_status: int, raw_gap: float | None) -> tuple[str, bool]:
     is_exact = bool(res_status == 0 and raw_gap is not None and np.isfinite(raw_gap) and raw_gap <= 1e-9)
     if is_exact:
@@ -524,6 +558,7 @@ def diagnose_infeasibility(
     category_budgets: dict[str, float] | None = None,
     min_portfolio_fill_rate: float | None = None,
     time_limit_sec: float = 10.0,
+    *, proven_infeasible: bool = False,
 ) -> dict[str, Any]:
     """Compute actionable infeasibility diagnostics (proven vs grid-limited vs timeout)."""
     tot_d = float(np.sum(grid.expected_demands))
@@ -561,7 +596,7 @@ def diagnose_infeasibility(
             grid, budget=budget, total_capacity=total_capacity, category_budgets=category_budgets, min_portfolio_fill_rate=None
         )
         c_sh = np.concatenate(grid.expected_shortages)
-        r_mf = milp(
+        r_mf = _run_milp(
             c=c_sh, integrality=np.ones(n_vars, dtype=np.int8), bounds=(np.zeros(n_vars), np.ones(n_vars)),
             constraints=LinearConstraint(A, lb, ub), options={"time_limit": time_limit_sec, "mip_rel_gap": 0.0},
         )
@@ -574,13 +609,13 @@ def diagnose_infeasibility(
         mf_dual = getattr(r_mf, "mip_dual_bound", None)
         if mf_dual is not None and np.isfinite(mf_dual):
             max_fill_dual_bound_raw = float(mf_dual)
-            max_fill_best_bound = round(max(0.0, min(1.0, 1.0 - max_fill_dual_bound_raw / tot_d)), 5)
-        if r_mf.x is not None:
+            max_fill_best_bound = max(0.0, min(1.0, 1.0 - max_fill_dual_bound_raw / tot_d))
+        if r_mf.status in (0, 1) and r_mf.x is not None:
             ok, sk, _ = _validate_milp_incumbent(np.asarray(r_mf.x, dtype=np.float64), offsets, grid)
             if ok and sk is not None:
                 chk = _check_user_constraints(grid, sk, budget=budget, total_capacity=total_capacity, category_budgets=category_budgets, min_portfolio_fill_rate=None)
                 if not chk["violations"]:
-                    max_fill_within_limits = round(max(0.0, min(1.0, 1.0 - chk["chosen_short"] / tot_d)), 5)
+                    max_fill_within_limits = max(0.0, min(1.0, 1.0 - chk["chosen_short"] / tot_d))
                     max_fill_status = st_lbl
                     max_fill_certified = exact_flag
                 else:
@@ -590,11 +625,12 @@ def diagnose_infeasibility(
                 max_fill_status = "invalid_incumbent"
                 max_fill_certified = False
         else:
-            max_fill_status = st_lbl if max_fill_solver_status in (1, 2) else "missing_incumbent"
+            max_fill_status = st_lbl if max_fill_solver_status != 0 else "missing_incumbent"
             max_fill_certified = False
 
     # Auxiliary MILP 2: Minimum required budget for requested fill rate (subject to capacity + categories)
     min_budget_for_fill: float | None = None
+    min_budget_exact: float | None = None
     min_budget_status: str | None = None
     min_budget_solver_status: int | None = None
     min_budget_gap: float | None = None
@@ -607,7 +643,7 @@ def diagnose_infeasibility(
             grid, budget=None, total_capacity=total_capacity, category_budgets=category_budgets, min_portfolio_fill_rate=min_portfolio_fill_rate
         )
         c_sp = np.concatenate(grid.spends)
-        r_mb = milp(
+        r_mb = _run_milp(
             c=c_sp, integrality=np.ones(n_vars, dtype=np.int8), bounds=(np.zeros(n_vars), np.ones(n_vars)),
             constraints=LinearConstraint(A, lb, ub), options={"time_limit": time_limit_sec, "mip_rel_gap": 0.0},
         )
@@ -620,13 +656,14 @@ def diagnose_infeasibility(
         mb_dual = getattr(r_mb, "mip_dual_bound", None)
         if mb_dual is not None and np.isfinite(mb_dual):
             min_budget_dual_bound_raw = float(mb_dual)
-            min_budget_best_bound = round(max(0.0, min_budget_dual_bound_raw), 2)
-        if r_mb.x is not None:
+            min_budget_best_bound = max(0.0, min_budget_dual_bound_raw)
+        if r_mb.status in (0, 1) and r_mb.x is not None:
             ok, sk, _ = _validate_milp_incumbent(np.asarray(r_mb.x, dtype=np.float64), offsets, grid)
             if ok and sk is not None:
                 chk = _check_user_constraints(grid, sk, budget=None, total_capacity=total_capacity, category_budgets=category_budgets, min_portfolio_fill_rate=min_portfolio_fill_rate)
                 if not chk["violations"]:
-                    min_budget_for_fill = round(chk["chosen_spend"], 2)
+                    min_budget_exact = float(chk["chosen_spend"])
+                    min_budget_for_fill = float(Decimal(str(min_budget_exact)).quantize(Decimal("0.01"), rounding=ROUND_CEILING))
                     min_budget_status = st_lbl
                     min_budget_certified = exact_flag
                 else:
@@ -636,7 +673,7 @@ def diagnose_infeasibility(
                 min_budget_status = "invalid_incumbent"
                 min_budget_certified = False
         else:
-            min_budget_status = st_lbl if min_budget_solver_status in (1, 2) else "missing_incumbent"
+            min_budget_status = st_lbl if min_budget_solver_status != 0 else "missing_incumbent"
             min_budget_certified = False
 
     if budget < 0.0 or not np.isfinite(budget):
@@ -647,8 +684,10 @@ def diagnose_infeasibility(
         inf_class = "existing_stock_exceeds_capacity"
     elif sku_cap_conflict_count > 0:
         inf_class = "existing_sku_stock_exceeds_capacity"
-    else:
+    elif proven_infeasible or (min_budget_certified and min_budget_exact > budget + 1e-9):
         inf_class = "proven_infeasible_on_grid"
+    else:
+        inf_class = "unconfirmed"
 
     moq_notes: list[str] = []
     if zero_only_blocked > 0:
@@ -678,6 +717,7 @@ def diagnose_infeasibility(
         "max_attainable_fill_dual_bound_raw": max_fill_dual_bound_raw,
         "requested_min_fill_rate": min_portfolio_fill_rate,
         "min_required_budget_for_requested_fill": min_budget_for_fill,
+        "min_required_budget_for_requested_fill_exact": min_budget_exact,
         "min_required_budget_status": min_budget_status,
         "min_required_budget_solver_status": min_budget_solver_status,
         "min_required_budget_mip_gap": min_budget_gap,
@@ -804,7 +844,7 @@ def solve_milp_highs(
         min_portfolio_fill_rate=min_portfolio_fill_rate,
     )
     c_obj = np.concatenate(grid.expected_costs)
-    res = milp(
+    res = _run_milp(
         c=c_obj,
         integrality=np.ones(n_vars, dtype=np.int8),
         bounds=(np.zeros(n_vars), np.ones(n_vars)),
@@ -815,17 +855,22 @@ def solve_milp_highs(
     status_map = {0: "optimal", 1: "time_limit", 2: "infeasible", 3: "unbounded", 4: "error"}
     raw_st = status_map.get(int(res.status), f"status_{res.status}")
 
-    if res.x is None:
+    if res.status not in (0, 1) or res.x is None:
         diag = None
         if compute_diagnostics and res.status == 2:
-            diag = diagnose_infeasibility(grid, budget, total_capacity, category_budgets, min_portfolio_fill_rate)
+            diag = diagnose_infeasibility(
+                grid, budget, total_capacity, category_budgets, min_portfolio_fill_rate, proven_infeasible=True,
+            )
+        elif res.status not in (1, 2):
+            raw_st = "solver_error"
+            diag = {"infeasibility_class":"solver_error_unknown", "solver_status_code":int(res.status)}
         elif res.status == 1:
             diag = {"infeasibility_class": "solver_timeout_unknown", "candidate_grid_note": "HiGHS timed out before finding a feasible incumbent."}
         return {
             "method": "milp_highs",
             "display_name": METHOD_DISPLAY_NAMES["milp_highs"],
             "status": "time_limit_no_solution" if res.status == 1 else ("infeasible" if res.status == 2 else raw_st),
-            "reason": str(res.message),
+            "reason": str(getattr(res, "message", raw_st)),
             "is_feasible": False,
             "user_constraints_satisfied": False,
             "is_reference_only": False,
@@ -1154,10 +1199,15 @@ def compute_budget_tradeoff_curve(
     category_budgets: dict[str, float] | None = None,
     min_portfolio_fill_rate: float | None = None,
     fractions: tuple[float, ...] = (0.0, 0.15, 0.30, 0.50, 0.70, 0.85, 1.0),
+    time_limit_sec: float = 5.0,
 ) -> list[dict[str, Any]]:
     """Evaluate same-grid MILP across exact budget fractions to visualize the cost/service frontier."""
     curve: list[dict[str, Any]] = []
+    deadline = time.perf_counter() + time_limit_sec
     for frac in fractions:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            break
         b_exact = 0.0 if frac == 0.0 else max(0.0, float(unc_spend) * float(frac))
         r = solve_milp_highs(
             grid,
@@ -1165,7 +1215,7 @@ def compute_budget_tradeoff_curve(
             total_capacity=total_capacity,
             category_budgets=category_budgets,
             min_portfolio_fill_rate=min_portfolio_fill_rate,
-            time_limit_sec=5.0,
+            time_limit_sec=remaining,
             mip_rel_gap=0.0,
             compute_diagnostics=False,
         )
@@ -1234,7 +1284,7 @@ def compare_allocation_methods(
         [
             k
             for k, c in constrained_feas
-            if abs(c - best_feas_cost) <= max(0.01, 1e-4 * max(best_feas_cost, 1.0))
+            if c == best_feas_cost
         ]
         if best_feas_cost is not None
         else []
@@ -1251,13 +1301,14 @@ def compare_allocation_methods(
         ce = float(v["expected_relevant_cost_exact"])
         if best_feas_cost is not None:
             db = ce - best_feas_cost
-            v["cost_diff_vs_best_feasible"] = round(db, 2)
-            v["cost_diff_pct_vs_best_feasible"] = round(db / best_feas_cost * 100.0, 2) if best_feas_cost > 0 else 0.0
+            v["is_near_best_feasible"] = 0 < db <= 0.01 + 1e-9
+            v["cost_diff_vs_best_feasible"] = db
+            v["cost_diff_pct_vs_best_feasible"] = round(db / best_feas_cost * 100.0, 2) if best_feas_cost > 0 else None
             v["is_tied_with_best_feasible"] = k in best_feas_methods and len(best_feas_methods) > 1
         if milp_cost is not None:
             dm = ce - float(milp_cost)
-            v["cost_diff_vs_milp"] = round(dm, 2)
-            v["cost_diff_pct_vs_milp"] = round(dm / float(milp_cost) * 100.0, 2) if milp_cost > 0 else 0.0
+            v["cost_diff_vs_milp"] = dm
+            v["cost_diff_pct_vs_milp"] = round(dm / float(milp_cost) * 100.0, 2) if milp_cost > 0 else None
 
     def _strip(d: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -1267,17 +1318,21 @@ def compare_allocation_methods(
         }
 
     zero_budget_note = None
-    if budget == 0.0 and min_portfolio_fill_rate is None:
+    if (budget == 0.0 and min_portfolio_fill_rate is None and milp_res.get("is_feasible")
+            and milp_res.get("user_constraints_satisfied") and not np.any(milp_res["selected_q"])):
         zero_budget_note = (
             "Zero procurement ($0 budget) is mathematically feasible when no minimum fill-rate floor is imposed: "
             "all SKUs select q = 0, existing on-hand and in-transit inventory fulfill partial demand, and unmet units "
             "are priced as expected shortage penalties inside relevant cost."
         )
 
+    frontier_limit = min(5.0, time_limit_sec)
+    frontier_start = time.perf_counter()
     tradeoff_curve = (
         compute_budget_tradeoff_curve(
             grid,
             unc_spend=float(unc["budget_utilized_exact"]),
+            time_limit_sec=frontier_limit,
             total_capacity=total_capacity,
             category_budgets=category_budgets,
             min_portfolio_fill_rate=min_portfolio_fill_rate,
@@ -1296,6 +1351,10 @@ def compare_allocation_methods(
         "zero_procurement_explanation": zero_budget_note,
         "infeasibility_diagnostics": milp_res.get("infeasibility_diagnostics"),
         "budget_tradeoff_curve": tradeoff_curve,
+        "frontier_time_limit_sec": frontier_limit if include_tradeoff_curve else None,
+        "frontier_elapsed_sec": time.perf_counter() - frontier_start if include_tradeoff_curve else None,
+        "frontier_truncated": tradeoff_curve is not None and len(tradeoff_curve) < 7,
+        "near_tie_tolerance": 0.01,
         "methods": {k: _strip(v) for k, v in all_raw.items()},
         "raw_results": all_raw,
     }

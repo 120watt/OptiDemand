@@ -740,7 +740,8 @@ def test_review017_body_limit_date_alignment_and_fenced_models(tmp_path: Path):
                 job_type="full_workflow",
                 dataset_id=ds_id,
                 dataset_version=1,
-                payload={"horizon_days": 14, "validation_days": 14, "num_boost_round": 20, "budget": 400.0},
+                # Direct support through the last MC review (day 7 EOD plus 13 future days).
+                payload={"horizon_days": 21, "validation_days": 14, "num_boost_round": 20, "budget": 400.0},
             )
             claimed1 = jrepo.claim_next_queued_job(lease_sec=60)
             assert claimed1 is not None

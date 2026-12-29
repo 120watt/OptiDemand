@@ -96,6 +96,8 @@ class CumulativeResidualPool:
         centered: bool = False,
         min_own_blocks: int = 20,
         pool_subsample_seed: int = 0,
+        observed_counts: np.ndarray | None = None,
+        daily_donors: list[np.ndarray] | None = None,
     ) -> None:
         y = np.asarray(y_oof, dtype=np.float64)
         yh = np.asarray(yhat_oof, dtype=np.float64)
@@ -104,6 +106,11 @@ class CumulativeResidualPool:
         if np.any(~np.isfinite(y)) or np.any(~np.isfinite(yh)):
             raise ValueError("y_oof and yhat_oof must be finite.")
         self.n_skus, self.t_oof = y.shape
+        self.observed_counts = (np.full(self.n_skus, self.t_oof) if observed_counts is None
+                                else np.asarray(observed_counts))
+        # Exclude missing and single-observation proxy histories from donor pools.
+        self.donor_mask = np.ones(self.n_skus, dtype=bool) if observed_counts is None else self.observed_counts >= 2
+        self.daily_donors = daily_donors
         self.centered = bool(centered)
         self.min_own_blocks = int(min_own_blocks)
         self.pool_subsample_seed = int(pool_subsample_seed)
@@ -138,8 +145,8 @@ class CumulativeResidualPool:
         if p in self._cache:
             return self._cache[p]
 
-        # Contiguous P-day residual sums; circular wrap when T_oof < P
-        if self.t_oof >= p:
+        # Fall back to resampling observed days when a whole-history sum would be constant.
+        if self.t_oof > p:
             cs_r = np.concatenate(
                 [np.zeros((self.n_skus, 1), dtype=np.float64), np.cumsum(self.resid_daily, axis=1)],
                 axis=1,
@@ -151,13 +158,15 @@ class CumulativeResidualPool:
             cum_r = cs_r[:, p:] - cs_r[:, :-p]
             cum_h = cs_h[:, p:] - cs_h[:, :-p]
         else:
-            reps = int(np.ceil(p / self.t_oof)) + 1
-            r_ext = np.tile(self.resid_daily, (1, reps))
-            h_ext = np.tile(self.yhat_daily, (1, reps))
-            cs_r = np.concatenate([np.zeros((self.n_skus, 1)), np.cumsum(r_ext, axis=1)], axis=1)
-            cs_h = np.concatenate([np.zeros((self.n_skus, 1)), np.cumsum(h_ext, axis=1)], axis=1)
-            cum_r = cs_r[:, p : p + self.t_oof] - cs_r[:, : self.t_oof]
-            cum_h = cs_h[:, p : p + self.t_oof] - cs_h[:, : self.t_oof]
+            # Independent resamples prevent exact multiples of history cancelling all variation.
+            rng = np.random.default_rng([self.pool_subsample_seed, p])
+            draws = max(self.t_oof, min(256, 2_000_000 // self.n_skus))
+            cum_r = np.zeros((self.n_skus, draws))
+            cum_h = np.zeros_like(cum_r)
+            for _ in range(p):
+                columns = rng.integers(self.t_oof, size=draws)
+                cum_r += self.resid_daily[:, columns]
+                cum_h += self.yhat_daily[:, columns]
 
         n_blocks = cum_r.shape[1]
         scale_r = np.sqrt(np.maximum(cum_h, 0.25))
@@ -169,20 +178,21 @@ class CumulativeResidualPool:
         regime_pools: dict[str, np.ndarray] = {}
         regime_donors: dict[str, np.ndarray] = {}
 
-        for s in sorted(set(str(x) for x in self.store_ids)):
-            for r in sorted(set(str(x) for x in self.regimes)):
-                m = (self.store_ids == s) & (self.regimes == r)
-                if np.any(m):
-                    rows_2d = norm_r[m]
-                    group_donors[(s, r)] = rows_2d
-                    group_pools[(s, r)] = self._uniform_subsample_1d(rows_2d.ravel(), rng)
+        grouped: dict[tuple[str, str], list[int]] = {}
+        for i, (sid, regime) in enumerate(zip(self.store_ids, self.regimes, strict=True)):
+            if self.donor_mask[i]:
+                grouped.setdefault((str(sid), str(regime)), []).append(i)
+        for key, indices in grouped.items():
+            rows_2d = norm_r[indices]
+            group_donors[key] = rows_2d
+            group_pools[key] = self._uniform_subsample_1d(rows_2d.ravel(), rng)
         for r in sorted(set(str(x) for x in self.regimes)):
-            m = self.regimes == r
+            m = (self.regimes == r) & self.donor_mask
             if np.any(m):
                 rows_2d = norm_r[m]
                 regime_donors[r] = rows_2d
                 regime_pools[r] = self._uniform_subsample_1d(rows_2d.ravel(), rng)
-        global_pool = self._uniform_subsample_1d(norm_r.ravel(), rng)
+        global_pool = self._uniform_subsample_1d(norm_r[self.donor_mask].ravel(), rng) if self.donor_mask.any() else np.zeros(1)
 
         entry = {
             "cum_r": cum_r,
@@ -220,13 +230,13 @@ class CumulativeResidualPool:
         Does NOT clip residuals to >= 0; callers clip final demand `max(yhat + q_resid, 0)`.
         """
         data = self._build_for_protection(protection_days)
-        n_blocks = data["n_blocks"]
+        own = self.observed_counts - protection_days + 1 >= self.min_own_blocks
         m_list = methods if methods is not None else tuple("linear" for _ in quantiles)
         if len(m_list) != len(quantiles):
             raise ValueError("methods length must match quantiles length.")
 
         out: dict[float, np.ndarray] = {}
-        if n_blocks >= self.min_own_blocks:
+        if own.all():
             for q, meth in zip(quantiles, m_list, strict=True):
                 out[q] = np.quantile(data["cum_r"], q, axis=1, method=meth)
             return out
@@ -237,6 +247,9 @@ class CumulativeResidualPool:
         for q, meth in zip(quantiles, m_list, strict=True):
             vec = np.empty(self.n_skus, dtype=np.float64)
             for i in range(self.n_skus):
+                if own[i]:
+                    vec[i] = np.quantile(data["cum_r"][i], q, method=meth)
+                    continue
                 pool = self._select_pool_1d(data, i)
                 vec[i] = float(np.quantile(pool, q, method=meth)) * scale_cur[i]
             out[q] = vec
@@ -266,6 +279,7 @@ class CumulativeResidualPool:
         n_paths: int,
         seed: int = 42,
         common_store_shocks: bool = True,
+        sku_indices: np.ndarray | None = None,
     ) -> np.ndarray:
         """Draw `(N, n_paths)` non-negative cumulative protection-period demand samples.
 
@@ -283,36 +297,23 @@ class CumulativeResidualPool:
         cum_r = data["cum_r"]
         norm_r = data["norm_r"]
         n_blocks = data["n_blocks"]
-        eps = np.empty((self.n_skus, n_paths), dtype=np.float64)
-
-        if n_blocks >= self.min_own_blocks:
-            if common_store_shocks:
-                for sid in sorted(set(str(x) for x in self.store_ids)):
-                    mask = self.store_ids == sid
-                    b_idx = rng.integers(0, n_blocks, size=n_paths)
-                    eps[mask] = cum_r[mask][:, b_idx]
+        selected = np.arange(self.n_skus) if sku_indices is None else np.asarray(sku_indices, dtype=int)
+        eps = np.empty((len(selected), n_paths), dtype=np.float64)
+        # Preserve synchronized calendar shocks, including for a selected subset.
+        active_stores = set(map(str, self.store_ids[selected]))
+        by_store = {sid: rng.integers(n_blocks, size=n_paths) for sid in sorted(active_stores)}
+        for j, i in enumerate(selected):
+            sid, regime = str(self.store_ids[i]), str(self.regimes[i])
+            b_idx = by_store[sid] if common_store_shocks else rng.integers(n_blocks, size=n_paths)
+            if self.observed_counts[i] - protection_days + 1 >= self.min_own_blocks:
+                eps[j] = cum_r[i, b_idx]
             else:
-                b_idx = rng.integers(0, n_blocks, size=(self.n_skus, n_paths))
-                eps = np.take_along_axis(cum_r, b_idx, axis=1)
-        else:
-            scale_cur = np.sqrt(np.maximum(yh, 0.25))
-            if common_store_shocks:
-                # Synchronized column index per store over aligned normalized residual rows!
-                for sid in sorted(set(str(x) for x in self.store_ids)):
-                    mask = self.store_ids == sid
-                    b_idx = rng.integers(0, n_blocks, size=n_paths)
-                    for i in np.flatnonzero(mask):
-                        key = (str(self.store_ids[i]), str(self.regimes[i]))
-                        donors = data["group_donors"].get(key)
-                        if donors is None or donors.size < 20:
-                            donors = data["regime_donors"].get(str(self.regimes[i]), norm_r)
-                        d_row = int(rng.integers(0, donors.shape[0]))
-                        eps[i] = donors[d_row, b_idx] * scale_cur[i]
-            else:
-                for i in range(self.n_skus):
-                    pool = self._select_pool_1d(data, i)
-                    eps[i] = rng.choice(pool, size=n_paths, replace=True) * scale_cur[i]
-        return np.maximum(yh[:, None] + eps, 0.0)
+                donors = data["group_donors"].get((sid, regime))
+                if donors is None or donors.size < 20:
+                    donors = data["regime_donors"].get(regime, norm_r)
+                donor = rng.integers(donors.shape[0], size=n_paths)
+                eps[j] = donors[donor, b_idx] * np.sqrt(max(yh[i], 0.25))
+        return np.maximum(yh[selected, None] + eps, 0.0)
 
     def sample_daily_demand_paths(
         self,
@@ -321,34 +322,34 @@ class CumulativeResidualPool:
         block_length: int = 7,
         seed: int = 42,
         common_store_shocks: bool = True,
+        path_offset: int = 0,
     ) -> np.ndarray:
         """Draw `(n_paths, N, T)` daily demand paths via moving-block bootstrap of daily residuals."""
         yh = np.maximum(np.asarray(yhat_daily, dtype=np.float64), 0.0)
         if yh.ndim != 2 or yh.shape[0] != self.n_skus:
             raise ValueError(f"yhat_daily shape {yh.shape} incompatible with n_skus={self.n_skus}")
         t_len = yh.shape[1]
-        bl = max(1, min(int(block_length), self.t_oof))
+        bl = max(1, min(int(block_length), self.t_oof - 1))
         max_start = self.t_oof - bl + 1
         n_chunks = int(np.ceil(t_len / bl))
-        rng = np.random.default_rng(seed)
-
         paths = np.empty((n_paths, self.n_skus, t_len), dtype=np.float64)
-        unique_stores = sorted(set(str(x) for x in self.store_ids))
-        store_masks = {s: (self.store_ids == s) for s in unique_stores}
-
+        _, groups = np.unique(self.store_ids, return_inverse=True)
+        if not common_store_shocks:
+            groups = np.arange(self.n_skus)
+        # Chunk-major layout preserves every prefix when the evaluation horizon changes.
         for m in range(n_paths):
-            eps = np.empty((self.n_skus, t_len), dtype=np.float64)
-            if common_store_shocks:
-                for s in unique_stores:
-                    mask = store_masks[s]
-                    starts = rng.integers(0, max_start, size=n_chunks)
-                    col_idx = np.concatenate([np.arange(st, st + bl) for st in starts])[:t_len]
-                    eps[mask] = self.resid_daily[mask][:, col_idx]
-            else:
-                for i in range(self.n_skus):
-                    starts = rng.integers(0, max_start, size=n_chunks)
-                    col_idx = np.concatenate([np.arange(st, st + bl) for st in starts])[:t_len]
-                    eps[i] = self.resid_daily[i, col_idx]
+            rng = np.random.default_rng([seed, path_offset + m, 0])
+            if self.daily_donors:
+                # One selected SKU, one normalized donor per path. Draws remain paired across scenarios.
+                donor = self.daily_donors[int(rng.integers(len(self.daily_donors)))]
+                width = min(bl, max(1, len(donor) - 1))
+                begins = rng.integers(len(donor) - width + 1, size=(t_len + width - 1) // width)
+                indices = (begins[:, None] + np.arange(width)).ravel()[:t_len]
+                paths[m] = np.maximum(yh + donor[indices] * np.sqrt(np.maximum(yh, 0.25)), 0.0)
+                continue
+            starts = rng.integers(max_start, size=(n_chunks, int(groups.max())+1))
+            cols = (starts[:, groups].T[:, :, None] + np.arange(bl)).reshape(self.n_skus, -1)
+            eps = np.take_along_axis(self.resid_daily, cols[:, :t_len], axis=1)
             paths[m] = np.maximum(yh + eps, 0.0)
         return paths
 
@@ -382,6 +383,8 @@ def compute_sku_protection_plan(
     target_fill_rate: float | None = None,
     min_order_qty: int = 0,
     case_pack_size: int = 1,
+    *,
+    round_shortage_display: bool = True,
 ) -> dict[str, Any]:
     """Compute transparent SKU replenishment math from empirical protection-period demand samples."""
     d = np.maximum(np.asarray(demand_samples, dtype=np.float64), 0.0)
@@ -400,7 +403,11 @@ def compute_sku_protection_plan(
         else None
     )
     order_up_to = max(s_csl, s_fill) if s_fill is not None else s_csl
-    safety_stock = max(order_up_to - exp_d, 0.0)
+    adjustment = order_up_to - exp_d
+    safety_stock = max(adjustment, 0.0)
+    source = "cycle_service_level" if s_fill is None or s_csl > s_fill else (
+        "fill_rate" if s_fill > s_csl else "tied"
+    )
     raw_order = max(order_up_to - float(inventory_position), 0.0)
 
     rec_qty = raw_order
@@ -416,24 +423,30 @@ def compute_sku_protection_plan(
     short_vec = np.maximum(d - post_pos, 0.0)
     short_no_ord = np.maximum(d - float(inventory_position), 0.0)
 
+    def report(values: np.ndarray) -> float:
+        mean = float(np.mean(values))
+        return round(mean, 4) if round_shortage_display else mean
+
     return {
-        "expected_protection_demand": round(exp_d, 4),
-        "std_protection_demand": round(std_d, 4),
-        "p50_demand": round(p50, 4),
-        "p90_demand": round(p90, 4),
-        "p95_demand": round(p95, 4),
-        "order_up_to_cycle_sl": round(s_csl, 4),
-        "order_up_to_fill_rate": round(s_fill, 4) if s_fill is not None else None,
-        "order_up_to_selected": round(order_up_to, 4),
-        "safety_stock": round(safety_stock, 4),
-        "reorder_point": round(order_up_to, 4),
-        "inventory_position": round(float(inventory_position), 4),
-        "raw_recommended_order_qty": round(raw_order, 4),
-        "recommended_order_qty": round(rec_qty, 4),
-        "shortage_prob_without_order": round(float(np.mean(d > float(inventory_position) + 1e-9)), 4),
-        "expected_shortage_without_order": round(float(np.mean(short_no_ord)), 4),
-        "shortage_prob_after_order": round(float(np.mean(d > post_pos + 1e-9)), 4),
-        "expected_shortage_after_order": round(float(np.mean(short_vec)), 4),
+        "signed_target_adjustment": adjustment,
+        "selected_target_source": source,
+        "expected_protection_demand": exp_d,
+        "std_protection_demand": std_d,
+        "p50_demand": p50,
+        "p90_demand": p90,
+        "p95_demand": p95,
+        "order_up_to_cycle_sl": s_csl,
+        "order_up_to_fill_rate": s_fill if s_fill is not None else None,
+        "order_up_to_selected": order_up_to,
+        "safety_stock": safety_stock,
+        "reorder_point": order_up_to,
+        "inventory_position": float(inventory_position),
+        "raw_recommended_order_qty": raw_order,
+        "recommended_order_qty": rec_qty,
+        "shortage_prob_without_order": report(d > float(inventory_position) + 1e-9),
+        "expected_shortage_without_order": report(short_no_ord),
+        "shortage_prob_after_order": report(d > post_pos + 1e-9),
+        "expected_shortage_after_order": report(short_vec),
     }
 
 
@@ -556,6 +569,7 @@ def run_mc_policy_comparison(
     initial_on_hand: np.ndarray | None = None,
     record_fan_sku_idx: int | None = None,
     reference_policy: str = "lgbm_uncertainty_aware",
+    path_metrics: dict[str, dict[str, np.ndarray]] | None = None,
 ) -> dict[str, Any]:
     """Streamed batched Monte Carlo simulation comparing policies using Common Random Numbers (CRN)."""
     if n_paths < 1:
@@ -598,12 +612,11 @@ def run_mc_policy_comparison(
     batch_id = 0
     while done < n_paths:
         b = min(eff_batch_size, n_paths - done)
-        b_seed = seed + batch_id * 1009
         demand_batch = pool.sample_daily_demand_paths(
             yhat_daily=yhat_daily,
             n_paths=b,
             block_length=block_length,
-            seed=b_seed,
+            seed=seed, path_offset=done,
             common_store_shocks=common_store_shocks,
         )
         # In-place synthetic demand scaling across ALL policies (CRN!)
@@ -615,11 +628,11 @@ def run_mc_policy_comparison(
 
         lt_batch: list[np.ndarray | None] = [None] * b
         if scen.variable_delay_probs is not None:
-            rng_lt = np.random.default_rng(b_seed + 503)
             extras = np.array([e for e, _ in scen.variable_delay_probs], dtype=np.int32)
             probs = np.array([pr for _, pr in scen.variable_delay_probs], dtype=np.float64)
             probs /= np.sum(probs)
             for m in range(b):
+                rng_lt = np.random.default_rng([seed, done + m, 1])
                 lt_batch[m] = eff_params.lead_time_days + rng_lt.choice(extras, size=t_len, p=probs).astype(np.int32)
 
         for m in range(b):
@@ -646,12 +659,10 @@ def run_mc_policy_comparison(
                 per_policy_hold[pname].append(float(met["holding_cost"]))
                 per_policy_short[pname].append(float(met["stockout_cost"] + met["backorder_cost"] + met["terminal_backlog_liability"]))
                 per_policy_ord[pname].append(float(met["ordering_cost"]))
-                if met["fill_rate"] is not None:
-                    per_policy_fill[pname].append(float(met["fill_rate"]))
-                if met["cycle_service_level"] is not None:
-                    per_policy_csl[pname].append(float(met["cycle_service_level"]))
+                per_policy_fill[pname].append(float(met["fill_rate"]) if met["fill_rate"] is not None else np.nan)
+                per_policy_csl[pname].append(float(met["cycle_service_level"]) if met["cycle_service_level"] is not None else np.nan)
                 per_policy_lost[pname].append(float(met["units_short"]))
-                per_policy_so_prob[pname].append(1.0 if met["units_short"] > 1e-9 else 0.0)
+                per_policy_so_prob[pname].append(1.0 if met["units_short"] > 0.0 else 0.0)
                 if record_fan_sku_idx is not None and pname == reference_policy and res["traces"] is not None:
                     fan_oh_ref.append(res["traces"]["closing_on_hand"][record_fan_sku_idx].copy())
         done += b
@@ -660,24 +671,35 @@ def run_mc_policy_comparison(
     summaries: dict[str, dict[str, Any]] = {}
     for pname in policies:
         c_arr = np.asarray(per_policy_costs[pname], dtype=np.float64)
+        fill = np.asarray(per_policy_fill[pname])
+        csl = np.asarray(per_policy_csl[pname])
+        if path_metrics is not None:
+            path_metrics[pname] = {
+                "relevant_cost": c_arr, "fill_rate": fill, "cycle_service_level": csl,
+                "units_short": np.asarray(per_policy_lost[pname]),
+                "stockout_probability": np.asarray(per_policy_so_prob[pname]),
+            }
         n_c = len(c_arr)
-        sd_val = round(float(np.std(c_arr, ddof=1)), 2) if n_c > 1 else None
-        se_val = round(float(np.std(c_arr, ddof=1) / np.sqrt(n_c)), 2) if n_c > 1 else None
+        sd_val = float(np.std(c_arr, ddof=1)) if n_c > 1 else None
+        se_val = float(np.std(c_arr, ddof=1) / np.sqrt(n_c)) if n_c > 1 else None
         summaries[pname] = {
             "n_paths": int(n_c),
-            "mean_relevant_cost": round(float(np.mean(c_arr)), 2),
+            "mean_relevant_cost": float(np.mean(c_arr)),
             "std_relevant_cost": sd_val,
             "mc_standard_error": se_val,
-            "p50_cost": round(float(np.quantile(c_arr, 0.50)), 2),
-            "p95_cost": round(float(np.quantile(c_arr, 0.95)), 2),
-            "mean_holding_cost": round(float(np.mean(per_policy_hold[pname])), 2),
-            "mean_ordering_cost": round(float(np.mean(per_policy_ord[pname])), 2),
-            "mean_shortage_cost": round(float(np.mean(per_policy_short[pname])), 2),
-            "mean_fill_rate": round(float(np.mean(per_policy_fill[pname])), 5) if per_policy_fill[pname] else None,
-            "mean_cycle_service_level": round(float(np.mean(per_policy_csl[pname])), 5) if per_policy_csl[pname] else None,
-            "expected_units_short": round(float(np.mean(per_policy_lost[pname])), 2),
-            "portfolio_stockout_prob": round(float(np.mean(per_policy_so_prob[pname])), 4),
-            "cost_samples": [round(float(x), 2) for x in c_arr[:200]],
+            "p50_cost": float(np.quantile(c_arr, 0.50)),
+            "p95_cost": float(np.quantile(c_arr, 0.95)),
+            "mean_holding_cost": float(np.mean(per_policy_hold[pname])),
+            "mean_ordering_cost": float(np.mean(per_policy_ord[pname])),
+            "mean_shortage_cost": float(np.mean(per_policy_short[pname])),
+            "mean_fill_rate": float(np.nanmean(fill)) if np.isfinite(fill).any() else None,
+            "valid_fill_paths": int(np.isfinite(fill).sum()),
+            "zero_demand_paths": int(np.isnan(fill).sum()),
+            "mean_cycle_service_level": float(np.nanmean(csl)) if np.isfinite(csl).any() else None,
+            "valid_cycle_paths": int(np.isfinite(csl).sum()),
+            "expected_units_short": float(np.mean(per_policy_lost[pname])),
+            "portfolio_stockout_prob": float(np.mean(per_policy_so_prob[pname])),
+            "cost_samples": [float(x) for x in c_arr[:200]],
         }
 
     paired_diffs: dict[str, dict[str, Any]] = {}
@@ -691,17 +713,17 @@ def run_mc_policy_comparison(
             md = float(np.mean(diff))
             if len(diff) > 1:
                 se_d = float(np.std(diff, ddof=1) / np.sqrt(len(diff)))
-                ci_lo = round(md - 1.96 * se_d, 2)
-                ci_hi = round(md + 1.96 * se_d, 2)
-                se_out: float | None = round(se_d, 2)
+                ci_lo = md - 1.96 * se_d
+                ci_hi = md + 1.96 * se_d
+                se_out: float | None = se_d
             else:
                 se_out, ci_lo, ci_hi = None, None, None
             paired_diffs[f"{reference_policy}_minus_{pname}"] = {
-                "mean_diff": round(md, 2),
+                "mean_diff": md,
                 "mc_se_diff": se_out,
                 "ci95_low_mc": ci_lo,
                 "ci95_high_mc": ci_hi,
-                "prob_ref_cheaper": round(float(np.mean(ref_c < oth_c)), 4),
+                "prob_ref_cheaper": float(np.mean(ref_c < oth_c)),
             }
 
     fan_chart: dict[str, list[float]] | None = None
@@ -714,6 +736,7 @@ def run_mc_policy_comparison(
 
     return {
         "scenario": scen.to_dict(),
+        "crn_scheme": "path_indexed_v1",
         "n_skus": n_skus,
         "horizon_days": t_len,
         "protection_period_days": compute_protection_days(eff_params.lead_time_days, eff_params.review_period_days),
@@ -729,4 +752,39 @@ def run_mc_policy_comparison(
         "policies": summaries,
         "paired_crn_diffs": paired_diffs,
         "fan_chart_on_hand": fan_chart,
+    }
+
+
+def paired_stat(baseline: np.ndarray, stress: np.ndarray) -> dict[str, Any]:
+    """Preserve path indices until the joint validity mask is applied."""
+    if baseline.shape != stress.shape:
+        raise ValueError("Scenario path counts must agree.")
+    valid = np.isfinite(baseline) & np.isfinite(stress)
+    x, y = baseline[valid], stress[valid]
+    diff = y - x
+    n = len(diff)
+    mean = float(diff.mean()) if n else None
+    sd = float(diff.std(ddof=1)) if n > 1 else None
+    se = float(sd / np.sqrt(n)) if sd is not None else None
+    return {
+        "n_pairs": n, "baseline_mean": float(x.mean()) if n else None,
+        "stress_mean": float(y.mean()) if n else None, "mean_delta": mean,
+        "sd_delta": sd, "mc_se_delta": se,
+        "ci95_low_mc": mean - 1.96 * se if se is not None else None,
+        "ci95_high_mc": mean + 1.96 * se if se is not None else None,
+    }
+
+
+def paired_policy_metrics(
+    baseline: dict[str, np.ndarray], stress: dict[str, np.ndarray],
+) -> dict[str, Any]:
+    cost_b, cost_s = baseline["relevant_cost"], stress["relevant_cost"]
+    p95_b, p95_s = float(np.quantile(cost_b, .95)), float(np.quantile(cost_s, .95))
+    return {
+        **{key: paired_stat(values, stress[key]) for key, values in baseline.items()},
+        "baseline_p95_cost": p95_b, "stress_p95_cost": p95_s, "p95_cost_delta": p95_s - p95_b,
+        "probability_stress_cost_higher": float(np.mean(cost_s > cost_b)),
+        "probability_cost_tie": float(np.mean(cost_s == cost_b)),
+        "zero_demand_paths_baseline": int(np.isnan(baseline["fill_rate"]).sum()),
+        "zero_demand_paths_stress": int(np.isnan(stress["fill_rate"]).sum()),
     }
