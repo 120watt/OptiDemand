@@ -1,8 +1,9 @@
-# Third-Party Notices & License Confirmation Checklist
+# Third-Party Notices & License Attribution
 
-## Project License Status (Confirmation Required Before Public Release)
-- `pyproject.toml` declares `license = { text = "MIT" }` for `optidemand` (`Devansh Srivastava`).
-- No root `LICENSE` file has been added yet. **Action required:** Confirm MIT (or select another license) and add the signed root `LICENSE` file before making the repository public.
+## OptiDemand Application License
+- OptiDemand's original source code is licensed under the **MIT License** — see the root [LICENSE](../LICENSE) file (`Copyright (c) 2026 Devansh Srivastava`).
+- `pyproject.toml` (`license = { text = "MIT" }`) and `frontend/package.json` (`"license": "MIT"`) match the root `LICENSE`.
+- This MIT license applies **solely** to OptiDemand's original code and documentation; it does **not** relicense third-party dependencies, container base images, or external datasets.
 
 ## Key Open-Source Runtime & Build Dependencies
 The following open-source packages are used (not redistributed inside source control — installed via `pip` / `npm` under their respective upstream licenses):
