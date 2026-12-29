@@ -4,20 +4,32 @@ from __future__ import annotations
 
 import os
 from logging.config import fileConfig
+from pathlib import Path
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from optidemand.api.db import models as _models  # noqa: F401 — register metadata
 from optidemand.api.db.base import Base
+from optidemand.api.settings import APISettings
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+_DEFAULT_URL = "sqlite:///data/api/optidemand.db"
+configured_url = config.get_main_option("sqlalchemy.url")
 env_url = os.environ.get("OPTIDEMAND_DATABASE_URL")
 if env_url:
-    config.set_main_option("sqlalchemy.url", env_url)
+    effective_url = env_url
+elif configured_url and configured_url != _DEFAULT_URL:
+    effective_url = configured_url
+else:
+    effective_url = APISettings().database_url
+config.set_main_option("sqlalchemy.url", effective_url)
+
+if effective_url.startswith("sqlite:///") and ":memory:" not in effective_url:
+    Path(effective_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
 
 target_metadata = Base.metadata
 
