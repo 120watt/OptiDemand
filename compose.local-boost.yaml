@@ -1,0 +1,7 @@
+# Trusted single-user laptop only. Production builds retain the app extra.
+services:
+  api:
+    image: optidemand-api:local-boost
+    build:
+      args:
+        FORECAST_EXTRA: app,local-boost

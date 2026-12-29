@@ -1,5 +1,13 @@
 # OptiDemand — Demand Forecasting & Inventory Optimization Platform
 
+## v1.1.0 candidate · local model comparison
+
+On Windows, run `Start-Docker.cmd` with Docker Desktop running. This opts into the trusted local LightGBM profile and waits for readiness at http://127.0.0.1:8080/ (default port). `Stop-Docker.cmd` stops the optidemand project without removing its containers or named volumes. For the default XGBoost and statistical build, use `docker compose up -d --build --wait`. Native users can install `python -m pip install -e ".[app,local-boost]"`.
+
+Use only trusted local storage and datasets. Read [the LightGBM disclosure](docs/SECURITY_AND_DEPLOYMENT.md) before opting in. Select one or more models in Training & Configuration. Compare runs on the same validation window, then choose a trained booster under Explainability.
+
+The [108-series benchmark](docs/mini_benchmark.md) is separate from the historical M5 results below. Seasonal TSB led model selection. XGBoost led the final accuracy check.
+
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 ![React + TypeScript](https://img.shields.io/badge/React-TypeScript-61DAFB?logo=react&logoColor=111827)

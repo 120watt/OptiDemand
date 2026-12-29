@@ -4,6 +4,7 @@
 # Note:  Volumes are project-scoped automatically (<COMPOSE_PROJECT_NAME>_optidemand_db / _storage)
 #        so running two projects side-by-side (`-p proj_a`, `-p proj_b`) never collides.
 
+name: optidemand
 services:
   api:
     build:

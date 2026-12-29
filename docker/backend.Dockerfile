@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: Build minimal production Python virtualenv (NO PyTorch/Jupyter/tests)
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.12-slim-trixie AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -23,18 +23,23 @@ COPY src/ ./src/
 # `pydantic`, `pydantic-settings`, `python-multipart`, `sqlalchemy`, `alembic`).
 # Explicitly excludes `research` (plotly/matplotlib), `ml` (lightgbm/statsmodels/optuna/shap),
 # `dl` (torch), and `dev` (pytest/httpx/ruff).
+ARG FORECAST_EXTRA=app
 RUN pip install --upgrade pip \
- && pip install ".[app]"
+ && pip install ".[${FORECAST_EXTRA}]" \
+ && pip check \
+ && pip uninstall -y pip
 
 # ---------------------------------------------------------------------------
 # Stage 2: Minimal non-root runtime image
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.12-slim-trixie AS runtime
 
 # libgomp1 is required by XGBoost OpenMP; tini provides PID 1 signal forwarding & clean shutdown.
 RUN apt-get update \
+ && apt-get -y upgrade \
  && apt-get install -y --no-install-recommends libgomp1 tini \
  && rm -rf /var/lib/apt/lists/* \
+ && python -m pip uninstall -y setuptools pip \
  && groupadd --system --gid 10001 optidemand \
  && useradd --system --uid 10001 --gid optidemand --home /app --shell /usr/sbin/nologin optidemand
 

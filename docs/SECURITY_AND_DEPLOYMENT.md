@@ -1,5 +1,13 @@
 # Security, Trust Model & Deployment Guide
 
+## v1.1.0 candidate · trusted local exception
+
+[CVE-2026-92786](https://advisories.gitlab.com/pypi/lightgbm/CVE-2026-92786/) affects LightGBM through 4.7.0. No patched release was identified on 2026-12-30. Crafted text model structures can cause out-of-bounds writes during SHAP computation, risking crashes or code execution. CSV trust alone is insufficient. Use only boosters trained here, keep the database and model volume private, and never copy in third-party model files. Manifest checks detect mismatched files but cannot protect against an attacker replacing both trusted metadata and files.
+
+Only the opt-in local-boost extra and Windows local overlay add 4.7.0 to the app. Keep that profile on loopback. The research extra remains separate. Standard app and GHCR builds exclude LightGBM. No audit ignores were added. Recheck upstream before updating the pin.
+
+The previous handoff recorded 6 critical and 14 high findings for the Alpine frontend and reported Debian Perl and setuptools findings without a backend count. Candidate images move Python to Debian Trixie, install available OS updates, remove runtime pip and base setuptools, and upgrade Alpine packages including musl and BusyBox when fixes are available. Perl may remain a Debian dependency. BusyBox provides the web health check. These changes need fresh image scans. Local Docker access and Scout authentication were unavailable, so no reduction is claimed. After building, run `docker scout cves local://optidemand-api:local-boost` and `docker scout cves local://optidemand-web:local` and repeat for the default API image.
+
 ## Current Status & Security Remediation (`2026-12-30`, v1.0.0)
 - **Production `.[app]` GBDT engine migrated to `xgboost-cpu>=3.2,<4.0` (`3.5.0`, zero known CVEs):**
   - Authoritative verification of `CVE-2026-92786` / `GHSA-fhjh-xqqj-cjf5` (`CVSS 4.0 8.5 HIGH`, `CWE-787` out-of-bounds write in `leaf_depth_` during SHAP parsing of crafted text models) confirmed:
