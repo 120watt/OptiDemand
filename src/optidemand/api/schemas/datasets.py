@@ -112,6 +112,9 @@ class LocalSourceListResponse(BaseModel):
     total: int
     ready_count: int
     issue_count: int
+    container_mode: bool = False
+    arbitrary_paths_allowed: bool = True
+    import_dir_hint: str | None = None
 
 
 class LocalSourceRegisterRequest(BaseModel):

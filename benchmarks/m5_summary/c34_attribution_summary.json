@@ -1,0 +1,115 @@
+{
+  "dataset_scope": "m5_official_benchmark",
+  "computed_in_current_session": false,
+  "artifact_kind": "bundled_aggregate_summary",
+  "redistribution_note": "Aggregate portfolio-level evaluation metrics only. Contains zero raw Kaggle M5 rows, zero SKU or store-item identifiers, zero row-level predictions, and zero source competition data.",
+  "reproduction_note": "To reproduce full local artifacts from official Kaggle M5 files, see README.md and scripts/run_rc2_c34_corrected_m5.py.",
+  "source_artifact": "artifacts/benchmarks/rc2_c34_attribution.json",
+  "source_commit": "03ae1a4",
+  "correction_status": "rc2_c34_corrected_primary",
+  "stores": [
+    "CA_1",
+    "TX_2",
+    "WI_2"
+  ],
+  "n_skus": 9147,
+  "timing_fix_verified": {
+    "review_d": 1808,
+    "buggy_window": [
+      1802,
+      1814
+    ],
+    "corrected_window": [
+      1809,
+      1821
+    ],
+    "expected_window": [
+      1809,
+      1821
+    ],
+    "shift_days_fixed": 7,
+    "fixture_passed": true
+  },
+  "cells": {
+    "sn7|rs|normal": {
+      "total_relevant_cost": 261065.28,
+      "order_count": 77053
+    },
+    "sn7|rs|empirical_block": {
+      "total_relevant_cost": 269729.73,
+      "order_count": 75013
+    },
+    "sn7|rss_eoq|normal": {
+      "total_relevant_cost": 145364.78,
+      "order_count": 29385
+    },
+    "sn7|rss_eoq|empirical_block": {
+      "total_relevant_cost": 145205.61,
+      "order_count": 29645
+    },
+    "lgbm|rs|normal": {
+      "total_relevant_cost": 334886.34,
+      "order_count": 108684
+    },
+    "lgbm|rs|empirical_block": {
+      "total_relevant_cost": 325496.47,
+      "order_count": 107639
+    },
+    "lgbm|rss_eoq|normal": {
+      "total_relevant_cost": 151050.78,
+      "order_count": 33965
+    },
+    "lgbm|rss_eoq|empirical_block": {
+      "total_relevant_cost": 151929.29,
+      "order_count": 34159
+    }
+  },
+  "shapley_attribution": {
+    "headline_cube": {
+      "total_delta_dollars": -109135.99,
+      "efficiency_verified": true,
+      "shapley_values_dollars": {
+        "forecast_lgbm_vs_sn7": 37090.37,
+        "policy_rss_eoq_vs_rs": -147815.84,
+        "ss_block_vs_normal": 1589.48
+      },
+      "shapley_share_of_abs_sum_pct": {
+        "forecast_lgbm_vs_sn7": 19.89,
+        "policy_rss_eoq_vs_rs": 79.26,
+        "ss_block_vs_normal": 0.85
+      }
+    }
+  },
+  "headline_reduction_pct": -41.8,
+  "headline_ci95": {
+    "observed_diff_dollars": -109135.99,
+    "observed_diff_pct": -41.8,
+    "block_len_days": 7,
+    "block_scheme": "overlapping_moving_block",
+    "n_overlapping_windows": 106,
+    "n_boot": 1000,
+    "ci95_low_dollars": -125733.56,
+    "ci95_high_dollars": -89919.98,
+    "prob_a_cheaper": 1.0
+  },
+  "baseline_reconciliation": {
+    "primary_c34_reduction_pct": -41.8,
+    "primary_c34_note": "Corrected EOD (t+1)//7 forecast slicing across 9,147 SKUs (CA_1, TX_2, WI_2), 112 days.",
+    "methodology_disclosure": "Under the $2.00 fixed ordering fee, (R,s,S)+EOQ batching accounts for 79.26% of |Shapley| sum; a more accurate point forecast can still produce higher simulated inventory cost under a given policy."
+  },
+  "historical_superseded": {
+    "superseded_reason": "Frozen Phase 6 scripts indexed weekly forecasts 7 days early (weekly[t//7] instead of (t+1)//7). Zero future-target leakage.",
+    "phase6a_initial_reduction_pct": -47.15,
+    "phase6a_sn7_cost": 307531.87,
+    "phase6a_ss_policy_cost": 162542.5,
+    "phase6d_frozen_reduction_pct": -44.52,
+    "phase6d_frozen_matched_sn7_cost": 292992.98,
+    "phase6d_frozen_ss_policy_cost": 162542.5,
+    "phase6d_frozen_shapley": {
+      "forecast_lgbm_vs_sn7": 32259.24,
+      "policy_rss_eoq_vs_rs": -165015.41,
+      "ss_block_vs_normal": 2305.7
+    }
+  },
+  "git_commit": "03ae1a4"
+}

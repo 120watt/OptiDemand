@@ -268,9 +268,11 @@ export function DataTable<T>({
           {rows.map((row) => (
             <article className="record" key={row.id}>
               {row.getVisibleCells().map((cell) => (
-                <div className="row spread" key={cell.id}>
-                  <strong>{title(cell.column)}</strong>
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                <div className="row spread record-row" key={cell.id}>
+                  <strong className="record-label">{title(cell.column)}</strong>
+                  <div className="record-value">
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </div>
                 </div>
               ))}
               {onRowClick && (

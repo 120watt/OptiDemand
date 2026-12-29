@@ -36,9 +36,13 @@ class APISettings(BaseSettings):
     storage_dir: Path = Field(default=_REPO_ROOT / "data" / "api" / "storage")
     # Read-only reference to existing official M5 benchmarks (never written by custom routes)
     m5_benchmarks_dir: Path = Field(default=_REPO_ROOT / "artifacts" / "benchmarks")
+    bundled_benchmarks_dir: Path = Field(default=_REPO_ROOT / "benchmarks" / "m5_summary")
     m5_manifests_dir: Path = Field(default=_REPO_ROOT / "artifacts" / "manifests")
     samples_dir: Path = Field(default=_REPO_ROOT / "samples")
     local_datasets_dir: Path = Field(default=_REPO_ROOT / "data" / "external_test")
+    container_mode: bool = False
+    allow_arbitrary_local_paths: bool | None = None
+    import_dir_hint: str | None = None
 
     # Upload & compute limits
     max_upload_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
@@ -106,6 +110,12 @@ class APISettings(BaseSettings):
     def is_local_dev_env(self) -> bool:
         return self.environment.lower() in ("development", "test")
 
+    @property
+    def can_register_arbitrary_paths(self) -> bool:
+        if self.allow_arbitrary_local_paths is not None:
+            return self.allow_arbitrary_local_paths
+        return self.is_local_dev_env and not self.container_mode
+
     def validate_security_posture(self) -> None:
         """Fail closed outside development/test when credentials are missing (Review 016 B1)."""
         key_map = self.parsed_api_key_map()
@@ -139,7 +149,12 @@ class APISettings(BaseSettings):
             if db_file and db_file != ":memory:":
                 Path(db_file).parent.mkdir(parents=True, exist_ok=True)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
-        self.local_datasets_dir.mkdir(parents=True, exist_ok=True)
+        if not self.local_datasets_dir.exists():
+            try:
+                self.local_datasets_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                # Read-only mounted import directory in container mode; skip creation silently.
+                pass
 
 
 def get_settings() -> APISettings:

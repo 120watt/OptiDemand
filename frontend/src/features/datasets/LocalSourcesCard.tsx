@@ -140,6 +140,20 @@ export function LocalSourcesCard() {
         </div>
       </div>
 
+      {data?.container_mode && (
+        <div className="callout-info stack" style={{ gap: 4 }}>
+          <strong>Running inside Docker container mode</strong>
+          <small>
+            Host Windows paths such as <code>C:\Users\...\Downloads</code> are
+            not directly reachable inside Linux containers. Mount your approved
+            import folder read-only to{" "}
+            <code>{data.import_dir_hint ?? data.local_dir}</code> (see{" "}
+            <code>OPTIDEMAND_IMPORT_HOST_DIR</code> in <code>.env.example</code>
+            ), then click <strong>Re-check paths</strong>.
+          </small>
+        </div>
+      )}
+
       {actionMsg && (
         <div className="callout-ok row wrap" role="status">
           <CheckCircle2 size={16} />
@@ -252,54 +266,64 @@ export function LocalSourcesCard() {
         ) : null}
       </div>
 
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!newPath.trim()) {
-            setActionError("Enter a full absolute path to a .csv or .parquet file.");
-            return;
-          }
-          setActionError("");
-          registerMut.mutate();
-        }}
-      >
-        <h3 style={{ margin: 0, fontSize: 15 }}>Add a local file path</h3>
-        <div className="form-grid">
-          <label htmlFor="local-path-input" style={{ gridColumn: "span 2" }}>
-            Full file path (.csv or .parquet)
-            <span className="param-unit">
-              Checked immediately &amp; on every refresh (errors appear if moved or deleted)
-            </span>
-            <Input
-              id="local-path-input"
-              placeholder="C:\Users\you\Downloads\my_sales.csv"
-              value={newPath}
-              onChange={(e) => setNewPath(e.target.value)}
-            />
-          </label>
-          <label htmlFor="local-name-input">
-            Display name (optional)
-            <span className="param-unit">Shown in dropdown</span>
-            <Input
-              id="local-name-input"
-              placeholder="My Store Sales"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
-          </label>
-        </div>
-        <div className="row wrap">
-          <Button type="submit" disabled={registerMut.isPending}>
-            <Plus size={14} />
-            {registerMut.isPending ? "Checking path…" : "Check & Add Path"}
-          </Button>
-          <small>
-            Need custom column mapping before import? Use{" "}
-            <Link to="/datasets?import=1">Import Wizard</Link>.
-          </small>
-        </div>
-      </form>
+      {data?.arbitrary_paths_allowed === false ? (
+        <small>
+          Registering arbitrary filesystem paths outside{" "}
+          <code>{data.local_dir}</code> is disabled in this environment for
+          safety. Place approved <code>.csv</code> or <code>.parquet</code>{" "}
+          files inside the mounted import folder, or use{" "}
+          <Link to="/datasets?import=1">Import Wizard</Link>.
+        </small>
+      ) : (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newPath.trim()) {
+              setActionError("Enter a full absolute path to a .csv or .parquet file.");
+              return;
+            }
+            setActionError("");
+            registerMut.mutate();
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: 15 }}>Add a local file path</h3>
+          <div className="form-grid">
+            <label htmlFor="local-path-input" style={{ gridColumn: "span 2" }}>
+              Full file path (.csv or .parquet)
+              <span className="param-unit">
+                Checked immediately &amp; on every refresh (errors appear if moved or deleted)
+              </span>
+              <Input
+                id="local-path-input"
+                placeholder="C:\Users\you\Downloads\my_sales.csv"
+                value={newPath}
+                onChange={(e) => setNewPath(e.target.value)}
+              />
+            </label>
+            <label htmlFor="local-name-input">
+              Display name (optional)
+              <span className="param-unit">Shown in dropdown</span>
+              <Input
+                id="local-name-input"
+                placeholder="My Store Sales"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="row wrap">
+            <Button type="submit" disabled={registerMut.isPending}>
+              <Plus size={14} />
+              {registerMut.isPending ? "Checking path…" : "Check & Add Path"}
+            </Button>
+            <small>
+              Need custom column mapping before import? Use{" "}
+              <Link to="/datasets?import=1">Import Wizard</Link>.
+            </small>
+          </div>
+        </form>
+      )}
     </Card>
   );
 }

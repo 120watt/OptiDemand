@@ -376,5 +376,8 @@ export interface OptimizeResponse {
 export interface M5BenchmarkEnvelope<T = Fields> {
   dataset_scope: "m5_official_benchmark";
   read_only: true;
+  artifact_source?: "local_full_artifact" | "bundled_aggregate_summary";
+  computed_in_current_session?: boolean;
+  correction_status?: string;
   data: T;
 }

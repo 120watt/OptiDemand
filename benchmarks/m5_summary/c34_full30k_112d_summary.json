@@ -1,0 +1,264 @@
+{
+  "dataset_scope": "m5_official_benchmark",
+  "computed_in_current_session": false,
+  "artifact_kind": "bundled_aggregate_summary",
+  "redistribution_note": "Aggregate portfolio-level evaluation metrics only. Contains zero raw Kaggle M5 rows, zero SKU or store-item identifiers, zero row-level predictions, and zero source competition data.",
+  "reproduction_note": "To reproduce full local artifacts from official Kaggle M5 files, see README.md and scripts/run_rc2_c34_corrected_m5.py.",
+  "source_artifact": "artifacts/benchmarks/rc2_c34_full30k_112d.json",
+  "source_commit": "03ae1a4",
+  "correction_status": "rc2_c34_corrected_primary",
+  "status": "complete",
+  "n_skus": 30490,
+  "eval_days": 112,
+  "eval_window_d": [
+    1802,
+    1913
+  ],
+  "eval_sku_days": 3414880,
+  "timing_fix_verified": {
+    "review_d": 1808,
+    "buggy_window": [
+      1802,
+      1814
+    ],
+    "corrected_window": [
+      1809,
+      1821
+    ],
+    "expected_window": [
+      1809,
+      1821
+    ],
+    "shift_days_fixed": 7,
+    "fixture_passed": true
+  },
+  "aggregated_lost_sales_112d": {
+    "snaive7_rs": {
+      "total_demand": 4628919.0,
+      "fulfilled_immediate": 4338858.0,
+      "lost_sales": 290061.0,
+      "units_short": 290061.0,
+      "holding_cost": 81476.12,
+      "ordering_cost": 499952.0,
+      "stockout_cost": 273474.43,
+      "total_relevant_cost": 854902.55,
+      "fill_rate": 0.93734,
+      "cycle_service_level": 0.90917,
+      "eval_cycles_count": 487840,
+      "stockout_day_rate": 0.02617,
+      "order_count": 249976,
+      "orders_per_sku": 8.199,
+      "total_order_qty": 4364973.0,
+      "avg_order_size": 17.46,
+      "avg_on_hand_inventory": 463797.04,
+      "days_of_inventory": 11.22
+    },
+    "snaive7_rss_eoq": {
+      "total_demand": 4628919.0,
+      "fulfilled_immediate": 4547236.0,
+      "lost_sales": 81683.0,
+      "units_short": 81683.0,
+      "holding_cost": 180487.58,
+      "ordering_cost": 197666.0,
+      "stockout_cost": 79527.11,
+      "total_relevant_cost": 457680.69,
+      "fill_rate": 0.98235,
+      "cycle_service_level": 0.97739,
+      "eval_cycles_count": 487840,
+      "stockout_day_rate": 0.00715,
+      "order_count": 98833,
+      "orders_per_sku": 3.241,
+      "total_order_qty": 4589394.0,
+      "avg_order_size": 46.44,
+      "avg_on_hand_inventory": 1072339.58,
+      "days_of_inventory": 25.95
+    },
+    "stsb7_rss_eoq": {
+      "total_demand": 4628919.0,
+      "fulfilled_immediate": 4529704.0,
+      "lost_sales": 99215.0,
+      "units_short": 99215.0,
+      "holding_cost": 161721.78,
+      "ordering_cost": 218046.0,
+      "stockout_cost": 98099.04,
+      "total_relevant_cost": 477866.82,
+      "fill_rate": 0.97857,
+      "cycle_service_level": 0.96963,
+      "eval_cycles_count": 487840,
+      "stockout_day_rate": 0.00908,
+      "order_count": 109023,
+      "orders_per_sku": 3.576,
+      "total_order_qty": 4640735.0,
+      "avg_order_size": 42.57,
+      "avg_on_hand_inventory": 973002.78,
+      "days_of_inventory": 23.54
+    },
+    "lgbm_rs_block": {
+      "total_demand": 4628919.0,
+      "fulfilled_immediate": 4353618.0,
+      "lost_sales": 275301.0,
+      "units_short": 275301.0,
+      "holding_cost": 69311.15,
+      "ordering_cost": 719286.0,
+      "stockout_cost": 260379.45,
+      "total_relevant_cost": 1048976.6,
+      "fill_rate": 0.94053,
+      "cycle_service_level": 0.90289,
+      "eval_cycles_count": 487840,
+      "stockout_day_rate": 0.02581,
+      "order_count": 359643,
+      "orders_per_sku": 11.795,
+      "total_order_qty": 4414697.0,
+      "avg_order_size": 12.28,
+      "avg_on_hand_inventory": 398775.74,
+      "days_of_inventory": 9.65
+    },
+    "lgbm_rss_eoq_block": {
+      "total_demand": 4628919.0,
+      "fulfilled_immediate": 4531872.0,
+      "lost_sales": 97047.0,
+      "units_short": 97047.0,
+      "holding_cost": 157505.32,
+      "ordering_cost": 228442.0,
+      "stockout_cost": 98726.4,
+      "total_relevant_cost": 484673.72,
+      "fill_rate": 0.97903,
+      "cycle_service_level": 0.96845,
+      "eval_cycles_count": 487840,
+      "stockout_day_rate": 0.00912,
+      "order_count": 114221,
+      "orders_per_sku": 3.746,
+      "total_order_qty": 4593902.0,
+      "avg_order_size": 40.22,
+      "avg_on_hand_inventory": 950900.91,
+      "days_of_inventory": 23.01
+    }
+  },
+  "paired_7d_mbb_ci_10store": {
+    "lgbm_rss_eoq_vs_sn7_rs": {
+      "observed_diff_dollars": -370228.83,
+      "observed_diff_pct": -43.31,
+      "block_len_days": 7,
+      "block_scheme": "overlapping_moving_block",
+      "n_overlapping_windows": 106,
+      "n_boot": 1000,
+      "ci95_low_dollars": -401350.34,
+      "ci95_high_dollars": -329380.28,
+      "prob_a_cheaper": 1.0
+    },
+    "lgbm_rss_eoq_vs_sn7_rss_eoq": {
+      "observed_diff_dollars": 26993.02,
+      "observed_diff_pct": 5.9,
+      "block_len_days": 7,
+      "block_scheme": "overlapping_moving_block",
+      "n_overlapping_windows": 106,
+      "n_boot": 1000,
+      "ci95_low_dollars": 13587.69,
+      "ci95_high_dollars": 35607.35,
+      "prob_a_cheaper": 0.0
+    },
+    "lgbm_rss_eoq_vs_stsb7_rss_eoq": {
+      "observed_diff_dollars": 6806.9,
+      "observed_diff_pct": 1.42,
+      "block_len_days": 7,
+      "block_scheme": "overlapping_moving_block",
+      "n_overlapping_windows": 106,
+      "n_boot": 1000,
+      "ci95_low_dollars": -3616.85,
+      "ci95_high_dollars": 15506.35,
+      "prob_a_cheaper": 0.107
+    },
+    "lgbm_rss_eoq_vs_lgbm_rs": {
+      "observed_diff_dollars": -564302.89,
+      "observed_diff_pct": -53.8,
+      "block_len_days": 7,
+      "block_scheme": "overlapping_moving_block",
+      "n_overlapping_windows": 106,
+      "n_boot": 1000,
+      "ci95_low_dollars": -576700.1,
+      "ci95_high_dollars": -550750.8,
+      "prob_a_cheaper": 1.0
+    },
+    "lgbm_rs_vs_sn7_rs": {
+      "observed_diff_dollars": 194074.05,
+      "observed_diff_pct": 22.7,
+      "block_len_days": 7,
+      "block_scheme": "overlapping_moving_block",
+      "n_overlapping_windows": 106,
+      "n_boot": 1000,
+      "ci95_low_dollars": 165609.59,
+      "ci95_high_dollars": 230547.05,
+      "prob_a_cheaper": 0.0
+    }
+  },
+  "comparison_vs_frozen_phase6d6": {
+    "snaive7_rs": {
+      "frozen_phase6d6_cost": 959522.85,
+      "corrected_rc2c34_cost": 854902.55,
+      "cost_diff_dollars": -104620.3,
+      "cost_diff_pct": -10.9,
+      "frozen_fill_rate": 0.91883,
+      "corrected_fill_rate": 0.93734
+    },
+    "snaive7_rss_eoq": {
+      "frozen_phase6d6_cost": 499488.86,
+      "corrected_rc2c34_cost": 457680.69,
+      "cost_diff_dollars": -41808.17,
+      "cost_diff_pct": -8.37,
+      "frozen_fill_rate": 0.97399,
+      "corrected_fill_rate": 0.98235
+    },
+    "stsb7_rss_eoq": {
+      "frozen_phase6d6_cost": 514100.59,
+      "corrected_rc2c34_cost": 477866.82,
+      "cost_diff_dollars": -36233.77,
+      "cost_diff_pct": -7.05,
+      "frozen_fill_rate": 0.97182,
+      "corrected_fill_rate": 0.97857
+    },
+    "lgbm_rs_block": {
+      "frozen_phase6d6_cost": 1118631.14,
+      "corrected_rc2c34_cost": 1048976.6,
+      "cost_diff_dollars": -69654.54,
+      "cost_diff_pct": -6.23,
+      "frozen_fill_rate": 0.92896,
+      "corrected_fill_rate": 0.94053
+    },
+    "lgbm_rss_eoq_block": {
+      "frozen_phase6d6_cost": 512196.25,
+      "corrected_rc2c34_cost": 484673.72,
+      "cost_diff_dollars": -27522.53,
+      "cost_diff_pct": -5.37,
+      "frozen_fill_rate": 0.97324,
+      "corrected_fill_rate": 0.97903
+    }
+  },
+  "historical_superseded": {
+    "superseded_reason": "Frozen Phase 6D.6 indexed weekly forecasts 7 days early (weekly[t//7] instead of (t+1)//7). Zero future-target leakage.",
+    "frozen_git_commit": "76c22c3",
+    "frozen_sn7_rs_vs_lgbm_rss_eoq_pct": -46.62,
+    "frozen_policies": {
+      "snaive7_rs": {
+        "total_relevant_cost": 959522.85,
+        "fill_rate": 0.91883
+      },
+      "snaive7_rss_eoq": {
+        "total_relevant_cost": 499488.86,
+        "fill_rate": 0.97399
+      },
+      "stsb7_rss_eoq": {
+        "total_relevant_cost": 514100.59,
+        "fill_rate": 0.97182
+      },
+      "lgbm_rs_block": {
+        "total_relevant_cost": 1118631.14,
+        "fill_rate": 0.92896
+      },
+      "lgbm_rss_eoq_block": {
+        "total_relevant_cost": 512196.25,
+        "fill_rate": 0.97324
+      }
+    }
+  },
+  "git_commit": "03ae1a4"
+}

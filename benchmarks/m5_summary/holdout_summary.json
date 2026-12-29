@@ -1,0 +1,236 @@
+{
+  "dataset_scope": "m5_official_benchmark",
+  "computed_in_current_session": false,
+  "artifact_kind": "bundled_aggregate_summary",
+  "redistribution_note": "Aggregate portfolio-level evaluation metrics only. Contains zero raw Kaggle M5 rows, zero SKU or store-item identifiers, zero row-level predictions, and zero source competition data.",
+  "reproduction_note": "To reproduce full local artifacts from official Kaggle M5 files, see README.md and scripts/run_rc2_c34_corrected_m5.py.",
+  "source_artifact": "artifacts/benchmarks/phase5_final_holdout_report.json",
+  "source_commit": "505ba99",
+  "correction_status": "immutable_frozen_holdout",
+  "holdout_period": "d_1914..d_1941 (2016-04-25 to 2016-05-22, 853,720 obs, 30,490 series x 28 days)",
+  "frozen_manifest_commit": "505ba99",
+  "leaderboard_all10_holdout": [
+    {
+      "model": "lgbm_store_direct_3bucket",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 0.64816,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1160371.42,
+      "mae": 1.03619,
+      "rmse": 2.12201,
+      "wmape": 0.71817,
+      "bias": -0.08363,
+      "pct_bias": -0.05796
+    },
+    {
+      "model": "seasonal_naive_7",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 0.869701,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1141116.0,
+      "mae": 1.24397,
+      "rmse": 2.67689,
+      "wmape": 0.86218,
+      "bias": -0.10618,
+      "pct_bias": -0.07359
+    },
+    {
+      "model": "croston_classic",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 1.056678,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1229345.84,
+      "mae": 1.08939,
+      "rmse": 2.2381,
+      "wmape": 0.75504,
+      "bias": -0.00283,
+      "pct_bias": -0.00196
+    },
+    {
+      "model": "tsb_intermittent",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 1.069981,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1192291.29,
+      "mae": 1.05987,
+      "rmse": 2.21089,
+      "wmape": 0.73458,
+      "bias": -0.04624,
+      "pct_bias": -0.03205
+    },
+    {
+      "model": "ses_alpha015",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 1.07068,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1202160.61,
+      "mae": 1.06576,
+      "rmse": 2.21859,
+      "wmape": 0.73867,
+      "bias": -0.03468,
+      "pct_bias": -0.02403
+    },
+    {
+      "model": "moving_average_28",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 1.082274,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1183626.0,
+      "mae": 1.06573,
+      "rmse": 2.24295,
+      "wmape": 0.73864,
+      "bias": -0.05639,
+      "pct_bias": -0.03908
+    },
+    {
+      "model": "croston_sba",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 1.093251,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1167878.55,
+      "mae": 1.07559,
+      "rmse": 2.23187,
+      "wmape": 0.74548,
+      "bias": -0.07483,
+      "pct_bias": -0.05187
+    },
+    {
+      "model": "last_value_naive",
+      "scope": "all_10_stores_30490",
+      "wrmsse": 1.463856,
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1394260.0,
+      "mae": 1.37302,
+      "rmse": 2.89356,
+      "wmape": 0.95162,
+      "bias": 0.19034,
+      "pct_bias": 0.13192
+    }
+  ],
+  "lgbm_improvement_vs_baselines": {
+    "wrmsse_vs_seasonal_naive_pct": 25.47,
+    "wrmsse_vs_tsb_pct": 39.42,
+    "wmape_vs_seasonal_naive_pct": 16.7,
+    "wmape_vs_tsb_pct": 2.23,
+    "rmse_vs_seasonal_naive_pct": 20.73,
+    "rmse_vs_tsb_pct": 4.02
+  },
+  "lgbm_holdout_horizons": {
+    "h1_7": {
+      "n": 213430,
+      "actual_sum": 289814.0,
+      "pred_sum": 278292.19,
+      "mae": 0.96384,
+      "rmse": 1.89653,
+      "wmape": 0.70981,
+      "bias": -0.05398,
+      "pct_bias": -0.03976
+    },
+    "h8_14": {
+      "n": 213430,
+      "actual_sum": 311512.0,
+      "pred_sum": 300168.08,
+      "mae": 1.05117,
+      "rmse": 2.20232,
+      "wmape": 0.7202,
+      "bias": -0.05315,
+      "pct_bias": -0.03642
+    },
+    "h15_28": {
+      "n": 426860,
+      "actual_sum": 630438.0,
+      "pred_sum": 581911.15,
+      "mae": 1.06488,
+      "rmse": 2.18685,
+      "wmape": 0.72102,
+      "bias": -0.11368,
+      "pct_bias": -0.07697
+    },
+    "cum_1_14": {
+      "n": 426860,
+      "actual_sum": 601326.0,
+      "pred_sum": 578460.27,
+      "mae": 1.0075,
+      "rmse": 2.05512,
+      "wmape": 0.71519,
+      "bias": -0.05357,
+      "pct_bias": -0.03803
+    },
+    "cum_1_28": {
+      "n": 853720,
+      "actual_sum": 1231764.0,
+      "pred_sum": 1160371.42,
+      "mae": 1.03619,
+      "rmse": 2.12201,
+      "wmape": 0.71817,
+      "bias": -0.08363,
+      "pct_bias": -0.05796
+    }
+  },
+  "quantiles_holdout_h28": {
+    "raw_crossing_note": "Measured after non-negative clipping (np.maximum(pred, 0.0)) and before ascending monotonic sort repair.",
+    "raw_crossing_rate_before_repair": 0.02675,
+    "crossing_rate_after_repair": 0.0,
+    "pinball_loss": {
+      "P10": 0.14171,
+      "P50": 0.49754,
+      "P90": 0.32302,
+      "P95": 0.20898
+    },
+    "p10_p90_empirical_coverage": 0.875,
+    "p10_p90_mean_width": 3.04388,
+    "p10_p95_empirical_coverage": 0.93099,
+    "p10_p95_mean_width": 3.89538
+  },
+  "matched_600series_gru_note": "PyTorch GRU evaluated on a 600-series CPU subset only (not all 30,490 SKUs).",
+  "matched_600series_gru_holdout": {
+    "pytorch_gru_600": {
+      "n": 16800,
+      "actual_sum": 24843.0,
+      "pred_sum": 17508.55,
+      "mae": 1.04171,
+      "rmse": 2.33085,
+      "wmape": 0.70445,
+      "bias": -0.43657,
+      "pct_bias": -0.29523
+    },
+    "lgbm_direct_3bucket_600": {
+      "n": 16800,
+      "actual_sum": 24843.0,
+      "pred_sum": 23753.04,
+      "mae": 1.05347,
+      "rmse": 2.00684,
+      "wmape": 0.7124,
+      "bias": -0.06488,
+      "pct_bias": -0.04387
+    },
+    "seasonal_naive_7_600": {
+      "n": 16800,
+      "actual_sum": 24843.0,
+      "pred_sum": 22560.0,
+      "mae": 1.27577,
+      "rmse": 2.58771,
+      "wmape": 0.86274,
+      "bias": -0.13589,
+      "pct_bias": -0.0919
+    },
+    "tsb_intermittent_600": {
+      "n": 16800,
+      "actual_sum": 24843.0,
+      "pred_sum": 24269.79,
+      "mae": 1.07947,
+      "rmse": 2.13003,
+      "wmape": 0.72999,
+      "bias": -0.03412,
+      "pct_bias": -0.02307
+    }
+  }
+}

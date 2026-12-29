@@ -52,13 +52,46 @@ def _get_db(request: Request):
         db.close()
 
 
-def _read_m5_json(path: Path) -> dict[str, Any]:
-    if not path.exists():
+def _read_m5_json(
+    local_path: Path,
+    bundled_path: Path | None = None,
+    *,
+    historical_superseded: dict[str, Any] | None = None,
+    correction_status: str = "immutable_frozen",
+) -> dict[str, Any]:
+    """Load full local M5 artifact when present; otherwise fall back to tracked aggregate summary."""
+    artifact_source: str
+    if local_path.exists():
+        data = json.loads(local_path.read_text(encoding="utf-8"))
+        artifact_source = "local_full_artifact"
+        # Enrich local RC2-C34 JSON with bundled historical_superseded & UI-compatible aliases if absent.
+        if bundled_path is not None and bundled_path.exists():
+            bundled = json.loads(bundled_path.read_text(encoding="utf-8"))
+            if "headline_cube_shapley" in data and "shapley_attribution" not in data:
+                data["shapley_attribution"] = {"headline_cube": data["headline_cube_shapley"]}
+            if "baseline_reconciliation" not in data and "baseline_reconciliation" in bundled:
+                data["baseline_reconciliation"] = bundled["baseline_reconciliation"]
+            if "historical_superseded" not in data and "historical_superseded" in bundled:
+                data["historical_superseded"] = bundled["historical_superseded"]
+    elif bundled_path is not None and bundled_path.exists():
+        data = json.loads(bundled_path.read_text(encoding="utf-8"))
+        artifact_source = "bundled_aggregate_summary"
+    else:
         raise APIError(
-            404, "benchmark_missing", f"Preserved M5 benchmark artifact missing: {path.name}"
+            404,
+            "benchmark_missing",
+            f"Preserved M5 benchmark artifact missing: {local_path.name}",
         )
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return {"dataset_scope": "m5_official_benchmark", "read_only": True, "data": data}
+    if historical_superseded is not None and "historical_superseded" not in data:
+        data["historical_superseded"] = historical_superseded
+    return {
+        "dataset_scope": "m5_official_benchmark",
+        "read_only": True,
+        "artifact_source": artifact_source,
+        "computed_in_current_session": False,
+        "correction_status": correction_status,
+        "data": data,
+    }
 
 
 @router.post("/datasets/{dataset_id}/train")
@@ -520,23 +553,41 @@ def get_dataset_calibration(
 
 @router.get("/benchmarks/m5/summary")
 def m5_summary(request: Request) -> dict[str, Any]:
-    bd = request.app.state.settings.m5_benchmarks_dir
-    return _read_m5_json(bd / "phase5_final_holdout_report.json")
+    s = request.app.state.settings
+    return _read_m5_json(
+        s.m5_benchmarks_dir / "phase5_final_holdout_report.json",
+        s.bundled_benchmarks_dir / "holdout_summary.json",
+        correction_status="immutable_frozen_holdout",
+    )
 
 
 @router.get("/benchmarks/m5/attribution")
 def m5_attribution(request: Request) -> dict[str, Any]:
-    bd = request.app.state.settings.m5_benchmarks_dir
-    return _read_m5_json(bd / "phase6d_policy_attribution.json")
+    """Serve RC2-C34 timing-corrected Shapley attribution as primary; preserve Phase 6 as superseded."""
+    s = request.app.state.settings
+    return _read_m5_json(
+        s.m5_benchmarks_dir / "rc2_c34_attribution.json",
+        s.bundled_benchmarks_dir / "c34_attribution_summary.json",
+        correction_status="rc2_c34_corrected_primary",
+    )
 
 
 @router.get("/benchmarks/m5/calibration")
 def m5_calibration(request: Request) -> dict[str, Any]:
-    bd = request.app.state.settings.m5_benchmarks_dir
-    return _read_m5_json(bd / "phase6e_ltd_calibration.json")
+    s = request.app.state.settings
+    return _read_m5_json(
+        s.m5_benchmarks_dir / "phase6e_ltd_calibration.json",
+        s.bundled_benchmarks_dir / "calibration_summary.json",
+        correction_status="retrospective_pre_fold4_calibration",
+    )
 
 
 @router.get("/benchmarks/m5/full-scale")
 def m5_full_scale(request: Request) -> dict[str, Any]:
-    bd = request.app.state.settings.m5_benchmarks_dir
-    return _read_m5_json(bd / "phase6d_full30k_112d.json")
+    """Serve RC2-C34 timing-corrected 10-store 30,490-SKU x 112d results as primary."""
+    s = request.app.state.settings
+    return _read_m5_json(
+        s.m5_benchmarks_dir / "rc2_c34_full30k_112d.json",
+        s.bundled_benchmarks_dir / "c34_full30k_112d_summary.json",
+        correction_status="rc2_c34_corrected_primary",
+    )

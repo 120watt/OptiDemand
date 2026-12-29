@@ -292,6 +292,9 @@ def get_local_datasets(
         total=len(items),
         ready_count=ready_count,
         issue_count=len(items) - ready_count,
+        container_mode=settings.container_mode,
+        arbitrary_paths_allowed=settings.can_register_arbitrary_paths,
+        import_dir_hint=settings.import_dir_hint,
     )
 
 
@@ -317,7 +320,7 @@ def register_local_dataset(
         raw_path=body.path,
         name=body.name,
         suggested_mapping=raw_map,
-        is_local_dev=settings.is_local_dev_env,
+        is_local_dev=settings.can_register_arbitrary_paths,
         max_rows=settings.max_csv_rows,
         max_upload_bytes=settings.max_upload_bytes,
     )

@@ -61,6 +61,9 @@ export type LocalSourceListResponse = {
   total: number;
   ready_count: number;
   issue_count: number;
+  container_mode?: boolean;
+  arbitrary_paths_allowed?: boolean;
+  import_dir_hint?: string | null;
 };
 function multipart(input: Preview | Upload) {
   const data = new FormData();

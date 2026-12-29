@@ -307,9 +307,13 @@ function AttributionTab() {
           string,
           unknown
         >;
+        const hist = (d.historical_superseded ?? {}) as Record<string, unknown>;
+        const ci = (d.headline_ci95 ?? {}) as Record<string, unknown>;
         const shap = (
           (d.shapley_attribution as Record<string, unknown> | undefined)
-            ?.headline_cube ?? {}
+            ?.headline_cube ??
+          d.headline_cube_shapley ??
+          {}
         ) as Record<string, unknown>;
         const vals = (shap.shapley_values_dollars ?? {}) as Record<
           string,
@@ -346,51 +350,47 @@ function AttributionTab() {
           ],
         };
 
+        const srcLabel =
+          env.artifact_source === "bundled_aggregate_summary"
+            ? "Bundled aggregate summary (not computed this session)"
+            : "Local full artifact (read-only)";
+
         return (
           <div className="stack">
             <div className="callout-info stack">
+              <div className="row spread wrap">
+                <strong>Primary Result — RC2-C34 Timing-Corrected 3-Store Shapley (9,147 SKUs)</strong>
+                <Badge tone="positive">RC2-C34 Primary · {srcLabel}</Badge>
+              </div>
               <div>
-                <strong>Reconciliation (3 separate non-conflated comparisons):</strong>{" "}
-                Phase 6A historical baseline showed{" "}
-                <strong>{String(rec.phase6a_reduction_pct)}%</strong> (
-                {formatUsd(Number(rec.phase6a_sn7_cost))} →{" "}
-                {formatUsd(Number(rec.phase6a_ss_policy_cost))}). Matched Phase 6D
-                attribution (equal OOF residual std) showed{" "}
-                <strong>{String(rec.phase6d_reduction_pct)}%</strong> (
-                {formatUsd(Number(rec.phase6d_matched_sn7_cost))} →{" "}
-                {formatUsd(Number(rec.phase6d_ss_policy_cost))}). Full 10-store
-                Phase 6E (30,490 SKUs × 112d, empirical block SS) showed{" "}
-                <strong>-46.62%</strong> vs SN7 (R,S).
+                Exact EOD <code>(t+1)//7</code> slicing across <code>CA_1</code>,{" "}
+                <code>TX_2</code>, <code>WI_2</code> (112 days, conserved): headline
+                reduction{" "}
+                <strong>
+                  {formatPct(Number(d.headline_reduction_pct ?? -41.8), 2)}
+                </strong>{" "}
+                ({formatUsd(Number(shap.total_delta_dollars ?? -109135.99))}, 95%
+                7-day MBB CI [{formatUsd(Number(ci.ci95_low_dollars ?? -125733.56))},{" "}
+                {formatUsd(Number(ci.ci95_high_dollars ?? -89919.98))}]).
               </div>
               <small>
-                <strong>Key methodological disclosures:</strong> (1) Under the $2.00 fixed
-                ordering fee, matched EOQ policy comparisons do NOT establish
-                LightGBM forecast superiority over Seasonal Naive — EOQ batching
-                and (R,s,S) policy structure drive the majority of simulated cost
-                reduction. (2) <strong>Timing correction (RC2-C34 recomputed):</strong>{" "}
-                Preserved Phase 6 M5 scripts indexed weekly forecasts 7 days early
-                (<code>d_1802..d_1814</code> instead of <code>d_1809..d_1821</code> at
-                review <code>d_1808</code>) — a timing defect, not future leakage.
-                Frozen artifacts above are preserved unaltered; in the separately
-                versioned corrected 3-store Shapley rerun (
-                <code>rc2_c34_attribution.json</code>, exact EOD{" "}
-                <code>(t+1)//7</code> slicing, conserved), headline reduction is{" "}
-                <strong>−41.80%</strong> (−$109,135.99, 95% CI [−$125,733.56,
-                −$89,919.98]): Policy+EOQ <strong>−$147,815.84</strong> (79.26% of
-                |Shapley| sum), Forecast <strong>+$37,090.37</strong> (19.89%), Safety
-                Stock <strong>+$1,589.48</strong> (0.85%).
+                <strong>Key methodological disclosure:</strong> Under the $2.00 fixed
+                ordering fee, <strong>(R,s,S)+EOQ batching drives 79.26%</strong> of
+                |Shapley| sum (−$147,815.84). A more accurate point forecast can
+                still yield higher simulated inventory cost under a given policy
+                (Forecast: +$37,090.37 / 19.89%; Safety Stock: +$1,589.48 / 0.85%).
               </small>
             </div>
             <Card className="stack">
               <EChartBox
-                title="Exact 3-Player Shapley Attribution ($ Impact)"
+                title="Exact 3-Player Shapley Attribution — RC2-C34 Corrected ($ Impact)"
                 option={opt}
                 height={280}
               />
               <small>
-                Negative values reduce total cost; positive values raise cost.
-                Policy structure ((R,s,S)+EOQ) drives the majority of savings —
-                do not attribute these savings solely to LightGBM.
+                Negative values reduce total simulated cost; positive values raise
+                cost. Outcomes are simulated under documented assumptions (not
+                observed commercial P&amp;L).
               </small>
               <Facts
                 data={Object.fromEntries(
@@ -405,15 +405,29 @@ function AttributionTab() {
               <h2>Methodology notes</h2>
               <Facts
                 data={{
-                  "Artifact commit": String(d.git_commit),
+                  "Source commit": String(d.git_commit ?? "03ae1a4"),
+                  "Artifact provenance": srcLabel,
                   "Total cube delta": formatUsd(
                     Number(shap.total_delta_dollars ?? 0),
                   ),
                   "Efficiency verified": shap.efficiency_verified ? "Yes" : "No",
-                  "Phase 6A note": String(rec.phase6a_baseline_note ?? ""),
-                  "Matched 6D note": String(rec.phase6d_baseline_note ?? ""),
+                  "Reconciliation note": String(rec.primary_c34_note ?? ""),
                 }}
               />
+              <details className="advanced-params">
+                <summary>
+                  Historical / Superseded Results (Phase 6 7-day-early timing defect)
+                </summary>
+                <div className="stack" style={{ marginTop: 8 }}>
+                  <small>{String(hist.superseded_reason ?? "")}</small>
+                  <Facts
+                    data={{
+                      "Phase 6A initial (superseded)": `${String(hist.phase6a_initial_reduction_pct ?? -47.15)}% (${formatUsd(Number(hist.phase6a_sn7_cost ?? 307531.87))} → ${formatUsd(Number(hist.phase6a_ss_policy_cost ?? 162542.5))})`,
+                      "Phase 6D matched (superseded)": `${String(hist.phase6d_frozen_reduction_pct ?? -44.52)}% (${formatUsd(Number(hist.phase6d_frozen_matched_sn7_cost ?? 292992.98))} → ${formatUsd(Number(hist.phase6d_frozen_ss_policy_cost ?? 162542.5))})`,
+                    }}
+                  />
+                </div>
+              </details>
             </Card>
           </div>
         );
@@ -725,20 +739,33 @@ function FullScaleTab() {
                 </div>
               </div>
               <small>
-                Phase 6D.6 10-store replication (3,414,880 SKU-days). Matched EOQ
-                policy results do NOT prove LightGBM outperforms Seasonal Naive
-                (frozen: LGBM +$12,707.39 / +2.54%, 95% CI [−$7,201.03, +$31,023.56])
-                under the $2.00 fixed ordering fee.{" "}
-                <strong>Timing correction (RC2-C34 recomputed):</strong> frozen Phase 6
-                scripts indexed weekly forecasts 7 days early (preserved unaltered above).
-                In the separately versioned corrected 10-store rerun (
-                <code>rc2_c34_full30k_112d.json</code>, exact EOD{" "}
-                <code>(t+1)//7</code> slicing, conserved), all policies improved:
-                SN7 (R,S) $854,902.55 (−10.90%), SN7 (R,s,S)+EOQ $457,680.69 (−8.37%),
-                STSB7 (R,s,S)+EOQ $477,866.82 (−7.05%), LGBM (R,S) $1,048,976.60 (−6.23%),
-                and LGBM (R,s,S)+EOQ $484,673.72 (−5.37%; +$26,993.02 / +5.90% vs SN7,
-                95% CI [+$13,587.69, +$35,607.35]). Full CSV export includes all columns.
+                <strong>Primary result — RC2-C34 timing-corrected 10-store rerun</strong>{" "}
+                (exact EOD <code>(t+1)//7</code> slicing, conserved{" "}
+                <code>4,628,919</code> demand units across{" "}
+                <code>3,414,880</code> SKU-days; provenance:{" "}
+                {env.artifact_source === "bundled_aggregate_summary"
+                  ? "bundled aggregate summary"
+                  : "local full artifact"}
+                ). Matched-policy LightGBM (R,s,S)+EOQ vs Seasonal Naive 7
+                (R,s,S)+EOQ:{" "}
+                <strong>+$26,993.02 (+5.90% from unrounded daily totals; $0.01 rounding vs totals)</strong>
+                , 95% 7-day MBB CI [+$13,587.69, +$35,607.35] — a more accurate
+                point forecast can still yield higher simulated cost under a given
+                policy.
               </small>
+              <details className="advanced-params">
+                <summary>
+                  Historical / Superseded Results (Frozen Phase 6D.6 — 7-day-early timing)
+                </summary>
+                <small style={{ display: "block", marginTop: 6 }}>
+                  Preserved for auditability only (not primary). In frozen Phase
+                  6D.6 (<code>weekly[t//7]</code>, 7 days early, zero future-target
+                  leakage): SN7 (R,S) $959,522.85, SN7 (R,s,S)+EOQ $499,488.86,
+                  STSB7 (R,s,S)+EOQ $514,100.59, LGBM (R,S) $1,118,631.14, LGBM
+                  (R,s,S)+EOQ $512,196.25 (−46.62% vs SN7 (R,S); +$12,707.39 /
+                  +2.54% vs SN7 (R,s,S)+EOQ).
+                </small>
+              </details>
               <DataTable
                 id={`m5-fullscale-${viewMode === "Cost" ? "cost" : "ops"}`}
                 density={density}
