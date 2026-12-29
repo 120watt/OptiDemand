@@ -1,6 +1,6 @@
 # OptiDemand v1.1.0 candidate
 
-- Add an optional local LightGBM profile alongside XGBoost and six statistical models. Standard images retain the XGBoost dependency policy.
+- Enable LightGBM and XGBoost alongside six statistical models in the Windows launcher. Standard images retain the XGBoost dependency policy.
 - Bind TreeSHAP to a trained booster artifact, show elapsed training and validation time and model file size, and recommend by validation WMAPE within a run.
 - Add a [rolling-origin benchmark](mini_benchmark.md) with three selection folds and a separate final window.
 - Refresh container runtimes and add persistent Windows start and stop commands. Read the [security disclosure](SECURITY_AND_DEPLOYMENT.md) before using local LightGBM.

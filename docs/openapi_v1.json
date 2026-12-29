@@ -4149,7 +4149,7 @@
             "type": "array",
             "minItems": 1,
             "title": "Models",
-            "description": "Unique list of supported models. Note: xgb_tweedie and optional lgbm_tweedie use /train for multi-step evaluation."
+            "description": "Unique list of supported models. Note: xgb_tweedie and lgbm_tweedie use /train for multi-step evaluation."
           },
           "horizon_days": {
             "type": "integer",

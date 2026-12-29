@@ -469,7 +469,7 @@ def get_dataset_explainability(
         raise APIError(
             422,
             "invalid_model_name",
-            f"Explainability supports 'xgb_tweedie' or optional 'lgbm_tweedie', got '{model_name}'.",
+            f"Explainability supports 'xgb_tweedie' or 'lgbm_tweedie', got '{model_name}'.",
         )
     ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
     if ver is None:
@@ -490,7 +490,7 @@ def get_dataset_explainability(
             raise APIError(
                 422,
                 "invalid_model_name",
-                f"Explainability supports 'xgb_tweedie' or optional 'lgbm_tweedie', got '{bundles[0].row.model_name}'.",
+                f"Explainability supports 'xgb_tweedie' or 'lgbm_tweedie', got '{bundles[0].row.model_name}'.",
             )
     else:
         candidates = [model_name] if model_name else ["xgb_tweedie", "lgbm_tweedie"]

@@ -56,6 +56,7 @@ const DEFAULT_SELECTED: ModelKey[] = [
   "moving_average_28",
   "seasonal_tsb_7",
   "xgb_tweedie",
+  ...(import.meta.env.VITE_DUAL_BOOST === "true" ? (["lgbm_tweedie"] as const) : []),
 ];
 
 function isAsyncJob(
@@ -570,7 +571,7 @@ export function Forecasting() {
         <div>
           <h2>Training &amp; evaluation configuration</h2>
           <small>
-            Train &amp; compare statistical baselines and XGBoost Tweedie
+            Train &amp; compare statistical baselines, LightGBM and XGBoost Tweedie
             chronologically on the active uploaded dataset.
           </small>
         </div>
@@ -593,7 +594,7 @@ export function Forecasting() {
       </div>
 
       <div className="row wrap">
-        <Button onClick={() => setSelected([...ALL_MODELS])}>Select all (requires local LightGBM)</Button>
+        <Button onClick={() => setSelected([...ALL_MODELS])}>Select all models</Button>
         {ALL_MODELS.map((m) => (
           <label key={m} className="check-pill">
             <input
@@ -714,7 +715,7 @@ export function Forecasting() {
                 {latestModels.length === 0 ? (
                   <EmptyState title="No trained models for this dataset version yet">
                     <p>
-                      Train baselines or XGBoost Tweedie in{" "}
+                      Train baselines, LightGBM or XGBoost Tweedie in{" "}
                       <Button
                         onClick={() => {
                           setUserChoseTab(true);
@@ -1022,7 +1023,7 @@ export function Forecasting() {
                 <EmptyState title="No models trained for this dataset version yet">
                   <p>
                     Open <strong>Training &amp; Configuration</strong> to train
-                    baselines and XGBoost Tweedie.
+                    baselines, LightGBM and XGBoost Tweedie.
                   </p>
                 </EmptyState>
               )}
@@ -1049,7 +1050,7 @@ export function Forecasting() {
                 <h2>Rolling-origin baseline backtest</h2>
                 <small>
                   Evaluates statistical baselines across chronological folds.
-                  XGBoost Tweedie (and optional LightGBM) use chronological
+                  LightGBM and XGBoost Tweedie use chronological
                   evaluation in Train &amp; Evaluate.
                 </small>
               </div>
@@ -1189,8 +1190,8 @@ export function Forecasting() {
         <EmptyState title="No boosting model trained for this dataset version">
           <p>
             Feature importance and per-SKU TreeSHAP log-link contributions come
-            directly from this dataset&apos;s own native XGBoost (or optional
-            LightGBM) artifact — M5 SHAP values are never reused for uploaded
+            directly from this dataset&apos;s own native LightGBM or XGBoost
+            artifact — M5 SHAP values are never reused for uploaded
             datasets.
           </p>
         </EmptyState>

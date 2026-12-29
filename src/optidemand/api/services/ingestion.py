@@ -45,7 +45,7 @@ FORECAST_FEATURE_USAGE_DISCLOSURE: dict[str, Any] = {
     "note": (
         "promo, holiday, price, and region are validated, preserved in canonical Parquet, and surfaced in EDA & causal "
         "feature tables. Retail price converts to unit cost proxy via assumed_gross_margin in inventory optimization. "
-        "Custom xgb_tweedie (and optional lgbm_tweedie) do NOT currently consume promo, holiday, price, or region "
+        "Custom xgb_tweedie and lgbm_tweedie do NOT currently consume promo, holiday, price, or region "
         "because future schedules are not provided at forecast origin."
     ),
 }

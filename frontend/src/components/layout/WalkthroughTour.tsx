@@ -73,11 +73,11 @@ export const TOUR_STEPS: TourStep[] = [
     badge: "Planning",
     path: "/forecasting",
     summary:
-      "Train and compare Seasonal Naive, Moving Average, Croston/SBA, TSB, and XGBoost Tweedie models chronologically.",
+      "Train and compare Seasonal Naive, Moving Average, Croston/SBA, TSB, LightGBM, and XGBoost Tweedie models chronologically.",
     bullets: [
       "Select a Primary model, Compare with another model, or view all compatible forecasts.",
       "P10–P90 bands appear only for calibrated direct-horizon days — never fabricated over tails.",
-      "Feature importance & per-SKU TreeSHAP explain why XGBoost raised or lowered demand.",
+      "Feature importance & per-SKU TreeSHAP explain why LightGBM or XGBoost raised or lowered demand.",
     ],
   },
   {

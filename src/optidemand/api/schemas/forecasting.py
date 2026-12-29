@@ -122,7 +122,7 @@ class BacktestRequest(BaseModel):
     models: list[ModelName] = Field(
         default_factory=lambda: ["seasonal_naive_7", "moving_average_28", "tsb_intermittent", "seasonal_tsb_7"],
         min_length=1,
-        description="Unique list of supported models. Note: xgb_tweedie and optional lgbm_tweedie use /train for multi-step evaluation.",
+        description="Unique list of supported models. Note: xgb_tweedie and lgbm_tweedie use /train for multi-step evaluation.",
     )
     horizon_days: int = Field(default=14, ge=1, le=28, description="Forecast horizon per fold in days (1-28).")
     n_folds: int = Field(default=2, ge=1, le=4, description="Number of rolling chronological folds (1-4).")

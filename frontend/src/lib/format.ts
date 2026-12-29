@@ -61,7 +61,7 @@ const MODEL_LABELS: Record<string, string> = {
   seasonal_tsb_7: "Seasonal TSB (7d)",
   xgb_tweedie: "XGBoost (Tweedie p=1.2)",
   xgb_tweedie_oof_val: "XGBoost (Tweedie, OOF validation)",
-  lgbm_tweedie: "LightGBM (Tweedie p=1.2, optional)",
+  lgbm_tweedie: "LightGBM (Tweedie p=1.2)",
   lgbm_tweedie_oof_val: "LightGBM (Tweedie, OOF validation)",
   lgbm_forecast_driven: "LightGBM Forecast-Driven (R,S)",
   lgbm_uncertainty_aware: "LightGBM Uncertainty-Aware",

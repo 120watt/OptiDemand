@@ -12,6 +12,8 @@ RUN npm ci
 
 COPY frontend/ ./
 
+ARG VITE_DUAL_BOOST=false
+ENV VITE_DUAL_BOOST=${VITE_DUAL_BOOST}
 ARG VITE_SUPPORT_EMAIL=""
 ENV VITE_SUPPORT_EMAIL=${VITE_SUPPORT_EMAIL}
 # Same-origin browser requests proxied by Nginx (/api/v1 -> http://api:8000/api/v1)

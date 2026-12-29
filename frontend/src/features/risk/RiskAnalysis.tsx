@@ -491,7 +491,7 @@ export function RiskAnalysis() {
             >
               <option value="">Default</option>
               <option value="xgb_tweedie">XGBoost (Tweedie p=1.2)</option>
-              <option value="lgbm_tweedie">LightGBM (Tweedie p=1.2, optional)</option>
+              <option value="lgbm_tweedie">LightGBM (Tweedie p=1.2)</option>
               <option value="seasonal_naive_7">Seasonal Naive (7d)</option>
               <option value="moving_average_28">Moving Average (28d)</option>
               <option value="seasonal_tsb_7">Seasonal TSB (7d)</option>

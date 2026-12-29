@@ -1,5 +1,10 @@
 # Trusted single-user laptop only. Production builds retain the app extra.
 services:
+  web:
+    image: optidemand-web:local-boost
+    build:
+      args:
+        VITE_DUAL_BOOST: "true"
   api:
     image: optidemand-api:local-boost
     build:

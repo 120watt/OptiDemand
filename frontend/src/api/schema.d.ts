@@ -869,7 +869,7 @@ export interface components {
             version?: number | null;
             /**
              * Models
-             * @description Unique list of supported models. Note: xgb_tweedie and optional lgbm_tweedie use /train for multi-step evaluation.
+             * @description Unique list of supported models. Note: xgb_tweedie and lgbm_tweedie use /train for multi-step evaluation.
              */
             models?: ("last_value_naive" | "seasonal_naive_7" | "moving_average_28" | "croston_sba" | "tsb_intermittent" | "seasonal_tsb_7" | "xgb_tweedie" | "lgbm_tweedie")[];
             /**
