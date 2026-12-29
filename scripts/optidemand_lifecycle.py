@@ -339,6 +339,14 @@ def _port_listening_pid(host: str, port: int) -> int | None:
         out2 = proc2.stdout.strip()
         if out2.isdigit():
             return int(out2)
+        # Restricted Windows sessions may hide listener ownership from CIM.
+        # Check bind availability without connecting to the other service.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                probe.bind((host, port))
+            except OSError:
+                return -1
         return None
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         return -1 if sock.connect_ex((host, port)) == 0 else None
@@ -635,7 +643,8 @@ def cmd_start(root: Path, *, api_port: int, ui_port: int, no_browser: bool) -> i
             for label, port in (("API", api_port), ("UI", ui_port)):
                 owner = _port_listening_pid(host, port)
                 if owner is not None:
-                    print(f"[ERROR] Port {port} ({label}) is already in use (PID {owner}). Stop existing service first.")
+                    detail = f" (PID {owner})" if owner > 0 else ""
+                    print(f"[ERROR] Port {port} ({label}) is unavailable{detail}. Choose another port.")
                     return EXIT_PORT
 
             launch_id = str(uuid.uuid4())
