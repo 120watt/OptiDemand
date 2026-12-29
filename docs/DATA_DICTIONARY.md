@@ -17,24 +17,24 @@
 
 | Canonical Field | Auto-Detect Aliases | Required | Type | Notes |
 |---|---|---|---|---|
-| `date` | `date` | Yes | `datetime64[ns]` | Strictly parsed ISO dates (`1900–2200`) |
-| `store_id` | `store_id` | Yes | `string` | Non-empty store identifier |
-| `item_id` | `item_id` | Yes | `string` | Non-empty item/SKU identifier |
+| `date` | `date` | Yes | `datetime64[ns]` | Strictly parsed ISO dates (`1900–2200`; RC2 Codex A enforces string-read preservation against numeric date coercion in CSV) |
+| `store_id` | `store_id` | Yes | `string` | Non-empty store identifier (RC2 Codex A enforces string-read preservation against leading-zero loss like `"001"`) |
+| `item_id` | `item_id` | Yes | `string` | Non-empty item/SKU identifier (preserved as string) |
 | `quantity` | `units_sold` | Yes | `float64` | Recorded demand (`>= 0`; negative values rejected) |
 | `price` | `unit_price`, `price` | No | `float64` | Non-positive/invalid values stored as `NaN`; fallback to median valid price or `default_retail_price` |
 | `promo` | `promo_flag`, `promo` | No | `int8` | Preserved in Parquet/EDA/feature tables; not fed into custom `lgbm_tweedie` |
 | `holiday` | `holiday_flag`, `holiday` | No | `int8` | Preserved in Parquet/EDA/feature tables; not fed into custom `lgbm_tweedie` |
-| `category` | `category` | No | `string` | Last observed category per series; defaults to `GENERAL` when omitted |
+| `category` | `category` | No | `string` | Last observed category per `(store_id, item_id)` sorted by date; defaults to `GENERAL` when omitted *(aligned across services in RC2 Codex A)* |
 | `region` | `region` | No | `string` | Preserved in Parquet/EDA; defaults to `UNKNOWN` when omitted |
 
 ## 3. Missing Calendar Dates vs Observed Zero Sales
 - **Observed zero sale:** A row is present for `(store_id, item_id, date)` with `quantity == 0`.
-- **Missing calendar date:** No row exists for `(store_id, item_id, date)` inside that series' observed `[min_date, max_date]` span. Stored as `null` in `/series` and masked `False` (`active_wide`) in forecasting panels — **never silently filled with zero**.
+- **Missing calendar date:** No row exists for `(store_id, item_id, date)` inside that series' observed `[min_date, max_date]` span. Stored as `null` in `/series` and masked `False` (`active_wide`) in forecasting panels — **never silently filled with zero**. *(RC2 Codex B enforces missingness handling inside inventory evaluation panels as well.)*
 - **Important EDA denominator distinction:**
   - `mean_quantity` = `total_quantity / observed_rows`
   - `avg_daily_total_quantity` = `total_quantity / calendar_span_days` (used for equal-length preceding-window comparisons)
   - `zero_sales_pct` = `observed_zero_rows / observed_rows * 100`
-  - `data_coverage_pct` = `observed_rows / expected_series_span_cells * 100`
+  - `data_coverage_pct` = `observed_rows / expected_series_span_cells * 100` (within-span coverage; RC2 Codex A adds requested-window coverage & matched-assortment comparison metadata)
 
 ## 4. Leading SKU Selection Rule
-Whenever `store_id` and/or `item_id` are omitted across `/series`, `/inventory/recommend`, `/inventory/monte-carlo`, `/explain`, and `/skus`, OptiDemand deterministically selects the SKU matching the highest **total observed demand** (strictly within the eligible historical slice), breaking ties by `(store_id ASC, item_id ASC)`.
+Whenever `store_id` and/or `item_id` are omitted across `/series`, `/inventory/recommend`, `/inventory/monte-carlo`, and `/explain`, OptiDemand deterministically selects the SKU matching the highest **total observed demand** (strictly within the eligible historical slice), breaking ties by `(store_id ASC, item_id ASC)`. `/datasets/{id}/skus` returns the complete **ordered catalog** with server-side search, store/category filtering, and pagination.

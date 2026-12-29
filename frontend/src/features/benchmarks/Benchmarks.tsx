@@ -357,11 +357,16 @@ function AttributionTab() {
                 <strong>-46.62%</strong> vs SN7 (R,S).
               </div>
               <small>
-                <strong>Key methodological disclosure:</strong> Under the $2.00 fixed
+                <strong>Key methodological disclosures:</strong> (1) Under the $2.00 fixed
                 ordering fee, matched EOQ policy comparisons do NOT establish
                 LightGBM forecast superiority over Seasonal Naive — EOQ batching
                 and (R,s,S) policy structure drive the majority of simulated cost
-                reduction.
+                reduction. (2) <strong>Timing qualification (RC2-C34):</strong>{" "}
+                Preserved Phase 6 M5 scripts indexed weekly forecasts 7 days early
+                (<code>d_1802..d_1814</code> instead of <code>d_1809..d_1821</code> at
+                review <code>d_1808</code>) — a timing defect, not future leakage.
+                Frozen artifacts are preserved unaltered; exact magnitude requires a
+                separately versioned rerun.
               </small>
             </div>
             <Card className="stack">
@@ -663,9 +668,13 @@ function FullScaleTab() {
                 </div>
               </div>
               <small>
-                10-store replication (3,414,880 SKU-days). Matched EOQ policy
-                results do NOT prove LightGBM outperforms Seasonal Naive under
-                the $2.00 fixed ordering fee; full CSV export includes all columns.
+                Phase 6D.6 10-store replication (3,414,880 SKU-days). Matched EOQ
+                policy results do NOT prove LightGBM outperforms Seasonal Naive
+                (LGBM costs +$12,707.39 / +2.54%, 95% CI [−$7,201.03, +$31,023.56])
+                under the $2.00 fixed ordering fee.{" "}
+                <strong>Timing qualification (RC2-C34):</strong> frozen Phase 6 M5
+                scripts indexed weekly forecasts 7 days early; preserved unaltered
+                until a separately versioned rerun. Full CSV export includes all columns.
               </small>
               <DataTable
                 id={`m5-fullscale-${viewMode === "Cost" ? "cost" : "ops"}`}

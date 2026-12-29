@@ -23,13 +23,13 @@ flowchart LR
 ---
 
 ## Key Verified Capabilities
-- **Data Ingestion & Quality:** CSV/Parquet upload with streaming byte cap (`50 MB` default), pre-commit `/datasets/preview`, canonical optional column auto-detection (with explicit `null` exclusion), immutable versioning (`v1`, `v2`, …), and strict separation between **missing calendar dates** and **observed zero sales**.
+- **Data Ingestion & Quality:** CSV/Parquet upload with streaming byte cap (`50 MiB` upload / `55 MiB` request body default), pre-commit `/datasets/preview`, canonical optional column auto-detection (with explicit `null` exclusion), immutable versioning (`v1`, `v2`, …), and strict separation between **missing calendar dates** and **observed zero sales**.
 - **Chart-First Forecasting:** Continuous observed history, distinct chronological validation vs future forecast origins, explicit `strict_model` & `strict_horizon` toggles, direct-horizon `P10–P90` residual intervals (date-aligned, never extrapolated onto tail days), keyed chart/table toggle with CSV/PNG parity, baseline Δ comparison, and **native LightGBM gain + TreeSHAP `pred_contrib=True` explainability** for custom datasets.
-- **Result Integrity Snapshots:** Every calculation (`Inventory Planner`, `Policy Simulation`, `Monte Carlo`, `Budget Optimizer`, `Forecasting`) binds results to an immutable, collision-safe parameter & model-artifact snapshot (`useCalculationSnapshot`). Editing any assumption or retraining immediately marks results **Outdated** and disables all exports (`CSV`, `JSON`, `Export Order CSV`, `Download Diagnostic CSV`, and `DataTable` `Export CSV`).
-- **Inventory Planning & Policy Simulation:** Deterministic leading-SKU resolution (`(-observed_volume, store_id, item_id)`), `"Why this order?"` backend-derived step breakdown (`Expected demand + Safety stock − Position → MOQ → Case pack → Capacity`), exact protection horizon `P = R + max(L − 1, 0)`, lost-sales & backorder modes, and capacity-clamped shortage recomputation.
-- **Risk Analysis & Stress Testing:** Common random numbers (CRN) Monte Carlo with demand/lead-time/cost shock presets, reproducible RNG seed, and side-by-side **Baseline vs Stress Delta** comparison.
-- **Portfolio Budget Optimizer (HiGHS MILP):** Discrete Multiple-Choice Knapsack optimizing budget, optional warehouse capacity, MOQ, case pack, and `min_fill_rate_pct` (`0–100%`), with independent post-solver verification and **fail-closed** `409` actionable export gating on infeasible plans.
-- **Scalability & Usability:** Server-side debounced `/datasets/{id}/skus` search/filter/pagination (verified beyond 200 SKUs), browser-local **Saved Planning Scenarios**, light (default) & dark themes, offline Inter typography, responsive layouts (`360px`–`1920px`).
+- **Result Integrity Snapshots:** Every calculation (`Inventory Planner`, `Policy Simulation`, `Monte Carlo`, `Budget Optimizer`, `Forecasting`) binds results to an immutable, collision-safe parameter & model-artifact snapshot (`useCalculationSnapshot`). Editing any assumption or retraining immediately marks results **Outdated** and disables UI exports (`CSV`, `JSON`, `Export Order CSV`, `Download Diagnostic CSV`, and `DataTable` `Export CSV`). *(Backend RC2 work hardens per-experiment immutable artifact directories and companion array SHA-256 verification.)*
+- **Inventory Planning & Policy Simulation:** Deterministic leading-SKU resolution (`(-observed_volume, store_id, item_id)`), `"Why this order?"` backend-derived step breakdown (showing selected CSL/fill target basis, protection demand, safety stock adjustment, inventory position, MOQ, case pack, and capacity clamp), exact protection horizon `P = R + max(L − 1, 0)`, lost-sales & backorder modes, and capacity-clamped shortage recomputation.
+- **Risk Analysis & Stress Testing:** Common random numbers (CRN) Monte Carlo comparing competing policies within a scenario using block-resampled residuals and demand/lead-time/cost shock presets, reproducible RNG seed, and matched Baseline vs Stress paired comparison. *(Note: RC2 replaces ad-hoc client pairing with path-indexed server-side paired CRN inference.)*
+- **Portfolio Budget Optimizer (HiGHS MILP):** Discrete Multiple-Choice Knapsack minimizing protection-period expected relevant cost proxy (terminal surplus/shortage) subject to budget, optional warehouse capacity, MOQ, case pack, and `min_fill_rate_pct` (`0–100%`), with independent post-solver verification, distinct Funded/Partial/Deferred/No-order counts, and **fail-closed** `409` gating on standalone actionable optimization CSV exports.
+- **Scalability & Usability:** Server-side debounced `/datasets/{id}/skus` ordered catalog search/filter/pagination (verified beyond 200 SKUs), browser-local **Saved Planning Scenarios** (schema v2), light (default) & dark themes, offline Inter typography, responsive layouts (`360px`–`1920px`).
 
 ---
 
@@ -43,7 +43,7 @@ flowchart LR
 | Strict lag-56 pre-holdout eligible | **44,320,517** | Excludes cold-start 56d and locked holdout |
 | Full 10-store H28 point training rows | **46,027,957** | Unique active pre-holdout rows |
 | Locked final holdout (`d_1914..d_1941`) | **853,720** | `30,490` series × `28` days (opened once) |
-| Phase 6E full-scale simulation (`d_1802..d_1913`) | **3,414,880** | `30,490` series × `112` days (`4,628,919` units conserved) |
+| Phase 6D.6 full-scale simulation (`d_1802..d_1913`) | **3,414,880** | `30,490` series × `112` days (`4,628,919` units conserved) |
 
 ### Locked Holdout Leaderboard (`30,490` series × `28d`)
 | Model | WRMSSE | WMAPE | RMSE | MAE | Rel. Bias |
@@ -51,25 +51,28 @@ flowchart LR
 | **LightGBM Direct 3-Bucket (`Tweedie p=1.2`)** | **0.64816** | **71.82%** | **2.12201** | **1.03619** | **-5.80%** |
 | Seasonal Naive (7d) | 0.86970 | 86.22% | 2.67689 | 1.24397 | -7.36% |
 | Croston Classic | 1.05668 | 75.50% | 2.23810 | 1.08939 | -0.20% |
-| TSB Intermittent | 1.06998 | 73.46% | 2.21089 | 1.05987 | -3.21% |
+| TSB Intermittent | 1.06998 | 73.46% | 2.21089 | 1.05987 | -3.20% |
 
 *PyTorch GRU was evaluated only on a **600-series CPU subset** (NOT full 30,490 SKUs). No LSTM model is implemented.*
 
 ### Policy Attribution & Full-Scale Inventory Simulation (`$2.00/line` fee, `30%` margin proxy)
-Three **distinct, non-conflated** comparisons are reported transparently:
+Three **distinct, non-conflated** frozen comparisons are reported transparently:
 - **Phase 6A initial baseline (`9,147` SKUs, 3 stores):** `-47.15%` (`$307,531.87 → $162,542.50`)
 - **Phase 6D matched attribution (`9,147` SKUs, 3 stores, equal OOF residual std):** `-44.52%` (`$292,992.98 → $162,542.50`; exact Shapley `φ(Policy+EOQ) = -$165,015.41` [`82.68%` of `Σ|φ|`], `φ(Forecast) = +$32,259.24`, `φ(Safety Stock) = +$2,305.70`)
-- **Phase 6E full-scale replication (`30,490` SKUs, 10 stores, `112d`, empirical block SS):** **`-46.62%`** (`$959,522.85` SN7 `(R,S)` → `$512,196.25` LGBM `(R,s,S)+EOQ`; SN7 `(R,s,S)+EOQ` = **`$499,488.86`**)
+- **Phase 6D.6 full-scale replication (`30,490` SKUs, 10 stores, `112d`, empirical block SS):** **`-46.62%`** (`$959,522.85` SN7 `(R,S)` → `$512,196.25` LGBM `(R,s,S)+EOQ`; SN7 `(R,s,S)+EOQ` = **`$499,488.86`**, so LGBM costs **`+$12,707.39` / `+2.54%`**, 95% paired block-bootstrap CI `[−$7,201.03, +$31,023.56]`, i.e. no demonstrated matched-policy cost advantage)
 
-> **Crucial takeaway:** Under the `$2.00` fixed ordering fee, these simulated reductions are **primarily driven by `(R,s,S)` + EOQ batching**, not isolated LightGBM forecasting superiority over Seasonal Naive 7. All inventory outcomes are **simulated** under documented assumptions (no confirmed stockouts, lead times, or wholesale costs exist in M5 or custom uploads).
+> **Crucial disclosures:**
+> 1. **Policy vs forecast attribution:** Under the `$2.00` fixed ordering fee, these simulated reductions are **primarily driven by `(R,s,S)` + EOQ batching**, not isolated LightGBM forecasting superiority over Seasonal Naive 7.
+> 2. **Forecast timing qualification (`RC2-C34`):** An independent audit found that the preserved Phase 6 M5 scripts (`run_phase6_experiments.py`, `run_phase6d_attribution.py`, `run_phase6d_full30k_112d.py`) indexed `weekly[t // 7, :, :P]` at review offset 6 (`d_1808`), consuming forecast window `d_1802..d_1814` instead of `d_1809..d_1821` (**7 days early** — a timing defect, NOT future-target leakage). Every frozen report is preserved unaltered; impact magnitude requires a separately versioned rerun.
+> 3. **Simulated outcomes only:** M5 and custom uploads contain no confirmed stockouts, lead times, or wholesale costs.
 
 ---
 
 ## Quick Start (Windows Local)
 
 ### Prerequisites
-- **Python 3.12** (with [`uv`](https://docs.astral.sh/uv/) recommended)
-- **Node.js 20+ (LTS)** and `npm`
+- **Python 3.12** (with [`uv`](https://docs.astral.sh/uv/) required for fresh setup unless `.venv` already exists)
+- **Node.js `^20.19.0 || >=22.12.0`** (Vite 8 requirement) and `npm`
 
 ### One-Command Setup & Launch
 ```bat
