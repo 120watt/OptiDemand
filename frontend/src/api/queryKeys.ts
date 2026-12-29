@@ -15,8 +15,14 @@ export const queryKeys = {
   versions: (id: string) => ["datasets", id, "versions"] as const,
   eda: (id: string, query: Filters = {}) =>
     ["datasets", id, "eda", query] as const,
-  series: (id: string, query: SeriesParams = {}) =>
-    ["datasets", id, "series", query] as const,
+  series: (
+    id: string,
+    query: SeriesParams & {
+      model_name?: string;
+      model_artifact_id?: string;
+      include_extension?: boolean;
+    } = {},
+  ) => ["datasets", id, "series", query] as const,
   qualityExamples: (id: string, query: QualityParams = {}) =>
     ["datasets", id, "qualityExamples", query] as const,
   jobs: (query: JobParams = {}) => ["jobs", query] as const,

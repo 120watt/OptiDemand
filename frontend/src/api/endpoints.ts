@@ -83,7 +83,11 @@ export const api = {
     }),
   eda: (id: string, query: Filters = {}, signal?: AbortSignal) =>
     request<Eda>(datasetPath(id) + "/eda", { query, signal }),
-  series: (id: string, query: SeriesParams = {}, signal?: AbortSignal) =>
+  series: (id: string, query: SeriesParams & {
+    model_name?: string;
+    model_artifact_id?: string;
+    include_extension?: boolean;
+  } = {}, signal?: AbortSignal) =>
     request<SkuSeries>(datasetPath(id) + "/series", { query, signal }),
   qualityExamples: (
     id: string,
@@ -156,7 +160,10 @@ export const api = {
     }),
   forecasts: (
     id: string,
-    query: Params<"/api/v1/datasets/{dataset_id}/forecasts">,
+    query: Params<"/api/v1/datasets/{dataset_id}/forecasts"> & {
+      model_artifact_id?: string;
+      include_extension?: boolean;
+    },
     signal?: AbortSignal,
   ) =>
     request<ForecastsResponse>(datasetPath(id) + "/forecasts", {
@@ -203,6 +210,7 @@ export const api = {
     id: string,
     query: {
       version?: number;
+      model_artifact_id?: string;
       store_id?: string;
       item_id?: string;
       horizon_step?: number;
@@ -218,6 +226,7 @@ export const api = {
       available: boolean;
       reason?: string;
       model_name?: string;
+      feature_schema_version?: string;
       method?: string;
       causal_warning?: string;
       feature_importance?: {
@@ -235,6 +244,8 @@ export const api = {
         base_raw_margin: number;
         predicted_raw_margin: number;
         predicted_units: number;
+        saved_forecast_units?: number;
+        link_function?: string;
         note: string;
         contributions: {
           feature: string;

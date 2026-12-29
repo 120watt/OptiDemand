@@ -192,6 +192,7 @@ export function Forecasting() {
   const [seed, setSeed] = useState(42);
   const [nFolds, setNFolds] = useState(2);
   const [chartHorizon, setChartHorizon] = useState(14);
+  const [includeExtension, setIncludeExtension] = useState(false);
   const [baselineModel, setBaselineModel] = useState("seasonal_naive_7");
   const [activeTab, setActiveTab] = useState("SKU Forecast");
   const [exportErr, setExportErr] = useState<string | null>(null);
@@ -226,6 +227,7 @@ export function Forecasting() {
       history_days: 90,
       horizon_days: 28,
       include_val_pred: true,
+      include_extension: includeExtension,
     }),
     queryFn: ({ signal }) =>
       api.series(
@@ -237,6 +239,7 @@ export function Forecasting() {
           history_days: 90,
           horizon_days: 28,
           include_val_pred: true,
+          include_extension: includeExtension,
         },
         signal,
       ),
@@ -279,11 +282,17 @@ export function Forecasting() {
       await Promise.all(
         trainedModelNames.map(async (mname) => {
           try {
+            const pinnedArtifactId =
+              seriesQuery.data?.future_predictions?.[mname]?.model_artifact_id ??
+              latestModels.find((m) => m.model_name === mname)?.model_artifact_id ??
+              latestModels.find((m) => m.model_name === mname)?.id ??
+              undefined;
             const res = await api.forecasts(
               dataset,
               {
                 version: verNum,
                 model_name: mname,
+                model_artifact_id: pinnedArtifactId,
                 horizon_days: chartHorizon,
                 store_id: targetSku.store_id,
                 item_id: targetSku.item_id,
@@ -711,6 +720,8 @@ export function Forecasting() {
                   intervals={forecastIntervalQuery.data?.intervals}
                   horizon={chartHorizon}
                   onHorizonChange={setChartHorizon}
+                  includeExtension={includeExtension}
+                  onIncludeExtensionChange={setIncludeExtension}
                   intervalStatusByModel={intervalStatusMap}
                   buildCrossLinks={(activeModel) => ({
                     inventoryHref: buildWorkspaceHref("/inventory", {
@@ -1211,12 +1222,24 @@ export function Forecasting() {
                         {ex.sku_contributions.store_id} ·{" "}
                         {ex.sku_contributions.item_id}
                       </h2>
-                      <Badge tone="info">
-                        Pred ({ex.sku_contributions.target_date}):{" "}
-                        {ex.sku_contributions.predicted_units} units
-                      </Badge>
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        <Badge tone="info">
+                          Pred ({ex.sku_contributions.target_date}):{" "}
+                          {formatNum(ex.sku_contributions.predicted_units, 3)} units
+                        </Badge>
+                        {ex.sku_contributions.saved_forecast_units != null && (
+                          <Badge tone="info">
+                            Saved: {formatNum(ex.sku_contributions.saved_forecast_units, 3)} units
+                          </Badge>
+                        )}
+                      </div>
                     </div>
-                    <small>{ex.sku_contributions.note}</small>
+                    <small>
+                      {ex.sku_contributions.note}
+                      {ex.feature_schema_version
+                        ? ` · Schema: ${ex.feature_schema_version}`
+                        : ""}
+                    </small>
                     <DataTable
                       id="fc-explain-sku"
                       density={density}

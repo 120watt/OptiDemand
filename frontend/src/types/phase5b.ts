@@ -53,12 +53,21 @@ export interface TrainResponse {
 
 export interface ModelArtifactItem {
   id: string;
+  model_artifact_id?: string | null;
   experiment_id: string;
   dataset_id: string;
   dataset_version: number;
   model_name: string;
   artifact_format: string;
   artifact_sha256: string;
+  manifest_sha256?: string | null;
+  forecast_origin_date?: string | null;
+  trained_horizon_days?: number | null;
+  validation_days?: number | null;
+  validation_start_date?: string | null;
+  validation_end_date?: string | null;
+  training_rows_by_step?: Record<string, number> | null;
+  is_latest?: boolean;
   metrics: ModelMetrics;
   feature_cols: string[];
   train_rows: number;
@@ -70,6 +79,9 @@ export interface ForecastsResponse {
   dataset_id: string;
   dataset_version: number;
   model_artifact_id?: string | null;
+  experiment_id?: string | null;
+  artifact_sha256?: string | null;
+  manifest_sha256?: string | null;
   dates?: string[];
   forecast_origin_date?: string | null;
   model_requested: string | null;
@@ -77,9 +89,14 @@ export interface ForecastsResponse {
   fallback_used: boolean;
   fallback_reason: string | null;
   trained_horizon_days: number;
+  validation_days?: number | null;
+  requested_horizon_days?: number;
+  returned_days?: number;
+  truncated_days?: number;
   directly_predicted_days: number;
   extrapolated_days: number;
   extension_method: string;
+  point_source?: ("direct" | "extension" | "fallback")[];
   interval_calibration_applicable: boolean;
   direct_horizon_intervals_available?: boolean;
   calibrated_interval_days?: number;

@@ -22,6 +22,8 @@ export function ForecastComparisonChart({
   intervals,
   horizon: controlledHorizon,
   onHorizonChange,
+  includeExtension = false,
+  onIncludeExtensionChange,
   intervalStatusByModel,
   crossLinks,
   buildCrossLinks,
@@ -30,6 +32,8 @@ export function ForecastComparisonChart({
   intervals?: Intervals;
   horizon?: number;
   onHorizonChange?: (h: number) => void;
+  includeExtension?: boolean;
+  onIncludeExtensionChange?: (v: boolean) => void;
   intervalStatusByModel?: Record<string, IntervalStatusInfo>;
   crossLinks?: { inventoryHref: string; riskHref: string };
   buildCrossLinks?: (activeModel: string | null) => {
@@ -196,6 +200,22 @@ export function ForecastComparisonChart({
           />
           <span>P10–P90</span>
         </label>
+        {onIncludeExtensionChange && (
+          <label
+            htmlFor={`${idBase}-ext`}
+            className="check-pill"
+            title="Optionally plot uncalibrated periodic tail extensions beyond trained_horizon_days as a dashed line"
+          >
+            <input
+              id={`${idBase}-ext`}
+              type="checkbox"
+              aria-label="Show extended tail (uncalibrated)"
+              checked={includeExtension}
+              onChange={(e) => onIncludeExtensionChange(e.target.checked)}
+            />
+            <span>Extended tail</span>
+          </label>
+        )}
       </div>
       {((primary && pStatus) || resolvedLinks) && (
         <div className="row spread wrap">
@@ -305,6 +325,22 @@ export function ForecastComparisonChart({
             {modelName(primary)} P10–P90 band
           </span>
         )}
+        {includeExtension &&
+          primary &&
+          (data.future_predictions[primary]?.extension?.dates.length ?? 0) > 0 && (
+            <span className="row">
+              <svg width="28" height="10" aria-hidden="true">
+                <path
+                  d="M0 5H28"
+                  stroke={legend.find((x) => x.name === modelName(primary))?.color ?? "#0F766E"}
+                  strokeWidth="2.5"
+                  strokeDasharray="7 4"
+                  opacity="0.78"
+                />
+              </svg>
+              {modelName(primary)} extended tail (uncalibrated)
+            </span>
+          )}
       </div>
       <small>
         <strong>Validation vs future forecasts:</strong> Lines left of the

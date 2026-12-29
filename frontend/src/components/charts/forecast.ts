@@ -52,7 +52,12 @@ export function forecastView(
   const dates = data.dates.slice(-history),
     actual = data.actual.slice(-history);
   const future = [
-    ...new Set(models.flatMap((m) => data.future_predictions[m]?.dates ?? [])),
+    ...new Set(
+      models.flatMap((m) => [
+        ...(data.future_predictions[m]?.dates ?? []),
+        ...(data.future_predictions[m]?.extension?.dates ?? []),
+      ]),
+    ),
   ]
     .sort()
     .slice(0, horizon);
@@ -82,27 +87,48 @@ export function forecastView(
       data.val_predictions[model]?.values.slice(-history) ??
       dates.map(() => null);
     const pred = data.future_predictions[model];
-    const ahead = future.map(
-      (date) => pred?.values[pred.dates.indexOf(date)] ?? null,
-    );
+    const ext = pred?.extension ?? null;
+    const directAhead = future.map((date) => {
+      const idx = pred?.dates.indexOf(date) ?? -1;
+      return idx >= 0 ? (pred?.values[idx] ?? null) : null;
+    });
+    const extAhead = future.map((date) => {
+      const idx = ext?.dates.indexOf(date) ?? -1;
+      return idx >= 0 ? (ext?.values[idx] ?? null) : null;
+    });
+    const ahead = future.map((_, i) => directAhead[i] ?? extAhead[i] ?? null);
     columns.push([...val, ...ahead]);
     // Validation and forward forecasts have different origins. Do not join them.
     lines.push(line(model, val, dark));
     if (pred) {
       const padding = dates.map(() => null);
-      const direct = ahead.map((v, i) =>
+      const direct = directAhead.map((v, i) =>
         i < pred.trained_horizon_days ? v : null,
       );
       lines.push(line(model, [...padding, ...direct], dark));
-      if (
-        ahead.length > pred.trained_horizon_days &&
-        ahead.slice(pred.trained_horizon_days).some((v) => v !== null)
-      ) {
+      const hasLegacyTail =
+        directAhead.length > pred.trained_horizon_days &&
+        directAhead.slice(pred.trained_horizon_days).some((v) => v !== null);
+      const hasSeparateExt = extAhead.some((v) => v !== null);
+      if (hasSeparateExt) {
+        // Connect last direct point to first extension point visually using a dashed uncalibrated tail.
+        const lastDirectIdx = directAhead.reduce(
+          (acc, v, idx) => (v !== null ? idx : acc),
+          -1,
+        );
+        const tailVals = extAhead.map((v, idx) =>
+          idx === lastDirectIdx ? directAhead[idx] : v,
+        );
+        const tail = line(model, [...padding, ...tailVals], dark);
+        tail.name = `${modelName(model)} (extended)`;
+        tail.lineStyle = { ...tail.lineStyle, type: "dashed", opacity: 0.78 };
+        lines.push(tail);
+      } else if (hasLegacyTail) {
         const tail = line(
           model,
           [
             ...padding,
-            ...ahead.map((v, i) =>
+            ...directAhead.map((v, i) =>
               i >= pred.trained_horizon_days - 1 ? v : null,
             ),
           ],

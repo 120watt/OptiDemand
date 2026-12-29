@@ -90,6 +90,19 @@ export function alignForecastIntervals(
 
   const predObj = expected.series.future_predictions?.[expected.modelName];
   if (
+    predObj?.model_artifact_id &&
+    res.model_artifact_id &&
+    predObj.model_artifact_id !== res.model_artifact_id
+  ) {
+    return {
+      aligned: null,
+      status: {
+        state: "error",
+        message: `Artifact mismatch for ${mLabel} (${res.model_artifact_id} ≠ ${predObj.model_artifact_id}); intervals withheld to prevent mixing retrained runs.`,
+      },
+    };
+  }
+  if (
     predObj?.origin_date &&
     res.forecast_origin_date &&
     predObj.origin_date !== res.forecast_origin_date

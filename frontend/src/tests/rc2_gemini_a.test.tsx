@@ -28,6 +28,68 @@ function UrlProbe({ datasetId, ver }: { datasetId: string; ver: string }) {
   );
 }
 
+import { alignForecastIntervals } from "../components/charts/alignIntervals";
+import type { ForecastsResponse } from "../types/phase5b";
+import type { SkuSeries } from "../types/series";
+
+describe("RC2 Gemini A: model_artifact_id pinning rejects mixed-retrain intervals", () => {
+  it("withholds intervals when /forecasts artifact differs from /series artifact", () => {
+    const s: SkuSeries = {
+      dataset_id: "ds_a",
+      dataset_version: 1,
+      missing_dates_represented_as_null: true,
+      sku_meta: { store_id: "S1", item_id: "I1", category: "A", region: "E", obs_count: 3, total_quantity: 9 },
+      dates: ["2026-01-01", "2026-01-02", "2026-01-03"],
+      actual: [3, 3, 3],
+      available_models: ["lgbm_tweedie"],
+      val_predictions: {},
+      future_predictions: {
+        lgbm_tweedie: {
+          origin_date: "2026-01-03",
+          model_artifact_id: "mdl_new_run",
+          dates: ["2026-01-04", "2026-01-05"],
+          values: [4, 4],
+          trained_horizon_days: 2,
+          extrapolated_days: 0,
+        },
+      },
+      catalog_sample: [{ store_id: "S1", item_id: "I1", category: "A" }],
+    };
+    const fc: ForecastsResponse = {
+      dataset_scope: "custom_upload",
+      dataset_id: "ds_a",
+      dataset_version: 1,
+      model_artifact_id: "mdl_old_run",
+      forecast_origin_date: "2026-01-03",
+      dates: ["2026-01-04", "2026-01-05"],
+      model_requested: "lgbm_tweedie",
+      model_used: "lgbm_tweedie",
+      fallback_used: false,
+      fallback_reason: null,
+      trained_horizon_days: 2,
+      directly_predicted_days: 2,
+      extrapolated_days: 0,
+      extension_method: "none",
+      interval_calibration_applicable: true,
+      horizon_days: 2,
+      intervals_source: "pooled_validation_residual_quantiles",
+      series: [{ store_id: "S1", item_id: "I1", category: "A", point_forecast: [4, 4], p10: [2, 2], p90: [6, 6] }],
+    };
+    const out = alignForecastIntervals(fc, {
+      datasetId: "ds_a",
+      datasetVersion: 1,
+      modelName: "lgbm_tweedie",
+      storeId: "S1",
+      itemId: "I1",
+      series: s,
+      chartHorizon: 2,
+    });
+    expect(out.aligned).toBeNull();
+    expect(out.status.state).toBe("error");
+    expect(out.status.message).toMatch(/Artifact mismatch/i);
+  });
+});
+
 describe("RC2 Gemini A: URL deep-link, hydration, dataset switch & model context", () => {
   it("preserves deep-linked SKU & model across mount, async hydration, and version switch, clears on dataset switch", () => {
     const { rerender } = render(
