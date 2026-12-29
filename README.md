@@ -1,10 +1,30 @@
 # OptiDemand — Demand Forecasting & Inventory Optimization Platform
 
-An end-to-end, reproducible demand forecasting, probabilistic uncertainty, inventory simulation, Monte Carlo risk analysis, and HiGHS MILP budget optimization platform built locally with **Python 3.12**, **DuckDB/Parquet**, **LightGBM**, **SciPy HiGHS**, **FastAPI**, **React/TypeScript**, and **Apache ECharts**.
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
+![React + TypeScript](https://img.shields.io/badge/React-TypeScript-61DAFB?logo=react&logoColor=111827)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![Declared License: MIT](https://img.shields.io/badge/Declared%20License-MIT-informational)
 
-OptiDemand combines two strictly separated scopes:
-1. **Official M5 Forecasting Research Benchmark (Read-Only):** Genuine out-of-core processing of all **59,181,090** store-item-day observations (`30,490` series × `1,941` days), full-scale `3,414,880` SKU-day inventory evaluation, and exact Shapley policy attribution.
-2. **Custom Dataset Planning Application:** Upload your own CSV or Parquet sales history, inspect data quality and exceptions, train baselines and LightGBM Tweedie models, inspect native feature contributions, generate order recommendations, simulate replenishment policies, stress-test with CRN Monte Carlo, and solve constrained procurement budgets.
+> *Note: CI and GHCR release workflows are configured locally under `.github/workflows/`. No GitHub status badge is displayed until GitHub Actions executes them on a remote repository. `pyproject.toml` declares MIT; adding a root `LICENSE` file is recommended before public release.*
+
+An end-to-end, reproducible **retail demand forecasting, probabilistic uncertainty, inventory simulation, Monte Carlo risk analysis, and HiGHS MILP budget optimization** platform built to run completely locally with **Python 3.12**, **DuckDB/Parquet**, **LightGBM**, **SciPy HiGHS**, **FastAPI**, **React/TypeScript**, and **Apache ECharts**.
+
+OptiDemand separates two scopes strictly:
+1. **Official M5 Forecasting Research Benchmark (Read-Only):** Out-of-core processing of all **59,181,090** store-item-day observations (`30,490` series × `1,941` days), full-scale `3,414,880` SKU-day inventory evaluation, and exact 3-player Shapley policy attribution. Compact aggregate summaries (`benchmarks/m5_summary/`, `28.7 KB`, zero raw Kaggle data or SKU IDs) ship tracked for clean clones and containers.
+2. **Custom Dataset Planning Application:** Import CSV/Parquet sales histories (or discover approved files via the local `/imports` folder), inspect data quality, train statistical baselines and LightGBM Tweedie models, explore native gain + TreeSHAP contributions, calculate order recommendations, stress-test with path-indexed CRN Monte Carlo, and solve constrained procurement budgets.
+
+---
+
+## Product Screenshots
+
+| Overview (Light) | Overview (Dark) |
+|---|---|
+| ![OptiDemand Overview Light](docs/screenshots/overview-light.png) | ![OptiDemand Overview Dark](docs/screenshots/overview-dark.png) |
+
+| Forecasting & Intervals | Budget Optimizer Diagnostics | FAQ & Troubleshooting |
+|---|---|---|
+| ![Forecasting Chart](docs/screenshots/forecasting.png) | ![Budget Optimizer Infeasible Diagnostics](docs/screenshots/optimizer-diagnostics.png) | ![FAQ Help Center](docs/screenshots/faq-help-center.png) |
 
 ---
 
@@ -12,38 +32,81 @@ OptiDemand combines two strictly separated scopes:
 
 ```mermaid
 flowchart LR
-  UI["React + TS + Vite UI<br/>(Apache ECharts, TanStack Table/Query)"] --> API["FastAPI /api/v1<br/>(Pydantic strict extra=forbid)"]
+  Browser["Browser (Same-Origin)"] --> Web["web · Nginx (unprivileged :8080)<br/>Static Vite dist + /api proxy + SSE"]
+  Web -->|"http://api:8000/api/*"| API["api · FastAPI /api/v1 (--workers 1)<br/>Strict Pydantic extra=forbid + tini"]
   API --> DB["SQLAlchemy 2.0 + Alembic<br/>(SQLite WAL / PostgreSQL)"]
-  API --> Store["Isolated Storage<br/>(Parquet, .lgb.txt, .npy, SHA-256)"]
-  API --> Workers["Fenced Subprocess Worker<br/>(RAM/Disk admission + SSE replay)"]
-  API --> Engines["Pure Python Research Engines<br/>(Baselines, LightGBM, Sim, MC, HiGHS)"]
-  API --> M5["Read-Only M5 Benchmarks<br/>(artifacts/benchmarks/*)"]
+  API --> Store["Isolated Storage Volume<br/>(Parquet, .lgb.txt, .npy, SHA-256)"]
+  API --> Imports["Read-Only /imports Mount<br/>(local_sources path checker)"]
+  API --> Engine["Pure Python Engines<br/>(Baselines, LightGBM, Sim, MC, HiGHS)"]
+  API --> M5["Read-Only M5 Benchmarks<br/>(local artifacts -> bundled summary)"]
 ```
 
 ---
 
-## Key Verified Capabilities
-- **Data Ingestion & Quality:** CSV/Parquet upload with streaming byte cap (`50 MiB` upload / `55 MiB` request body default), pre-commit `/datasets/preview`, canonical optional column auto-detection (with explicit `null` exclusion), immutable versioning (`v1`, `v2`, …), and strict separation between **missing calendar dates** and **observed zero sales**.
-- **Chart-First Forecasting:** Continuous observed history, distinct chronological validation vs future forecast origins, explicit `strict_model` & `strict_horizon` toggles, direct-horizon `P10–P90` residual intervals (date-aligned, never extrapolated onto tail days), keyed chart/table toggle with CSV/PNG parity, baseline Δ comparison, and **native LightGBM gain + TreeSHAP `pred_contrib=True` explainability** for custom datasets.
-- **Result Integrity Snapshots:** Every calculation (`Inventory Planner`, `Policy Simulation`, `Monte Carlo`, `Budget Optimizer`, `Forecasting`) binds results to an immutable, collision-safe parameter & model-artifact snapshot (`useCalculationSnapshot`). Editing any assumption or retraining immediately marks results **Outdated** and disables UI exports (`CSV`, `JSON`, `Export Order CSV`, `Download Diagnostic CSV`, and `DataTable` `Export CSV`). *(Backend RC2 work hardens per-experiment immutable artifact directories and companion array SHA-256 verification.)*
-- **Inventory Planning & Policy Simulation:** Deterministic leading-SKU resolution (`(-observed_volume, store_id, item_id)`), `"Why this order?"` backend-derived step breakdown (showing selected CSL/fill target basis, protection demand, safety stock adjustment, inventory position, MOQ, case pack, and capacity clamp), exact protection horizon `P = R + max(L − 1, 0)`, lost-sales & backorder modes, and capacity-clamped shortage recomputation.
-- **Risk Analysis & Stress Testing:** Common random numbers (CRN) Monte Carlo comparing competing policies within a scenario using block-resampled residuals and demand/lead-time/cost shock presets, reproducible RNG seed, and server-side path-indexed paired **Baseline vs Stress** comparison (`POST /inventory/monte-carlo/compare`, `crn_scheme: path_indexed_v1`, `delta_direction: stress_minus_baseline`, paired `MC SE` & 95% CI, marginal P95 Δ, zero-demand valid pairs).
-- **Portfolio Budget Optimizer (HiGHS MILP):** Discrete Multiple-Choice Knapsack minimizing protection-period expected relevant cost proxy (terminal surplus/shortage) subject to budget, optional warehouse capacity, MOQ, case pack, and `min_fill_rate_pct` (`0–100%`), with independent post-solver verification, distinct Funded/Partial/Deferred/No-order counts, and **fail-closed** `409` gating on standalone actionable optimization CSV exports.
-- **Scalability & Usability:** Server-side debounced `/datasets/{id}/skus` ordered catalog search/filter/pagination (verified beyond 200 SKUs), browser-local **Saved Planning Scenarios** (schema v2), light (default) & dark themes, offline Inter typography, responsive layouts (`360px`–`1920px`).
+## Quick Start
+
+### Option A — Docker Compose (Recommended Portable Run)
+Uses isolated ports (`127.0.0.1:8080` only; API stays internal) so it never conflicts with native ports `5173`/`8000`/`8768`.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+- **App UI:** `http://127.0.0.1:8080/`
+- **Proxied API Readiness:** `http://127.0.0.1:8080/api/v1/ready`
+- **Dataset Discovery in Docker:** Windows paths (e.g. `C:\Users\you\Downloads`) are not accessible inside Linux containers. Set `OPTIDEMAND_IMPORT_HOST_DIR` in `.env` to a single approved folder — it mounts **read-only** at `/imports`. Arbitrary host path registration is disabled in container mode.
+- **Stop (preserving volumes):** `docker compose stop` or `docker compose down` (never pass `-v` unless you intentionally want to delete persisted datasets and models).
+- **Smoke Test:** `python scripts/container_smoke_test.py --base-url http://127.0.0.1:8080 --check-restart`
+
+### Option B — Windows Native Installation
+**Prerequisites:** Python `3.12` (with [`uv`](https://docs.astral.sh/uv/)), Node.js `^20.19.0 || >=22.12.0`, and `npm`.
+
+```bat
+Setup-OptiDemand.cmd
+Start-OptiDemand.cmd
+```
+- **Enterprise UI:** `http://127.0.0.1:5173/`
+- **Swagger OpenAPI Docs:** `http://127.0.0.1:8000/docs`
+- **Stop cleanly:** `Stop-OptiDemand.cmd`
+
+### Using Published Container Images & Rollback (`compose.prod.yaml`)
+Once a release tag (`vX.Y.Z`) is pushed to GitHub and GHCR images are published by `.github/workflows/release.yml`:
+```bash
+export GHCR_OWNER=120watt
+export OPTIDEMAND_IMAGE_TAG=0.1.0
+export OPTIDEMAND_API_KEY="replace-with-strong-secret"
+docker compose -f compose.prod.yaml pull
+docker compose -f compose.prod.yaml up -d
+```
+**Rollback:**
+1. Back up `/app/data/db` and `/app/data/storage` volumes before every upgrade.
+2. Pin `OPTIDEMAND_IMAGE_TAG` to the previous verified semver or immutable `sha-<commit>` tag.
+3. Run `docker compose -f compose.prod.yaml up -d` (if a future release introduces a breaking schema migration, restore the matching pre-upgrade DB backup).
 
 ---
 
-## Official M5 Benchmark Results (Read-Only Research Scope)
+## Core User Workflow
+1. **Select or Import Data** (`/datasets`): Explore `samples/custom_retail_sample.csv`, upload CSV/Parquet (≤ `50 MB` / `500,000` rows), or inspect auto-discovered files with live path health checks (`Ready`, `File missing / moved`, `Exceeds cap`).
+2. **Overview & Data Quality** (`/`): Filter by date/store/category/SKU. Missing calendar dates stay `null` (chart gaps), strictly distinct from observed zero sales.
+3. **Forecasting & Explainability** (`/forecasting`): Train Seasonal Naive, Moving Average, Croston/SBA, TSB, and LightGBM Tweedie chronologically; compare horizons, calibrated direct-day `P10–P90` bands, and TreeSHAP contributions.
+4. **Inventory Planner & Risk** (`/inventory`, `/risk`): Compute exact protection-period `P = R + max(L − 1, 0)` order recommendations, run lost-sales/backorder simulations, and compare Baseline vs Stress scenarios with path-indexed CRN Monte Carlo.
+5. **Budget Optimizer** (`/optimizer`): Solve discrete Multiple-Choice Knapsack with SciPy HiGHS (`budget`, `total_capacity`, `MOQ`, `case_pack`, `min_fill_rate_pct` in `0–100`). Infeasible plans fail closed (`HTTP 409` on actionable CSV export) and show diagnostics.
+6. **Guided Tour, FAQ & Help**: First-visit 9-step walkthrough (replayable via Topbar Compass), searchable `/faq` (21 categorized fixes with numbered steps and deep links), `/help` issue reporter, and `/settings` live diagnostics.
+
+---
+
+## Official M5 Benchmark Results (Primary: RC2-C34 Timing-Corrected)
+
+All benchmark endpoints (`/api/v1/benchmarks/m5/*`) are strictly read-only, clearly labeled as **not computed during the current session**, and fall back gracefully from full local `artifacts/benchmarks/` to compact tracked aggregate summaries in `benchmarks/m5_summary/`.
 
 ### Data Reconciliation
-| Population | Observation Count | Note |
+| Population | Observations | Note |
 |---|---:|---|
 | Raw M5 source (`d_1..d_1941`) | **59,181,090** | `30,490` store-item series × `1,941` days |
 | Active post-launch rows | **46,881,677** | Post first observed listing price proxy |
 | Strict lag-56 pre-holdout eligible | **44,320,517** | Excludes cold-start 56d and locked holdout |
-| Full 10-store H28 point training rows | **46,027,957** | Unique active pre-holdout rows |
 | Locked final holdout (`d_1914..d_1941`) | **853,720** | `30,490` series × `28` days (opened once) |
-| Phase 6D.6 full-scale simulation (`d_1802..d_1913`) | **3,414,880** | `30,490` series × `112` days (`4,628,919` units conserved) |
+| Full-scale simulation (`d_1802..d_1913`) | **3,414,880** | `30,490` series × `112` days (`4,628,919` units conserved) |
 
 ### Locked Holdout Leaderboard (`30,490` series × `28d`)
 | Model | WRMSSE | WMAPE | RMSE | MAE | Rel. Bias |
@@ -53,74 +116,71 @@ flowchart LR
 | Croston Classic | 1.05668 | 75.50% | 2.23810 | 1.08939 | -0.20% |
 | TSB Intermittent | 1.06998 | 73.46% | 2.21089 | 1.05987 | -3.20% |
 
-*PyTorch GRU was evaluated only on a **600-series CPU subset** (NOT full 30,490 SKUs). No LSTM model is implemented.*
+*PyTorch GRU was evaluated on a **600-series CPU subset only** (not all `30,490` SKUs). No LSTM model is implemented.*
 
-### Policy Attribution & Full-Scale Inventory Simulation (`$2.00/line` fee, `30%` margin proxy)
-Three **distinct, non-conflated** frozen comparisons are reported transparently:
-- **Phase 6A initial baseline (`9,147` SKUs, 3 stores):** `-47.15%` (`$307,531.87 → $162,542.50`)
-- **Phase 6D matched attribution (`9,147` SKUs, 3 stores, equal OOF residual std):** `-44.52%` (`$292,992.98 → $162,542.50`; exact Shapley `φ(Policy+EOQ) = -$165,015.41` [`82.68%` of `Σ|φ|`], `φ(Forecast) = +$32,259.24`, `φ(Safety Stock) = +$2,305.70`)
-- **Phase 6D.6 full-scale replication (`30,490` SKUs, 10 stores, `112d`, empirical block SS):** **`-46.62%`** (`$959,522.85` SN7 `(R,S)` → `$512,196.25` LGBM `(R,s,S)+EOQ`; SN7 `(R,s,S)+EOQ` = **`$499,488.86`**, so LGBM costs **`+$12,707.39` / `+2.54%`**, 95% paired block-bootstrap CI `[−$7,201.03, +$31,023.56]`, i.e. no demonstrated matched-policy cost advantage)
+### Primary 10-Store, 112-Day Inventory Simulation — RC2-C34 Corrected (`$2.00/line`, `30%` margin proxy)
+Independently verified from `artifacts/benchmarks/rc2_c34_full30k_112d.json` (exact EOD `(t+1)//7` slicing, `4,628,919.0` demand units conserved, `holding + ordering + stockout == total_relevant_cost` for every policy):
 
-> **Crucial disclosures:**
-> 1. **Policy vs forecast attribution:** Under the `$2.00` fixed ordering fee, these simulated reductions are **primarily driven by `(R,s,S)` + EOQ batching**, not isolated LightGBM forecasting superiority over Seasonal Naive 7.
-> 2. **Forecast timing correction (`RC2-C34` — frozen preserved + separately recomputed):** An independent audit found that the preserved Phase 6 M5 scripts (`run_phase6_experiments.py`, `run_phase6d_attribution.py`, `run_phase6d_full30k_112d.py`) indexed `weekly[t // 7, :, :P]` at review offset 6 (`d_1808`), consuming `d_1802..d_1814` instead of `d_1809..d_1821` (**7 days early** — a timing defect, NOT future-target leakage). Every frozen report is preserved unaltered. A separately versioned corrected 10-store rerun (`scripts/run_rc2_c34_corrected_m5.py --run` → `artifacts/benchmarks/rc2_c34_full30k_112d.json` & `rc2_c34_attribution.json`, exact EOD `(t+1)//7` slicing, `assert_conservation=True`, reusing the 30 leak-free cached shards `<= d_1913` in `29.3s`, peak RSS `1,072.62 MB`) confirms **lower costs & higher fill rates across all 5 policies** and preserves the qualitative finding that `(R,s,S)+EOQ` batching drives the reduction:
->    - **10-store corrected (`30,490` SKUs × `112d`):** `snaive7_rs` **`$854,902.55`** (`-10.90%`, fill `93.73%`), `snaive7_rss_eoq` **`$457,680.69`** (`-8.37%`, fill `98.24%`), `stsb7_rss_eoq` **`$477,866.82`** (`-7.05%`, fill `97.86%`), `lgbm_rs_block` **`$1,048,976.60`** (`-6.23%`, fill `94.05%`), `lgbm_rss_eoq_block` **`$484,673.72`** (`-5.37%`, fill `97.90%`). Matched-policy LGBM vs SN7: **`+$26,993.02` (`+5.90%`)**, 95% 7-day MBB CI `[+$13,587.69, +$35,607.35]`.
->    - **3-store corrected Shapley cube (`9,147` SKUs):** **`-41.80%`** (`-$109,135.99`, 95% CI `[−$125,733.56, −$89,919.98]`), `φ(Policy+EOQ) = -$147,815.84` (`79.26%` of `Σ|φ|`), `φ(Forecast) = +$37,090.37` (`19.89%`), `φ(Safety Stock) = +$1,589.48` (`0.85%`).
-> 3. **Simulated outcomes only:** M5 and custom uploads contain no confirmed stockouts, lead times, or wholesale costs.
+| Policy | Total Relevant Cost | Fill Rate | Cycle SL | Orders |
+|---|---:|---:|---:|---:|
+| **Seasonal Naive 7d `(R,s,S)+EOQ`** | **$457,680.69** | **98.24%** | **97.74%** | 98,833 |
+| Seasonal TSB 7d `(R,s,S)+EOQ` | $477,866.82 | 97.86% | 96.96% | 109,023 |
+| LightGBM `(R,s,S)+EOQ` (Block SS) | $484,673.72 | 97.90% | 96.85% | 114,221 |
+| Seasonal Naive 7d `(R,S)` | $854,902.55 | 93.73% | 90.92% | 249,976 |
+| LightGBM `(R,S)` (Block SS) | $1,048,976.60 | 94.05% | 90.29% | 359,643 |
 
----
+- **Matched-policy comparison (`lgbm_rss_eoq_block` vs `snaive7_rss_eoq`):** **`+$26,993.02`** from unrounded daily arrays (**`+5.90%`**, 95% 7-day MBB CI `[+$13,587.69, +$35,607.35]`). *(Difference of rounded display totals is `$484,673.72 − $457,680.69 = +$26,993.03`, `$0.01` rounding.)*
+- **Cross-policy comparison (`lgbm_rss_eoq_block` vs `snaive7_rs`):** **`−$370,228.83`** (`−43.31%`, 95% CI `[−$401,350.34, −$329,380.28]`).
+- **RC2-C34 3-Store Shapley Attribution (`9,147` SKUs, `CA_1`, `TX_2`, `WI_2`, `112d`):** **`−41.80%`** (`−$109,135.99`, 95% CI `[−$125,733.56, −$89,919.98]`):
+  - **Policy+EOQ (`(R,s,S)+EOQ` vs `(R,S)`):** **`−$147,815.84`** (`79.26%` of `Σ|φ|`)
+  - **Forecast (LightGBM vs SN7):** `+$37,090.37` (`19.89%` of `Σ|φ|`)
+  - **Safety Stock (Block vs Normal):** `+$1,589.48` (`0.85%` of `Σ|φ|`)
 
-## Quick Start (Windows Local)
+> **Important interpretation:** A more accurate point forecast (LightGBM WRMSSE `0.64816` vs SN7 `0.86970`) can still produce a **higher simulated inventory cost** under a fixed ordering fee (`$2.00/line`) when it triggers more replenishment orders. All inventory metrics are **simulated outcomes under explicit assumptions**, not observed commercial P&L.
 
-### Prerequisites
-- **Python 3.12** (with [`uv`](https://docs.astral.sh/uv/) required for fresh setup unless `.venv` already exists)
-- **Node.js `^20.19.0 || >=22.12.0`** (Vite 8 requirement) and `npm`
+<details>
+<summary><strong>Historical / Superseded Results (Frozen Phase 6 — 7-day-early timing defect)</strong></summary>
 
-### One-Command Setup & Launch
-```bat
-Setup-OptiDemand.cmd
-Start-OptiDemand.cmd
-```
-- **Enterprise UI:** `http://127.0.0.1:5173/`
-- **Interactive Swagger API Docs:** `http://127.0.0.1:8000/docs`
-- **Stop cleanly:** `Stop-OptiDemand.cmd`
-- Optional configuration: copy `.env.example` to `.env`.
-
-### Manual Development Commands
-```powershell
-# Backend API
-.venv\Scripts\alembic.exe upgrade head
-.venv\Scripts\python.exe -m uvicorn optidemand.api.main:app --host 127.0.0.1 --port 8000
-
-# Frontend
-Push-Location frontend
-npm.cmd install
-npm.cmd run build
-npm.cmd run preview -- --host 127.0.0.1 --port 5173 --strictPort
-Pop-Location
-```
+Preserved unaltered in local `artifacts/benchmarks/` for auditability only — **do not cite as primary results**. Earlier Phase 6 scripts indexed `weekly[t // 7]` instead of `(t + 1) // 7` (consuming forecasts 7 days early; zero future-target leakage):
+- Phase 6A initial baseline (`3` stores): `−47.15%` (`$307,531.87 → $162,542.50`)
+- Phase 6D matched attribution (`3` stores): `−44.52%` (`$292,992.98 → $162,542.50`)
+- Phase 6D.6 frozen 10-store replication: SN7 `(R,S)` `$959,522.85`, SN7 `(R,s,S)+EOQ` `$499,488.86`, STSB7 `(R,s,S)+EOQ` `$514,100.59`, LGBM `(R,S)` `$1,118,631.14`, LGBM `(R,s,S)+EOQ` `$512,196.25` (`−46.62%` vs SN7 `(R,S)`; `+$12,707.39 / +2.54%` vs SN7 `(R,s,S)+EOQ`).
+</details>
 
 ---
 
-## Testing & Verification
+## CI/CD & Testing
+- **CI (`.github/workflows/ci.yml`):** 5 independent jobs — `backend` (Ruff + pytest), `frontend` (`npm ci`, typecheck, ESLint, Vitest, build), `integration` (minimal `.[app]` fixture pipeline), `container` (Compose validate, build, smoke test, restart persistence), and `security` (`npm audit --omit=dev` gate + dev-only report + `pip-audit`).
+- **CD (`.github/workflows/release.yml`):** Builds and publishes `ghcr.io/<owner>/optidemand-{api,web}` with semver/`sha-*` tags, OCI labels, SBOM, and provenance on explicit `v*.*.*` tags or manual dispatch (`publish=true`). Does **not** auto-deploy anywhere.
+
 ```powershell
-# Backend lint & tests (no Kaggle M5 files needed)
+# Local verification
 .venv\Scripts\ruff.exe check src tests scripts alembic
 .venv\Scripts\pytest.exe -m "not slow" -q
-
-# Frontend checks & production build
-Push-Location frontend
-npm.cmd run typecheck; npm.cmd run lint; npm.cmd test -- --run; npm.cmd run build
-Pop-Location
+Push-Location frontend; npm.cmd run typecheck; npm.cmd run lint; npm.cmd test -- --run; npm.cmd run build; Pop-Location
 ```
 
 ---
 
-## Documentation
-- [API Architecture](docs/API_ARCHITECTURE.md) · [API Contract](docs/API_CONTRACT.md) · [OpenAPI v1 JSON](docs/openapi_v1.json)
-- [Frontend Integration Guide](docs/FRONTEND_INTEGRATION.md) · [Design Research](docs/FRONTEND_DESIGN_RESEARCH.md) · [API Coverage Matrix](docs/FRONTEND_API_COVERAGE.md)
-- [Data Dictionary](docs/DATA_DICTIONARY.md) · [Metrics & Limitations](docs/METRICS_AND_LIMITATIONS.md) · [Security & Deployment](docs/SECURITY_AND_DEPLOYMENT.md)
-- [Draft Release Notes](docs/RELEASE_NOTES_DRAFT.md)
+## 5-Minute Recruiter Demonstration Guide
+1. **Minute 1 — Overview & Data Honesty (`/`):** Open `Sample Retail Dataset`, toggle light/dark mode, and point out calendar gaps (`null`) vs recorded zeros (`0`).
+2. **Minute 2 — Ingestion & Local Sources (`/datasets`):** Inspect live path checking and explain the `500k` row / `50 MB` guard + `/imports` container mounting.
+3. **Minute 3 — Forecasting & Explainability (`/forecasting`):** Compare `LightGBM` vs `Seasonal Naive (7d)`, show direct-horizon `P10–P90` bands, toggle `View as table`, and open TreeSHAP explanations.
+4. **Minute 4 — Risk & Optimization (`/inventory`, `/optimizer`):** Show `"Why this order?"` calculation steps, edit a parameter to show automatic `Outdated` export lock, then run `Zero Capacity` / `Infeasible ($25 / 95%)` to demonstrate fail-closed HiGHS diagnostics.
+5. **Minute 5 — Benchmarks & Engineering Rigor (`/benchmarks`, `/faq`):** Show **RC2-C34** primary results (explaining honestly why EOQ batching drove `79.26%` of simulated cost reduction), open `FAQ & Fixes`, and highlight single-worker Docker Compose + CI/CD workflows.
 
-## Third-Party Acknowledgements
-Built with open-source libraries including DuckDB, Apache Arrow/Parquet, Polars, NumPy, Pandas, SciPy (HiGHS), LightGBM, PyTorch (CPU), FastAPI, SQLAlchemy, Alembic, React, TypeScript, Vite, Tailwind CSS, TanStack Query/Table, Radix UI, Lucide Icons, and Apache ECharts. Official M5 Forecasting dataset © Walmart / University of Nicosia (Makridakis Open Forecasting Center) — not redistributed in this repository.
+---
+
+## Limitations & Troubleshooting
+- Official M5 and custom CSVs contain no confirmed stockouts, on-hand inventory, wholesale costs, or supplier lead times.
+- Single-user loopback/local deployment posture by default — **not** a public multi-tenant SaaS without configured API keys/OIDC, TLS reverse proxy, and PostgreSQL.
+- `SavedScenarios` persists in browser `localStorage` only.
+- Pre-RC2 custom model artifacts lack `manifest_sha256` and require retraining.
+- For interactive error troubleshooting, visit `/faq` in the app.
+
+## Documentation & Licensing
+- [API Architecture](docs/API_ARCHITECTURE.md) · [API Contract](docs/API_CONTRACT.md) · [OpenAPI v1 JSON](docs/openapi_v1.json)
+- [Security & Deployment](docs/SECURITY_AND_DEPLOYMENT.md) · [Metrics & Limitations](docs/METRICS_AND_LIMITATIONS.md) · [Data Dictionary](docs/DATA_DICTIONARY.md)
+- [Frontend Integration](docs/FRONTEND_INTEGRATION.md) · [Design Research](docs/FRONTEND_DESIGN_RESEARCH.md) · [Draft Release Notes](docs/RELEASE_NOTES_DRAFT.md)
+
+**License status:** `pyproject.toml` declares `MIT`; confirm and add a root `LICENSE` file before public release. Official M5 Forecasting dataset © Walmart / University of Nicosia (Makridakis Open Forecasting Center) — not redistributed in this repository.

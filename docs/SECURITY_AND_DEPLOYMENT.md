@@ -1,24 +1,35 @@
-# Security, Trust Model & Local Deployment Guide
+# Security, Trust Model & Deployment Guide
 
-## Current Local Trust Model
-OptiDemand defaults to a **single-user loopback development posture**:
-- FastAPI binds to `127.0.0.1:8000`; Vite preview binds to `127.0.0.1:5173`; preserved research lab binds to `127.0.0.1:8768`.
-- `OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL=true` assigns loopback requests to owner `local` (`OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV=true` allows multi-owner local testing).
-- **Do NOT expose the default development configuration to the public internet.**
+## Current Trust Model
+OptiDemand defaults to a **single-user local/loopback posture**:
+- **Native Windows:** FastAPI `127.0.0.1:8000`, Vite preview `127.0.0.1:5173`, preserved Inventory Lab `127.0.0.1:8768`.
+- **Docker Compose (`compose.yaml`):** Nginx (`web`) binds **only** to `127.0.0.1:8080`; FastAPI (`api`) stays internal on the private `optidemand_internal` bridge network.
+- **Do NOT expose OptiDemand as a public multi-tenant SaaS** without external TLS termination, identity/OIDC or per-tenant API keys, PostgreSQL, rate limiting, and backups.
 
-## Implemented Defensive Controls
-- **Fail-closed auth outside dev/test:** Setting `OPTIDEMAND_ENVIRONMENT=production` requires `OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL=false`, `OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV=false`, and configured `OPTIDEMAND_API_KEY` or `OPTIDEMAND_API_KEYS_JSON` (`hmac.compare_digest`). Conflicting `X-Owner-Id` returns `403`.
-- **Upload & request limits:** Streaming upload byte cap (`50 MiB` default, `413` on overflow), request body cap (`55 MiB` default), row cap (`500,000`), column cap (`64`), dense panel cell cap (`5,000,000` — note: expanded `rows × H` training matrices are separately bounded in RC2 Codex A).
-- **No arbitrary pickle loading:** LightGBM boosters persist as native text `*.lgb.txt`; arrays load strictly with `allow_pickle=False`; tabular data uses Parquet; metadata uses JSON with SHA-256 verification. *(Note: RC2 Codex A extends SHA-256 manifest verification to companion prediction/validation arrays and canonical Parquet on forecast reads.)*
-- **Path traversal prevention:** IDs match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and reject Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`); all storage paths validate `Path.resolve().relative_to(base_dir)`.
-- **Formula-injection protection:** CSV export cells neutralize leading `=`, `+`, `-`, `@`, tab, and CR characters via `neutralize_csv_cell`.
-- **Fail-closed optimization exports:** Standalone actionable optimization CSV returns `409 optimization_infeasible` unless HiGHS feasibility and independent post-solver verification pass; diagnostic exports carry explicit `DIAGNOSTIC_NOT_ACTIONABLE` labelling. *(RC2 Codex B centralizes export gating across nested `full_workflow` results as well.)*
-- **Strict request validation:** Pydantic schemas enforce `extra="forbid"` and `allow_inf_nan=False`.
-- **Frontend dependencies (snapshot dated `2026-12-29`):** `npm audit --omit=dev` reported **`0` production vulnerabilities** (2 dev-only advisories under `jsdom` -> `parse5`). Re-run periodically as advisories change.
+## Container Hardening & Deployment Boundaries
+- **Non-root execution:**
+  - `docker/backend.Dockerfile` runs as UID/GID `10001` (`optidemand`) with `tini` as PID 1 and minimal runtime packages (`libgomp1`, `tini`). Installs `.[app]` only — zero compilers, PyTorch, Jupyter, Plotly, Matplotlib, scikit-learn, pytest, or ruff.
+  - `docker/frontend.Dockerfile` runs `nginxinc/nginx-unprivileged:1.27-alpine` (UID `101`, port `8080`).
+- **Single-worker backend rationale:** `JobDispatcher` runs in-process inside FastAPI lifespan; `docker/backend-entrypoint.sh` explicitly passes **`--workers 1`** to avoid duplicate job dispatchers and SQLite write races. Migrations run deliberately once beforehand via `python -m optidemand.api.migrate` (serialized with `fcntl.flock`), then `OPTIDEMAND_AUTO_MIGRATE=false`.
+- **Local source & import path boundaries:**
+  - `OPTIDEMAND_CONTAINER_MODE=true` and `OPTIDEMAND_ALLOW_ARBITRARY_LOCAL_PATHS=false` disable arbitrary host filesystem registration (`403 path_outside_allowed_dir`).
+  - Only the explicitly configured `OPTIDEMAND_IMPORT_HOST_DIR` (defaults to `./samples`) is mounted **read-only** to `/imports`. Never mount your home directory or Docker socket, and never run privileged containers.
+- **Dev owner-header protection:** `compose.yaml` sets `OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV=false`; `compose.prod.yaml` enforces `OPTIDEMAND_ENVIRONMENT=production`, `OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL=false`, `OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV=false`, and mandatory `OPTIDEMAND_API_KEY`.
+- **Reverse proxy alignment:** `docker/nginx.conf` sets `client_max_body_size 55m` (aligned with FastAPI `max_request_body_bytes = 55 MiB`), disables proxy buffering for SSE (`/api/v1/jobs/*/events`), caches hashed `/assets/*` immutably, revalidates `index.html`, and adds `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `X-Frame-Options`.
 
-## Requirements Before Public Multi-User Deployment
-1. Set `OPTIDEMAND_ENVIRONMENT=production`, `OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL=false`, `OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV=false`, strong per-tenant API keys or OAuth/OIDC reverse proxy, and explicit `OPTIDEMAND_CORS_ORIGINS`.
-2. Switch `OPTIDEMAND_DATABASE_URL` to PostgreSQL (`optidemand[api,postgres]`) behind TLS.
-3. Run behind a hardened reverse proxy (TLS termination, rate limiting, request timeouts, log rotation, backup schedule).
-4. Replace browser-local `SavedScenarios` with server-persisted tenant-scoped scenario tables if cross-device sharing is required.
-5. Note on Docker (snapshot dated `2026-12-29`): Docker CLI is present on the developer machine, though no container image or Compose deployment was built or tested in this session.
+## Existing Defensive Application Controls
+- **Fail-closed production auth:** `validate_security_posture()` refuses startup in `production` without configured credentials (`hmac.compare_digest` comparison; conflicting `X-Owner-Id` → `403`).
+- **Upload & request bounds:** `50 MiB` upload cap, `55 MiB` body cap, `500,000` row cap, `64` column cap, strict dense panel/matrix caps (`12M` cells / `768 MiB`).
+- **No arbitrary pickle loading:** LightGBM persists as text `*.lgb.txt`; NumPy arrays load with `allow_pickle=False`; SHA-256 manifests verify artifacts on read.
+- **Path traversal & CSV injection guards:** Regex-validated IDs rejecting Windows reserved names, `relative_to(base_dir)` checks, and `neutralize_csv_cell` on CSV exports.
+- **Fail-closed optimization exports:** Standalone & nested `full_workflow` actionable CSV exports return `409 optimization_infeasible` unless verified feasible.
+- **Strict request validation:** Pydantic `extra="forbid"` and `allow_inf_nan=False`.
+- **Dependency audit snapshot (`2026-12-29`):** `npm audit --omit=dev --audit-level=high` reported **`0` production vulnerabilities** (`2` dev-only high advisories inside `jsdom` → `parse5`, requiring breaking `jsdom@31.3.0`). Python `pip-audit` is configured inside `.github/workflows/ci.yml` (not run locally in this session).
+
+## Future Deployment & Rollback
+1. Copy `compose.prod.yaml` to your chosen target host behind a TLS reverse proxy (Caddy/Traefik/Nginx/cloud LB).
+2. Switch `OPTIDEMAND_DATABASE_URL` to PostgreSQL (`optidemand[app,postgres]`) with automated backups.
+3. Rollback by pinning `OPTIDEMAND_IMAGE_TAG` to a prior verified semver or `sha-<commit>` image tag and restoring the matching database backup if schema changed.
+
+## Docker Verification Blocker (`2026-12-29`)
+Docker CLI (`29.10.1`) and Docker Compose (`v5.8.1`) are installed locally, and both `compose.yaml` and `compose.prod.yaml` pass `docker compose config -q`. However, the Docker Desktop Linux engine pipe (`//./pipe/dockerDesktopLinuxEngine`) was unreachable during Phase 11, so live image builds, runtime smoke tests, image sizes, and container resource timings are recorded as **BLOCKED / NOT TESTED** until Docker Desktop is started or GitHub Actions executes Job 3.
