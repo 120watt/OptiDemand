@@ -1,6 +1,7 @@
 # Private / local-only directories (never commit)
 .ai-handoff/
 legacy_private/
+.optidemand_run/
 
 # Data and generated model/report artifacts
 data/raw/

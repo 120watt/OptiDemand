@@ -94,7 +94,13 @@ def test_default_leading_sku_volume_and_explicit_north_fixture(tmp_path: Path):
         assert rd["item_id"] == "ACME_SKU_001"
         assert rd["selection_rule"] == "highest_observed_volume_tiebreak_store_item"
         assert "calculation_steps" in rd["plan"]
-        assert rd["plan"]["calculation_steps"]["observed_total_volume"] == pytest.approx(1455.0)
+        steps_s = rd["plan"]["calculation_steps"]
+        assert steps_s["observed_total_volume"] == pytest.approx(1455.0)
+        assert steps_s["target_order_up_to"] == pytest.approx(
+            steps_s["expected_protection_demand"] + steps_s["safety_stock"], abs=0.02
+        )
+        assert steps_s["preliminary_order_qty"] > 100.0
+        assert steps_s["after_capacity_qty"] == pytest.approx(rd["plan"]["recommended_order_qty"])
 
         # 3. Monte Carlo default -> STORE_SOUTH / ACME_SKU_001
         mc_def = cl.post(f"/api/v1/datasets/{ds_id}/inventory/monte-carlo", json={"n_paths": 40})

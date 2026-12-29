@@ -270,7 +270,13 @@ progress {
   position: relative;
   display: grid;
   gap: 4px;
-  min-width: min(100%, 240px);
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+.sku-picker-wrap > .row {
+  min-width: 0;
+  max-width: 100%;
 }
 .sku-picker-label {
   font-size: 13px;
@@ -279,9 +285,10 @@ progress {
 }
 .sku-picker-trigger {
   justify-content: flex-start !important;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
 }
 .sku-picker-panel {
   border: 1px solid var(--border);

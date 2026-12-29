@@ -304,27 +304,15 @@ def recommend_sku_order(
         case_pack_size=inv_params.case_pack_size,
     )
     # Compute transparent backend-derived intermediate constraint steps (pure Python math)
-    raw_target = float(plan.get("target_order_up_to", plan.get("order_up_to", 0.0)))
-    raw_prelim = max(0.0, raw_target - inv_pos)
-    after_moq = float(
-        apply_order_constraints(
-            np.array([raw_prelim]),
-            np.array([req.current_inventory]),
-            np.array([req.outstanding_orders]),
-            np.array([0.0]),
-            InventoryPolicyParams(**{**inv_params.__dict__, "case_pack_size": 1, "max_storage_capacity": None}),
-        )[0]
+    raw_target = float(plan["order_up_to_selected"])
+    raw_prelim = float(plan["raw_recommended_order_qty"])
+    after_moq = (
+        max(raw_prelim, float(inv_params.min_order_qty))
+        if raw_prelim > 1e-12 and inv_params.min_order_qty > 0
+        else raw_prelim
     )
-    after_pack = float(
-        apply_order_constraints(
-            np.array([raw_prelim]),
-            np.array([req.current_inventory]),
-            np.array([req.outstanding_orders]),
-            np.array([0.0]),
-            InventoryPolicyParams(**{**inv_params.__dict__, "max_storage_capacity": None}),
-        )[0]
-    )
-    rec_pre_cap = float(plan["recommended_order_qty"])
+    after_pack = float(plan["recommended_order_qty"])
+    rec_pre_cap = after_pack
     rec_post_cap = float(
         apply_order_constraints(
             np.array([rec_pre_cap]),

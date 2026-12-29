@@ -1,0 +1,52 @@
+name: OptiDemand CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (Ruff + pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package with ML, API & dev extras
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[ml,api,dev]"
+      - name: Lint (Ruff)
+        run: ruff check src tests scripts alembic
+      - name: Deterministic unit & API integration tests (no Kaggle data required)
+        env:
+          OPTIDEMAND_ENVIRONMENT: test
+          OPTIDEMAND_ENABLE_DISPATCHER: "false"
+        run: pytest -m "not slow" -q
+
+  frontend:
+    name: Frontend (Typecheck + Lint + Vitest + Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript strict typecheck
+        run: npm run typecheck
+      - name: ESLint
+        run: npm run lint
+      - name: Vitest suite
+        run: npm test -- --run
+      - name: Production build
+        run: npm run build

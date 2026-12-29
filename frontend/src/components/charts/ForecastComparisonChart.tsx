@@ -188,17 +188,25 @@ export function ForecastComparisonChart({
           <span>P10–P90</span>
         </label>
       </div>
-      {primary && pStatus && (
+      {((primary && pStatus) || crossLinks) && (
         <div className="row spread wrap">
-          <small
-            role={pStatus.state === "error" ? "alert" : undefined}
-            className={pStatus.state === "error" ? "negative" : undefined}
-          >
-            {bandHint}
-            {data.future_predictions[primary]?.origin_date
-              ? ` · Forecast origin: ${data.future_predictions[primary].origin_date}`
-              : ""}
-          </small>
+          {primary && pStatus ? (
+            <small
+              role={pStatus.state === "error" ? "alert" : undefined}
+              className={pStatus.state === "error" ? "negative" : undefined}
+            >
+              {bandHint}
+              {data.future_predictions[primary]?.origin_date
+                ? ` · Forecast origin: ${data.future_predictions[primary].origin_date}`
+                : ""}
+            </small>
+          ) : (
+            <small>
+              {primary && data.future_predictions[primary]?.origin_date
+                ? `Forecast origin: ${data.future_predictions[primary].origin_date}`
+                : ""}
+            </small>
+          )}
           {crossLinks && (
             <div className="row wrap" style={{ gap: 8 }}>
               <Link className="link" to={crossLinks.inventoryHref}>
