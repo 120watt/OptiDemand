@@ -33,7 +33,7 @@ CANONICAL_OPTIONAL_ALIASES: dict[str, tuple[str, ...]] = {
 FORECAST_FEATURE_USAGE_DISCLOSURE: dict[str, Any] = {
     "lgbm_tweedie_features_used": [
         "lag_1", "lag_7", "lag_14", "rmean_7", "rmean_28", "rstd_28",
-        "zero_prop_28", "dow", "is_weekend", "horizon_step", "group_code (store_id|category)",
+        "zero_prop_28", "dow", "is_weekend", "horizon_step", "group_code (store_id, category tuple)",
     ],
     "preserved_not_consumed_by_custom_lgbm": ["promo", "holiday", "price", "region"],
     "inventory_cost_uses_price": True,
@@ -195,6 +195,33 @@ def resolve_effective_column_mapping(
     return effective, details
 
 
+def _read_csv(path: Path, mapping: ColumnMapping, max_rows: int) -> pl.DataFrame:
+    # Preserve lexical keys before inference, including leading zeros and numeric-looking dates.
+    return pl.read_csv(
+        path, n_rows=max_rows + 1, infer_schema_length=2000,
+        schema_overrides={key: pl.String for key in (mapping.store_id, mapping.item_id, mapping.date)},
+    )
+
+
+def _mapped_strings(frame: pl.DataFrame, mapping: ColumnMapping) -> pl.DataFrame:
+    # Native Parquet dates/timestamps have already been typed by the producer.
+    columns = {mapping.date, mapping.item_id, mapping.store_id}.intersection(frame.columns)
+    return frame.with_columns(
+        pl.col(key).dt.strftime("%Y-%m-%d")
+        if key == mapping.date and frame.schema[key].base_type() in (pl.Date, pl.Datetime)
+        else pl.col(key).cast(pl.String)
+        for key in columns
+    )
+
+
+def _calendar_dates(values: pd.Series) -> pd.Series:
+    """Accept ISO dates and unambiguous compact YYYYMMDD only, including mixed rows."""
+    raw = values.astype("string").str.strip()
+    valid = raw.str.fullmatch(r"[0-9]{4}(?:-[0-9]{2}-[0-9]{2}|[0-9]{4})")
+    compact = raw.where(valid).str.replace("-", "", regex=False)
+    return pd.to_datetime(compact, format="%Y%m%d", errors="coerce")
+
+
 def ingest_and_validate_file(
     raw_path: Path,
     out_parquet: Path,
@@ -230,7 +257,7 @@ def ingest_and_validate_file(
             raise APIError(400, "invalid_parquet", "Failed to decode Parquet dataset.") from exc
     else:
         try:
-            df_raw = pl.read_csv(raw_path, n_rows=max_rows + 1, infer_schema_length=2000, ignore_errors=False)
+            df_raw = _read_csv(raw_path, mapping or ColumnMapping(), max_rows)
         except Exception as exc:
             raise APIError(400, "invalid_csv", "Failed to parse CSV file; verify UTF-8 encoding and delimiter.") from exc
         if df_raw.width > max_columns:
@@ -259,10 +286,10 @@ def ingest_and_validate_file(
 
     eff_map, map_diag = resolve_effective_column_mapping(mapping, cols_available, explicit_mapping_fields)
 
-    pdf = df_raw.to_pandas()
+    pdf = _mapped_strings(df_raw, mapping).to_pandas()
     raw_rows = int(len(pdf))
 
-    dt_parsed = pd.to_datetime(pdf[mapping.date], errors="coerce")
+    dt_parsed = _calendar_dates(pdf[mapping.date])
     null_dates = int(pdf[mapping.date].isna().sum())
     invalid_dates = int(dt_parsed.isna().sum() - null_dates)
 
@@ -387,6 +414,8 @@ def ingest_and_validate_file(
             })
         )
 
+    if not np.isfinite(canon["quantity"]).all():
+        raise APIError(422, "invalid_quantity", "Duplicate quantity totals must be finite.")
     canon = canon.sort_values(["store_id", "item_id", "date"]).reset_index(drop=True)
     spans = canon.groupby(["store_id", "item_id"])["date"].agg(["min", "max", "count"])
     expected_in_span = [(mx - mn).days + 1 for mn, mx in zip(spans["min"], spans["max"], strict=True)]
@@ -530,7 +559,7 @@ def preview_upload_file(
         estimated_rows = n_rows_meta
     else:
         try:
-            df_raw = pl.read_csv(raw_path, n_rows=max_rows + 1, infer_schema_length=2000, ignore_errors=False)
+            df_raw = _read_csv(raw_path, mapping or ColumnMapping(), max_rows)
         except Exception as exc:
             raise APIError(400, "invalid_csv", "Failed to parse CSV file; verify UTF-8 encoding and delimiter.") from exc
         if df_raw.width > max_columns:
@@ -542,6 +571,8 @@ def preview_upload_file(
     if df_raw.height == 0:
         raise APIError(400, "empty_dataset", "Uploaded dataset contains zero rows.")
 
+    map_obj = mapping or ColumnMapping()
+    df_raw = _mapped_strings(df_raw, map_obj)
     source_columns = list(df_raw.columns)
     cols_available = set(source_columns)
     inferred_types = {c: str(df_raw.schema[c]) for c in source_columns}
@@ -570,7 +601,6 @@ def preview_upload_file(
     preview_head = pdf.head(preview_limit)
     preview_rows = [{str(k): _json_safe(v) for k, v in row.items()} for row in preview_head.to_dict(orient="records")]
 
-    map_obj = mapping or ColumnMapping()
     exp = set(explicit_mapping_fields or ())
     req_spec = {
         "date": map_obj.date,
@@ -613,7 +643,7 @@ def preview_upload_file(
 
     eff_map, map_diag = resolve_effective_column_mapping(map_obj, cols_available, exp)
 
-    dt_parsed = pd.to_datetime(pdf[map_obj.date], errors="coerce")
+    dt_parsed = _calendar_dates(pdf[map_obj.date])
     null_dates = int(pdf[map_obj.date].isna().sum())
     invalid_dates = int(dt_parsed.isna().sum() - null_dates)
     qty_raw = pd.to_numeric(pdf[map_obj.quantity], errors="coerce")

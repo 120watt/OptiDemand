@@ -666,7 +666,7 @@ def test_review021_hardening_and_edge_cases(tmp_path: Path):
         assert rs_un["simulate"]["prediction_boundary_note"]
         assert rs_un["simulate"]["eval_start_date"] and rs_un["simulate"]["eval_end_date"]
 
-        # Direct forecast with NO residual quantiles registered (fresh dataset, no ModelArtifact row)
+        # An unregistered array cannot supply a published direct forecast (no ModelArtifact row)
         # MUST report interval_calibration_applicable=False
         up_nrq = cl.post(
             "/api/v1/datasets/upload",
@@ -682,7 +682,7 @@ def test_review021_hardening_and_edge_cases(tmp_path: Path):
             f"/api/v1/datasets/{ds_nrq}/forecasts",
             params={"model_name": "last_value_naive", "horizon_days": 7},
         ).json()
-        assert fc_no_rq["fallback_used"] is False and fc_no_rq["extrapolated_days"] == 0
+        assert fc_no_rq["fallback_used"] is True and fc_no_rq["model_artifact_id"] is None
         assert fc_no_rq["interval_calibration_applicable"] is False
         assert fc_no_rq["intervals_source"] == "unavailable_for_fallback"
 

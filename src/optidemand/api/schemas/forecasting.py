@@ -72,14 +72,37 @@ class TrainRequest(BaseModel):
         return v
 
 
-class ModelArtifactResponse(BaseModel):
-    id: str
-    experiment_id: str
+class ArtifactIdentity(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     dataset_id: str
     dataset_version: int
-    model_name: str
-    artifact_format: str
+    model_name: ModelName
+    model_artifact_id: str | None
+    experiment_id: str | None
+    artifact_sha256: str | None
+    manifest_sha256: str | None
+    forecast_origin_date: str
+    trained_horizon_days: int | None
+    validation_days: int | None
+
+
+class PublishedIdentity(ArtifactIdentity):
+    model_artifact_id: str
+    experiment_id: str
     artifact_sha256: str
+    manifest_sha256: str
+    trained_horizon_days: int
+    validation_days: int
+
+
+class ModelArtifactResponse(PublishedIdentity):
+    id: str
+    validation_start_date: str
+    validation_end_date: str
+    training_rows_by_step: list[int] | None
+    is_latest: bool
+    artifact_format: str
     metrics: dict[str, Any]
     feature_cols: list[str]
     train_rows: int
@@ -106,3 +129,132 @@ class BacktestRequest(BaseModel):
         if len(set(v)) != len(v):
             raise ValueError("Duplicate model names in 'models' are not allowed.")
         return v
+
+
+class ForecastSeries(BaseModel):
+    store_id: str
+    item_id: str
+    category: str
+    point_forecast: list[float]
+    p10: list[float | None] | None = None
+    p90: list[float | None] | None = None
+
+
+class ForecastResponse(ArtifactIdentity):
+    dataset_scope: Literal["custom_upload"]
+    model_requested: str | None
+    model_used: ModelName
+    horizon_days: int
+    requested_horizon_days: int
+    directly_predicted_days: int
+    extrapolated_days: int
+    returned_days: int
+    truncated_days: int
+    extension_method: str
+    fallback_used: bool
+    fallback_reason: str | None
+    forecast_provenance: str
+    dates: list[str]
+    point_source: list[Literal["direct", "extension", "fallback"]]
+    intervals_source: str
+    calibrated_interval_days: int
+    direct_horizon_intervals_available: bool
+    interval_calibration_applicable: bool
+    series: list[ForecastSeries]
+
+
+class TailExtension(BaseModel):
+    dates: list[str]
+    values: list[float]
+    method: str
+    calibrated: Literal[False]
+
+
+class FuturePrediction(PublishedIdentity):
+    origin_date: str
+    dates: list[str]
+    values: list[float]
+    requested_horizon_days: int
+    directly_predicted_days: int
+    returned_days: int
+    truncated_days: int
+    extrapolated_days: int
+    extension: TailExtension | None = None
+
+
+class ValidationPrediction(PublishedIdentity):
+    origin_date: str
+    eval_start_date: str
+    eval_end_date: str
+    values: list[float | None]
+
+
+class SkuSeriesResponse(BaseModel):
+    dataset_id: str
+    dataset_version: int
+    sku_meta: dict[str, Any]
+    dates: list[str]
+    actual: list[float | None]
+    missing_dates_represented_as_null: bool
+    available_models: list[ModelName]
+    val_predictions: dict[str, ValidationPrediction]
+    future_predictions: dict[str, FuturePrediction]
+    catalog_sample: list[dict[str, str]]
+
+
+class CalibrationEntry(PublishedIdentity):
+    validation_start_date: str
+    validation_end_date: str
+    evaluated_sample_count: int
+    calibration_method: str
+    calibration: dict[str, Any] | None
+    rmse: float | None
+    wmape: float | None
+
+
+class CalibrationResponse(BaseModel):
+    dataset_scope: Literal["custom_upload"]
+    dataset_id: str
+    dataset_version: int
+    models: list[CalibrationEntry]
+
+
+class FeatureContribution(BaseModel):
+    feature: str
+    label: str
+    value: float | None
+    contribution_margin: float
+
+
+class SkuContributions(BaseModel):
+    store_id: str
+    item_id: str
+    horizon_step: int
+    target_date: str
+    feature_schema_version: str
+    base_raw_margin: float
+    predicted_raw_margin: float
+    predicted_units: float
+    saved_forecast_units: float
+    link_function: Literal["exp"]
+    note: str
+    contributions: list[FeatureContribution]
+
+
+class ExplanationResponse(PublishedIdentity):
+    dataset_scope: Literal["custom_upload"]
+    available: Literal[True]
+    method: str
+    causal_warning: str
+    feature_schema_version: str
+    feature_importance: list[dict[str, Any]]
+    sku_contributions: SkuContributions
+
+
+class ExplanationUnavailable(BaseModel):
+    dataset_scope: Literal["custom_upload"]
+    dataset_id: str
+    dataset_version: int
+    model_artifact_id: None
+    available: Literal[False]
+    reason: str

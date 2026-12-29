@@ -328,23 +328,16 @@ def test_codex_review_025_data_integrity_regressions(tmp_path: Path) -> None:
         assert rx_ok.headers["x-export-truncated"] == "false"
         assert rx_ok.headers["x-export-row-count"] == "4"
 
-        # M6: Malformed 1D & empty forecast arrays never crash compute_sku_series, category matches EDA "last", future-only model included
-        from optidemand.api.services.analytics import compute_sku_series
-        mdir = tmp_path / "models_m6"
+        # M6: No unregistered file, even a well-formed future-only array, enters /series.
+        mdir = cl.app.state.storage.dataset_version_dir("local", ds_id, 1) / "models"
         mdir.mkdir()
         np.save(mdir / "forecast_bad1d.npy", np.ones((1,)), allow_pickle=False)
         (mdir / "forecast_empty.npy").write_bytes(b"")
         np.save(mdir / "forecast_futonly.npy", np.ones((1, 7)), allow_pickle=False)
-        pq_m6 = tmp_path / "m6.parquet"
-        sparse_df.rename(columns={"units_sold": "quantity"}).assign(price=1.0).to_parquet(pq_m6, index=False)
-        out_m6 = compute_sku_series(pq_m6, mdir, horizon_days=10)
+        out_m6 = cl.get(f"/api/v1/datasets/{ds_id}/series?horizon_days=10").json()
         assert out_m6["sku_meta"]["category"] == "CAT_B"
-        assert "bad1d" not in out_m6["future_predictions"]
-        assert "empty" not in out_m6["future_predictions"]
-        assert "futonly" in out_m6["future_predictions"]
-        assert "futonly" in out_m6["available_models"]
-        assert out_m6["future_predictions"]["futonly"]["truncated_days"] == 3
-        assert out_m6["future_predictions"]["futonly"]["extrapolated_days"] == 0
+        assert out_m6["future_predictions"] == {}
+        assert out_m6["available_models"] == []
 
 
 def test_quality_examples_version_diff_and_filtered_export_neutralization(tmp_path: Path) -> None:

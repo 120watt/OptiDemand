@@ -38,8 +38,17 @@ def canonical_hash(payload: dict[str, Any]) -> str:
 
 
 class ExperimentRepository:
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, *, defer_commit: bool = False) -> None:
         self.db = db
+        self.defer_commit = defer_commit
+
+    def _save(self, record: Experiment | ModelArtifact | ResultRecord) -> None:
+        self.db.add(record)
+        if self.defer_commit:
+            self.db.flush()
+        else:
+            self.db.commit()
+            self.db.refresh(record)
 
     def create_experiment(
         self,
@@ -50,9 +59,10 @@ class ExperimentRepository:
         kind: str,
         config: dict[str, Any],
         status: str = "completed",
+        experiment_id: str | None = None,
     ) -> Experiment:
         exp = Experiment(
-            id=f"exp_{uuid.uuid4().hex[:20]}",
+            id=experiment_id or f"exp_{uuid.uuid4().hex[:20]}",
             owner_id=owner_id,
             dataset_id=dataset_id,
             dataset_version=dataset_version,
@@ -63,9 +73,7 @@ class ExperimentRepository:
             status=status,
             created_at=utc_now(),
         )
-        self.db.add(exp)
-        self.db.commit()
-        self.db.refresh(exp)
+        self._save(exp)
         return exp
 
     def create_model_artifact(
@@ -98,9 +106,7 @@ class ExperimentRepository:
             train_rows=train_rows,
             created_at=utc_now(),
         )
-        self.db.add(ma)
-        self.db.commit()
-        self.db.refresh(ma)
+        self._save(ma)
         return ma
 
     def list_models(
@@ -115,7 +121,35 @@ class ExperimentRepository:
         )
         if version is not None:
             stmt = stmt.where(ModelArtifact.dataset_version == version)
-        return list(self.db.execute(stmt.order_by(ModelArtifact.created_at.desc())).scalars())
+        return list(self.db.execute(stmt.order_by(ModelArtifact.created_at.desc(), ModelArtifact.id.desc())).scalars())
+
+    def select_models(
+        self, owner_id: str, dataset_id: str, version: int, *,
+        model_name: str | None = None, model_artifact_id: str | None = None,
+        latest_only: bool = True,
+    ) -> list[ModelArtifact]:
+        """Select in one scoped snapshot. Explicit IDs may refer to older runs."""
+        from optidemand.api.errors import APIError
+        from optidemand.api.schemas.forecasting import SUPPORTED_MODELS
+
+        rows = self.list_models(owner_id, dataset_id, version)
+        if model_artifact_id is not None:
+            row = next((r for r in rows if r.id == model_artifact_id), None)
+            if row is None:
+                raise APIError(404, "artifact_not_found", "Model artifact not found in this dataset version.")
+            if model_name is not None and row.model_name != model_name:
+                raise APIError(422, "artifact_model_mismatch", "Artifact does not belong to the requested model.")
+            return [row]
+        if model_name is not None:
+            if model_name not in SUPPORTED_MODELS:
+                raise APIError(400, "unsupported_model", f"Unsupported model '{model_name}'.")
+            rows = [r for r in rows if r.model_name == model_name]
+        if not latest_only:
+            return rows
+        latest: dict[str, ModelArtifact] = {}
+        for row in rows:
+            latest.setdefault(row.model_name, row)
+        return list(latest.values())
 
     def get_latest_model(
         self,
@@ -131,7 +165,7 @@ class ExperimentRepository:
         )
         if model_name is not None:
             stmt = stmt.where(ModelArtifact.model_name == model_name)
-        return self.db.execute(stmt.order_by(ModelArtifact.created_at.desc()).limit(1)).scalar_one_or_none()
+        return self.db.execute(stmt.order_by(ModelArtifact.created_at.desc(), ModelArtifact.id.desc()).limit(1)).scalar_one_or_none()
 
     def create_result(
         self,
@@ -159,9 +193,7 @@ class ExperimentRepository:
             artifact_sha256=artifact_sha256,
             created_at=utc_now(),
         )
-        self.db.add(rec)
-        self.db.commit()
-        self.db.refresh(rec)
+        self._save(rec)
         return rec
 
     def get_result(self, owner_id: str, result_id: str) -> ResultRecord | None:
@@ -184,24 +216,16 @@ def resolve_published_models_dir(
     preferred_model: str | None,
     fallback_dir: Path,
 ) -> Path:
-    """Return the fenced published model artifact directory for standalone downstream jobs & endpoints.
-
-    Checks ONLY committed ModelArtifact rows (never uncommitted attempt directories).
-    If a committed ModelArtifact row exists, its SHA-256 MUST be present and valid; otherwise
-    raises HTTP 409 (`artifact_integrity_error`) instead of falling back to an unverified path.
-    Returns `fallback_dir` only when no ModelArtifact rows exist yet (e.g. untrained dataset).
-    """
+    """Legacy path adapter for inventory. Never consult a different model on a miss."""
     from optidemand.api.errors import APIError
+    from optidemand.api.repositories.datasets import DatasetRepository
+    from optidemand.api.services.forecasting import resolve_artifacts
 
-    candidates = [preferred_model, None] if preferred_model else [None]
-    for mname in candidates:
-        ma = exp_repo.get_latest_model(owner_id, dataset_id, dataset_version, model_name=mname)
-        if ma is None:
-            continue
-        if not ma.artifact_relpath or not ma.artifact_sha256:
-            raise APIError(409, "artifact_integrity_error", "Published model artifact is missing path or SHA-256 digest.")
-        art_path = storage.resolve_safe(ma.artifact_relpath)
-        if not art_path.exists() or not storage.verify_sha256(ma.artifact_relpath, ma.artifact_sha256):
-            raise APIError(409, "artifact_integrity_error", "Published model artifact failed SHA-256 integrity verification.")
-        return art_path.parent
-    return fallback_dir
+    ver = DatasetRepository(exp_repo.db).get_version(owner_id, dataset_id, dataset_version)
+    if ver is None:
+        raise APIError(404, "dataset_not_found", "Dataset version not found.")
+    _, _, bundles = resolve_artifacts(storage, exp_repo, ver, model_name=preferred_model, single=True)
+    if bundles:
+        return bundles[0].primary.parent
+    # Avoid reading loose legacy files in the old shared models directory.
+    return fallback_dir / ".no-published-model"

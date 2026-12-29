@@ -14,10 +14,7 @@ from optidemand.api.db.base import as_utc
 from optidemand.api.db.models import Dataset, DatasetVersion
 from optidemand.api.errors import APIError
 from optidemand.api.repositories.datasets import DatasetRepository
-from optidemand.api.repositories.experiments import (
-    ExperimentRepository,
-    resolve_published_models_dir,
-)
+from optidemand.api.repositories.experiments import ExperimentRepository
 from optidemand.api.repositories.jobs import JobRepository
 from optidemand.api.schemas.datasets import (
     ColumnMapping,
@@ -27,6 +24,7 @@ from optidemand.api.schemas.datasets import (
     FeatureBuildRequest,
     FeatureBuildResponse,
 )
+from optidemand.api.schemas.forecasting import SkuSeriesResponse
 from optidemand.api.security import resolve_owner, validate_safe_id
 from optidemand.api.services.analytics import (
     build_custom_features,
@@ -36,6 +34,7 @@ from optidemand.api.services.analytics import (
     export_filtered_dataset_csv,
     list_dataset_skus,
 )
+from optidemand.api.services.forecasting import resolve_artifacts
 from optidemand.api.services.ingestion import (
     ingest_and_validate_file,
     preview_upload_file,
@@ -335,7 +334,7 @@ def get_dataset_eda(
     return eda
 
 
-@router.get("/{dataset_id}/series")
+@router.get("/{dataset_id}/series", response_model=SkuSeriesResponse, response_model_exclude_unset=True)
 def get_dataset_sku_series(
     dataset_id: str,
     request: Request,
@@ -344,6 +343,8 @@ def get_dataset_sku_series(
     item_id: str | None = Query(None),
     history_days: int = Query(90, ge=7, le=365),
     include_val_pred: bool = Query(True),
+    include_extension: bool = Query(False),
+    model_artifact_id: str | None = Query(None),
     horizon_days: int = Query(14, ge=1, le=28),
     model_name: str | None = Query(None),
     owner_id: str = Depends(resolve_owner),
@@ -355,15 +356,10 @@ def get_dataset_sku_series(
     if ver is None:
         raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
     storage = request.app.state.storage
-    if not storage.verify_sha256(ver.parquet_relpath, ver.parquet_sha256):
-        raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
-    vdir = storage.dataset_version_dir(owner_id, ds_id, ver.version)
-    models_dir = resolve_published_models_dir(
-        storage, ExperimentRepository(db), owner_id, ds_id, ver.version, model_name, vdir / "models"
-    )
+    path, catalog, bundles = resolve_artifacts(storage, ExperimentRepository(db), ver,
+                                               model_name=model_name, model_artifact_id=model_artifact_id)
     out = compute_sku_series(
-        storage.resolve_safe(ver.parquet_relpath),
-        models_dir,
+        path, bundles, catalog=catalog, include_extension=include_extension,
         store_id=store_id,
         item_id=item_id,
         history_days=history_days,
@@ -398,6 +394,7 @@ def search_dataset_skus(
         raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
     out = list_dataset_skus(
         storage.resolve_safe(ver.parquet_relpath),
+        catalog_key=(owner_id, ds_id, ver.version, ver.parquet_sha256),
         q=q,
         store=store,
         category=category,

@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
 import re
+from dataclasses import dataclass
 from datetime import date as _date
 from datetime import timedelta as _timedelta
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+if TYPE_CHECKING:
+    from optidemand.api.services.forecasting import ArtifactBundle
 
 import numpy as np
 import pandas as pd
@@ -26,7 +35,6 @@ def _parse_csv_list(raw: str | None) -> list[str]:
     return [x.strip() for x in raw.split(",") if x.strip()]
 
 
-_SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -115,6 +123,83 @@ def _zero_streak_distribution(df: pd.DataFrame) -> list[dict[str, Any]]:
     return [{"bucket": k, "streak_count": int(v)} for k, v in buckets.items()]
 
 
+SKU_KEYS = ["store_id", "item_id"]
+CatalogKey = tuple[str, str, int, str]
+
+
+def canonical_sku_aggregate(df: pd.DataFrame) -> pd.DataFrame:
+    """Canonical row order for every persisted array and downstream SKU lookup."""
+    if "region" not in df:
+        df = df.assign(region="UNKNOWN")
+    grouped = (
+        df.sort_values([*SKU_KEYS, "date"], kind="stable")
+        .assign(is_zero=lambda x: x.quantity.eq(0))
+        .groupby(SKU_KEYS, as_index=False, sort=True)
+        .agg(category=("category", "last"), region=("region", "last"),
+             total_quantity=("quantity", "sum"), obs_count=("quantity", "count"),
+             zero_days=("is_zero", "sum"), min_dt=("date", "min"), max_dt=("date", "max"),
+             mean_qty=("quantity", "mean"), std_qty=("quantity", "std"))
+    )
+    grouped["series_idx"] = np.arange(len(grouped), dtype=np.int32)
+    return grouped
+
+
+def _rank_volume(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    # A transitive tie convention: discard floating summation noise beyond 14 significant digits.
+    return df.assign(_volume=df.total_quantity.map(lambda x: float(format(x, ".14g")))).sort_values(
+        ["_volume", *keys], ascending=[False, *([True] * len(keys))]
+    ).drop(columns="_volume")
+
+
+def resolve_sku_idx(
+    meta_df: pd.DataFrame, store_id: str | None = None, item_id: str | None = None, *, ranked: bool = False,
+) -> int:
+    """Resolve complete, partial or omitted keys to the canonical panel index."""
+    subset = meta_df
+    for key, value in zip(SKU_KEYS, (store_id, item_id), strict=True):
+        if value is not None:
+            subset = subset[subset[key] == value]
+    if subset.empty:
+        raise APIError(404, "sku_not_found", f"Series ({store_id}, {item_id}) not found.")
+    if not ranked:
+        subset = _rank_volume(subset, SKU_KEYS)
+    return int(subset["series_idx"].iloc[0])
+
+
+def sku_digest(meta_df: pd.DataFrame) -> str:
+    digest = hashlib.sha256()
+    for pair in meta_df[SKU_KEYS].itertuples(index=False, name=None):
+        digest.update(json.dumps(pair, separators=(",", ":")).encode())
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class Catalog:
+    ranked: pa.Table
+    keys_sha256: str
+    start: str
+    end: str
+
+
+@lru_cache(maxsize=4)
+def _catalog_snapshot(key: CatalogKey, path: Path) -> Catalog:
+    # Arrow buffers are immutable. Each caller receives its own pandas view.
+    cols = [*SKU_KEYS, "category", "date", "quantity"]
+    if "region" in pq.read_schema(path).names:
+        cols.append("region")
+    df = pd.read_parquet(path, columns=cols)
+    df["date"] = pd.to_datetime(df["date"])
+    meta = canonical_sku_aggregate(df)[[*SKU_KEYS, "series_idx", "category", "region", "total_quantity", "obs_count", "zero_days"]]
+    return Catalog(
+        pa.Table.from_pandas(_rank_volume(meta, SKU_KEYS), preserve_index=False),
+        sku_digest(meta), df.date.min().date().isoformat(), df.date.max().date().isoformat(),
+    )
+
+
+def get_catalog(path: Path, key: CatalogKey | None = None) -> Catalog:
+    return _catalog_snapshot(key or ("", "", 0, sha256_file(path)), path)
+
+
 def compute_dataset_eda(
     parquet_path: Path,
     *,
@@ -153,6 +238,9 @@ def compute_dataset_eda(
             "avg_daily_total_quantity": 0.0,
             "zero_sales_pct": 0.0,
             "data_coverage_pct": 0.0,
+            "within_span_coverage_pct": 0.0,
+            "requested_window_coverage_pct": 0.0,
+            "requested_window_expected_cells": 0,
             "missing_calendar_dates_in_span": 0,
             "daily_total_series": [],
             "active_assortment_series": [],
@@ -202,27 +290,20 @@ def compute_dataset_eda(
         for m in sorted(mon_df.index.tolist())
     ]
 
-    cat_df = df.groupby("category", as_index=False)["quantity"].agg(total_quantity="sum", mean_quantity="mean", rows="count").sort_values("total_quantity", ascending=False)
+    cat_df = _rank_volume(df.groupby("category", as_index=False)["quantity"].agg(total_quantity="sum", mean_quantity="mean", rows="count"), ["category"])
     category_breakdown = [
         {"category": str(r.category), "total_quantity": round(float(r.total_quantity), 2), "mean_quantity": round(float(r.mean_quantity), 4), "rows": int(r.rows)}
         for r in cat_df.itertuples(index=False)
     ]
 
-    st_df = df.groupby("store_id", as_index=False)["quantity"].agg(total_quantity="sum", mean_quantity="mean", rows="count").sort_values("total_quantity", ascending=False)
+    st_df = _rank_volume(df.groupby("store_id", as_index=False)["quantity"].agg(total_quantity="sum", mean_quantity="mean", rows="count"), ["store_id"])
     store_breakdown = [
         {"store_id": str(r.store_id), "total_quantity": round(float(r.total_quantity), 2), "mean_quantity": round(float(r.mean_quantity), 4), "rows": int(r.rows)}
         for r in st_df.itertuples(index=False)
     ]
 
-    grp = df.groupby(["store_id", "item_id"], as_index=False).agg(
-        category=("category", "last"),
-        total_qty=("quantity", "sum"),
-        mean_qty=("quantity", "mean"),
-        std_qty=("quantity", "std"),
-        obs_days=("quantity", "count"),
-        zero_days=("quantity", lambda s: int((s == 0.0).sum())),
-        min_dt=("date", "min"),
-        max_dt=("date", "max"),
+    grp = _rank_volume(canonical_sku_aggregate(df), SKU_KEYS).rename(
+        columns={"total_quantity": "total_qty", "obs_count": "obs_days"}
     )
     grp["std_qty"] = grp["std_qty"].fillna(0.0)
     grp["zero_pct"] = (grp["zero_days"] / grp["obs_days"].clip(lower=1) * 100.0).round(2)
@@ -244,7 +325,7 @@ def compute_dataset_eda(
             "zero_pct": float(r.zero_pct),
             "obs_days": int(r.obs_days),
         }
-        for r in grp.sort_values("total_qty", ascending=False).head(15).itertuples(index=False)
+        for r in grp.head(15).itertuples(index=False)
     ]
 
     intermittency_matrix = [
@@ -257,7 +338,7 @@ def compute_dataset_eda(
             "zero_pct": float(r.zero_pct),
             "total_quantity": round(float(r.total_qty), 2),
         }
-        for r in grp.sort_values("total_qty", ascending=False).head(250).itertuples(index=False)
+        for r in grp.head(250).itertuples(index=False)
     ]
 
     price_valid_df = df[df["price"].notna() & (df["price"] > 0)]
@@ -329,7 +410,19 @@ def compute_dataset_eda(
             cur_total = float(np.sum(qty))
             prev_avg = float(prev_total / cur_days)
             cur_avg = float(cur_total / cur_days)
+            current_counts = df.groupby(SKU_KEYS).size()
+            previous_counts = prev_slice.groupby(SKU_KEYS).size()
+            matched = current_counts.index.intersection(previous_counts.index)
+            complete = int(((current_counts.loc[matched] == cur_days) & (previous_counts.loc[matched] == cur_days)).sum())
+            union_count = len(current_counts.index.union(previous_counts.index))
             prev_cmp = {
+                "current_sku_count": len(current_counts),
+                "previous_sku_count": len(previous_counts),
+                "matched_sku_count": len(matched),
+                "matched_assortment_coverage_pct": round(100 * len(matched) / union_count, 2),
+                "complete_matched_sku_count": complete,
+                "like_for_like": complete == union_count,
+                "comparison_scope": "all_observed_skus",
                 "period_days": cur_days,
                 "previous_start": prev_start.date().isoformat(),
                 "previous_end": prev_end.date().isoformat(),
@@ -352,6 +445,9 @@ def compute_dataset_eda(
         "avg_daily_total_quantity": round(float(np.sum(qty) / max(cur_days, 1)), 2),
         "zero_sales_pct": round(float(np.mean(qty == 0.0) * 100.0), 2),
         "data_coverage_pct": coverage_pct,
+        "within_span_coverage_pct": coverage_pct,
+        "requested_window_expected_cells": cur_days * len(grp),
+        "requested_window_coverage_pct": round(100 * len(df) / (cur_days * len(grp)), 2),
         "missing_calendar_dates_in_span": missing_cal,
         "daily_total_series": daily_points,
         "active_assortment_series": active_assortment,
@@ -443,8 +539,10 @@ def compute_quality_examples(
 
 def compute_sku_series(
     parquet_path: Path,
-    models_dir: Path,
+    bundles: list[ArtifactBundle],
     *,
+    catalog: Catalog,
+    include_extension: bool = False,
     store_id: str | None = None,
     item_id: str | None = None,
     history_days: int = 90,
@@ -452,129 +550,48 @@ def compute_sku_series(
     horizon_days: int = 14,
 ) -> dict[str, Any]:
     """Return date-aligned SKU history (gaps as null!) plus matching saved validation/future forecasts."""
-    df = pd.read_parquet(parquet_path)
-    df["date"] = pd.to_datetime(df["date"])
-    if "region" not in df.columns:
-        df["region"] = "UNKNOWN"
-    keys_df = (
-        df.sort_values(["store_id", "item_id", "date"])
-        .groupby(["store_id", "item_id"], as_index=False)
-        .agg(category=("category", "last"), region=("region", "last"), total_quantity=("quantity", "sum"), obs_count=("quantity", "count"))
-        .sort_values(["store_id", "item_id"])
-        .reset_index(drop=True)
-    )
-    if store_id is None and item_id is None:
-        sel = keys_df.sort_values(
-            ["total_quantity", "store_id", "item_id"], ascending=[False, True, True]
-        ).iloc[0]
-        store_id, item_id = str(sel["store_id"]), str(sel["item_id"])
-    elif store_id is None or item_id is None:
-        fmask = np.ones(len(keys_df), dtype=bool)
-        if store_id is not None:
-            fmask &= keys_df["store_id"].to_numpy() == store_id
-        if item_id is not None:
-            fmask &= keys_df["item_id"].to_numpy() == item_id
-        sub_k = keys_df[fmask]
-        if sub_k.empty:
-            raise APIError(404, "sku_not_found", f"Series ({store_id}, {item_id}) not found.")
-        sel = sub_k.sort_values(
-            ["total_quantity", "store_id", "item_id"], ascending=[False, True, True]
-        ).iloc[0]
-        store_id, item_id = str(sel["store_id"]), str(sel["item_id"])
-    mask = np.ones(len(keys_df), dtype=bool)
-    if store_id is not None:
-        mask &= keys_df["store_id"].to_numpy() == store_id
-    if item_id is not None:
-        mask &= keys_df["item_id"].to_numpy() == item_id
-    matches = np.flatnonzero(mask)
-    if matches.size == 0:
-        raise APIError(404, "sku_not_found", f"Series ({store_id}, {item_id}) not found.")
-    s_idx = int(matches[0])
-    row = keys_df.iloc[s_idx]
+    keys_df = catalog.ranked.to_pandas()
+    s_idx = resolve_sku_idx(keys_df, store_id, item_id, ranked=True)
+    row = keys_df[keys_df.series_idx == s_idx].iloc[0]
     sid, iid = str(row["store_id"]), str(row["item_id"])
-
-    d_min = df["date"].min()
-    d_max = df["date"].max()
-    full_dates = pd.date_range(d_min, d_max, freq="D")
-    sub = df[(df["store_id"] == sid) & (df["item_id"] == iid)].set_index("date")
-    tail_dates = full_dates[-min(int(history_days), len(full_dates)) :]
-    dates_out = [d.date().isoformat() for d in tail_dates]
-    actuals_out = [
-        round(float(sub.loc[d, "quantity"]), 3) if d in sub.index else None
-        for d in tail_dates
-    ]
-
+    history = pd.read_parquet(
+        parquet_path, columns=["date", "quantity"], filters=[("store_id", "==", sid), ("item_id", "==", iid)]
+    )
+    history.index = pd.to_datetime(history["date"])
+    tail_dates = pd.date_range(catalog.start, catalog.end)[-history_days:]
+    dates_out = tail_dates.strftime("%Y-%m-%d").tolist()
+    actuals_out = [None if pd.isna(v) else round(float(v), 3) for v in history.quantity.reindex(tail_dates)]
     val_preds: dict[str, dict[str, Any]] = {}
     future_preds: dict[str, dict[str, Any]] = {}
-    available_models: list[str] = []
-    if include_val_pred and models_dir.exists():
-        models_dir_resolved = models_dir.resolve()
-        n_skus = len(keys_df)
-        date_to_pos = {d.date().isoformat(): i for i, d in enumerate(tail_dates)}
-        for mf in sorted(models_dir.glob("val_pred_*_meta.json")):
-            try:
-                meta = json.loads(mf.read_text(encoding="utf-8"))
-                mname = str(meta.get("model_name") or mf.stem.removeprefix("val_pred_").removesuffix("_meta"))
-                if not _SAFE_MODEL_NAME_RE.match(mname) or ".." in mname:
-                    continue
-                vp = (models_dir / f"val_pred_{mname}.npy").resolve()
-                if not vp.is_relative_to(models_dir_resolved) or not vp.exists() or int(meta.get("n_skus", -1)) != n_skus:
-                    continue
-                arr = np.load(vp, allow_pickle=False).astype(np.float64)
-                ev_dates = pd.date_range(meta["eval_start_date"], meta["eval_end_date"], freq="D")
-                if arr.ndim != 2 or arr.shape != (n_skus, len(ev_dates)) or not np.all(np.isfinite(arr[s_idx])):
-                    continue
-                aligned = [None] * len(dates_out)
-                for j, ed in enumerate(ev_dates):
-                    pos = date_to_pos.get(ed.date().isoformat())
-                    if pos is not None:
-                        aligned[pos] = round(max(float(arr[s_idx, j]), 0.0), 3)
-                val_preds[mname] = {
-                    "origin_date": meta.get("origin_date"),
-                    "eval_start_date": meta.get("eval_start_date"),
-                    "eval_end_date": meta.get("eval_end_date"),
-                    "values": aligned,
-                }
-                available_models.append(mname)
-            except (ValueError, KeyError, OSError, EOFError):
-                continue
-
-        for fp in sorted(models_dir.glob("forecast_*.npy")):
-            mname = fp.stem.removeprefix("forecast_")
-            if not _SAFE_MODEL_NAME_RE.match(mname) or ".." in mname:
-                continue
-            try:
-                farr = np.load(fp.resolve(), allow_pickle=False).astype(np.float64)
-                if farr.ndim != 2 or farr.shape[0] != n_skus or farr.shape[1] < 1 or not np.all(np.isfinite(farr[s_idx])):
-                    continue
-                origin_dt = d_max.date().isoformat()
-                fmeta_p = (models_dir / f"forecast_{mname}_meta.json").resolve()
-                if fmeta_p.is_relative_to(models_dir_resolved) and fmeta_p.exists():
-                    fmeta = json.loads(fmeta_p.read_text(encoding="utf-8"))
-                    if isinstance(fmeta, dict):
-                        if int(fmeta.get("n_skus", n_skus)) != n_skus:
-                            continue
-                        if isinstance(fmeta.get("origin_date"), str):
-                            origin_dt = fmeta["origin_date"]
-                use_h = min(int(horizon_days), int(farr.shape[1]))
-                fut_start = _date.fromisoformat(origin_dt) + _timedelta(days=1)
-                fut_dates = [
-                    (fut_start + _timedelta(days=k)).isoformat()
-                    for k in range(use_h)
-                ]
-                future_preds[mname] = {
-                    "origin_date": origin_dt,
-                    "dates": fut_dates,
-                    "values": [round(max(float(v), 0.0), 3) for v in farr[s_idx, :use_h]],
-                    "trained_horizon_days": int(farr.shape[1]),
-                    "requested_horizon_days": int(horizon_days),
-                    "returned_days": use_h,
-                    "truncated_days": max(int(horizon_days) - int(farr.shape[1]), 0),
-                    "extrapolated_days": 0,
-                }
-                available_models.append(mname)
-            except (ValueError, OSError, EOFError):
-                continue
+    for bundle in bundles:
+        name = bundle.row.model_name
+        identity = bundle.identity
+        if include_val_pred:
+            val = bundle.validation[s_idx].tolist()
+            val_preds[name] = {
+                **identity,
+                "origin_date": bundle.meta["validation_origin_date"],
+                "eval_start_date": bundle.meta["validation_start_date"],
+                "eval_end_date": bundle.meta["validation_end_date"],
+                "values": ([None] * len(dates_out) + val)[-len(dates_out):],
+            }
+        direct = bundle.forecast[s_idx, :horizon_days]
+        need = horizon_days - len(direct)
+        dates = pd.date_range(catalog.end, periods=horizon_days + 1)[1:].strftime("%Y-%m-%d").tolist()
+        extended = need if include_extension else 0
+        entry = {
+            **identity, "origin_date": catalog.end, "dates": dates[:len(direct)],
+            "values": direct.tolist(), "requested_horizon_days": horizon_days,
+            "directly_predicted_days": len(direct), "returned_days": len(direct) + extended,
+            "truncated_days": need - extended, "extrapolated_days": extended,
+        }
+        if extended:
+            period = min(7, len(direct))
+            entry["extension"] = {
+                "dates": dates[len(direct):], "values": np.resize(direct[-period:], need).tolist(),
+                "method": f"periodic_{period}d_tail_repeat", "calibrated": False,
+            }
+        future_preds[name] = entry
 
     return {
         "sku_meta": {
@@ -588,14 +605,12 @@ def compute_sku_series(
         "dates": dates_out,
         "actual": actuals_out,
         "missing_dates_represented_as_null": True,
-        "available_models": sorted(set(available_models)),
+        "available_models": sorted(future_preds),
         "val_predictions": val_preds,
         "future_predictions": future_preds,
         "catalog_sample": [
             {"store_id": str(r.store_id), "item_id": str(r.item_id), "category": str(r.category)}
-            for r in keys_df.sort_values(
-                ["total_quantity", "store_id", "item_id"], ascending=[False, True, True]
-            ).head(100).itertuples(index=False)
+            for r in keys_df.head(100).itertuples(index=False)
         ],
     }
 
@@ -603,6 +618,7 @@ def compute_sku_series(
 def list_dataset_skus(
     parquet_path: Path,
     *,
+    catalog_key: CatalogKey | None = None,
     q: str | None = None,
     store: str | None = None,
     category: str | None = None,
@@ -613,25 +629,7 @@ def list_dataset_skus(
 
     Sorted deterministically by (-total_observed_volume, store_id ASC, item_id ASC).
     """
-    # Read region only if present in parquet schema (avoid loading extra columns blindly).
-    import pyarrow.parquet as pq
-    schema_cols = set(pq.read_schema(parquet_path).names)
-    read_cols = ["store_id", "item_id", "category", "date", "quantity"] + (["region"] if "region" in schema_cols else [])
-    df = pd.read_parquet(parquet_path, columns=read_cols)
-    if "region" not in df.columns:
-        df["region"] = "UNKNOWN"
-    df["date"] = pd.to_datetime(df["date"])
-    grp = (
-        df.sort_values(["store_id", "item_id", "date"])
-        .groupby(["store_id", "item_id"], as_index=False)
-        .agg(
-            category=("category", "last"),
-            region=("region", "last"),
-            total_quantity=("quantity", "sum"),
-            obs_count=("quantity", "count"),
-            zero_days=("quantity", lambda s: int((s == 0.0).sum())),
-        )
-    )
+    grp = get_catalog(parquet_path, catalog_key).ranked.to_pandas()
     all_stores = sorted(grp["store_id"].astype(str).unique().tolist())
     all_cats = sorted(grp["category"].astype(str).unique().tolist())
     if store and store.strip():
@@ -644,7 +642,6 @@ def list_dataset_skus(
             grp["item_id"].astype(str).str.lower().str.contains(ql, regex=False)
             | grp["store_id"].astype(str).str.lower().str.contains(ql, regex=False)
         ]
-    grp = grp.sort_values(["total_quantity", "store_id", "item_id"], ascending=[False, True, True]).reset_index(drop=True)
     total = int(len(grp))
     page_df = grp.iloc[offset : offset + limit]
     items = [
