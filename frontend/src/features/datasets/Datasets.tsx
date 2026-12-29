@@ -108,9 +108,13 @@ function Library({ items }: { items: Dataset[] }) {
             {
               accessorKey: "name",
               header: "Name",
-              size: 165,
+              size: 205,
               cell: ({ row }) => (
-                <button className="link" onClick={() => open(row.original)}>
+                <button
+                  className="link"
+                  title={row.original.name}
+                  onClick={() => open(row.original)}
+                >
                   {row.original.name}
                 </button>
               ),
@@ -118,7 +122,7 @@ function Library({ items }: { items: Dataset[] }) {
             {
               accessorKey: "current_version",
               header: "Ver.",
-              size: 62,
+              size: 56,
               cell: ({ row }) => (
                 <Badge tone="info">v{row.original.current_version}</Badge>
               ),
@@ -126,17 +130,17 @@ function Library({ items }: { items: Dataset[] }) {
             {
               accessorKey: "latest_version.original_filename",
               header: "Source File",
-              size: 120,
+              size: 112,
             },
             {
               accessorKey: "latest_version.row_count",
               header: "Rows",
-              size: 68,
+              size: 76,
             },
             {
               accessorKey: "latest_version.unique_series_count",
               header: "Series",
-              size: 66,
+              size: 64,
             },
             {
               id: "range",
@@ -147,12 +151,12 @@ function Library({ items }: { items: Dataset[] }) {
                     )
                   : "—",
               header: "Date Range",
-              size: 178,
+              size: 168,
             },
             {
               accessorKey: "updated_at",
               header: "Updated",
-              size: 122,
+              size: 92,
               cell: ({ row }) =>
                 new Date(row.original.updated_at).toLocaleDateString(undefined, {
                   year: "2-digit",
@@ -163,7 +167,7 @@ function Library({ items }: { items: Dataset[] }) {
             {
               id: "actions",
               header: "Actions",
-              size: 215,
+              size: 205,
               cell: ({ row: { original: d } }) => (
                 <div className="row table-actions">
                   <Button onClick={() => open(d)}>Open</Button>

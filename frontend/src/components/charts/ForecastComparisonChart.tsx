@@ -224,7 +224,9 @@ export function ForecastComparisonChart({
               role={pStatus.state === "error" ? "alert" : undefined}
               className={pStatus.state === "error" ? "negative" : undefined}
             >
-              {bandHint}
+              {data.future_predictions[primary]?.origin_date
+                ? bandHint.replace(/\.$/, "")
+                : bandHint}
               {data.future_predictions[primary]?.origin_date
                 ? ` · Forecast origin: ${data.future_predictions[primary].origin_date}`
                 : ""}

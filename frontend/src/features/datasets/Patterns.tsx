@@ -23,25 +23,35 @@ function Plot({
   headerAction?: ReactNode;
 }) {
   const isMobile = useMedia("(max-width: 639px)");
-  const labelW = horizontal ? (isMobile ? 112 : 168) : isMobile ? 64 : 110;
+  const isNarrow = useMedia("(max-width: 860px)");
+  const labelW = horizontal ? (isNarrow ? 112 : 168) : undefined;
   const categories = {
     type: "category" as const,
     data: points.map(([label]) => label),
     inverse: horizontal,
     axisLabel: {
-      width: labelW,
-      overflow: "truncate" as const,
-      hideOverlap: !horizontal,
+      ...(horizontal
+        ? { width: labelW, overflow: "truncate" as const, hideOverlap: false }
+        : {
+            interval: points.length <= 4 ? 0 : ("auto" as const),
+            width: points.length <= 4 ? 86 : undefined,
+            overflow: "truncate" as const,
+            hideOverlap: points.length > 4,
+          }),
       fontSize: isMobile ? 10 : 12,
     },
   };
   const values = {
     type: "value" as const,
-    axisLabel: { fontSize: isMobile ? 10 : 12 },
+    splitNumber: horizontal ? (isNarrow ? 3 : 4) : undefined,
+    axisLabel: {
+      hideOverlap: true,
+      fontSize: isMobile ? 10 : 12,
+    },
   };
   const option: EChartsCoreOption = {
     grid: {
-      left: horizontal ? (isMobile ? 120 : 178) : isMobile ? 42 : 55,
+      left: horizontal ? (isNarrow ? 120 : 178) : isMobile ? 42 : 55,
       right: isMobile ? 14 : 24,
       top: 22,
       bottom: isMobile ? 36 : 44,

@@ -66,7 +66,7 @@ export function DataTable<T>({
     (document.documentElement.dataset.density === "compact"
       ? "compact"
       : "comfortable");
-  const cards = useMedia("(max-width: 639px)");
+  const cards = useMedia("(max-width: 768px)");
   const table = useReactTable<T>({
     data,
     columns,

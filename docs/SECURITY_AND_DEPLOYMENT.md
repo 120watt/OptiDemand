@@ -24,7 +24,11 @@ OptiDemand defaults to a **single-user local/loopback posture**:
 - **Path traversal & CSV injection guards:** Regex-validated IDs rejecting Windows reserved names, `relative_to(base_dir)` checks, and `neutralize_csv_cell` on CSV exports.
 - **Fail-closed optimization exports:** Standalone & nested `full_workflow` actionable CSV exports return `409 optimization_infeasible` unless verified feasible.
 - **Strict request validation:** Pydantic `extra="forbid"` and `allow_inf_nan=False`.
-- **Dependency audit snapshot (`2026-12-29`):** `npm audit --omit=dev --audit-level=high` reported **`0` production vulnerabilities** (`2` dev-only high advisories inside `jsdom` → `parse5`, requiring breaking `jsdom@31.3.0`). Python `pip-audit` is configured inside `.github/workflows/ci.yml` (not run locally in this session).
+- **Dependency & toolchain audit snapshot (`2026-12-29`, Phase 11C):**
+  - `npm audit --omit=dev --audit-level=high`: **`0` production vulnerabilities** (`347` locked packages total; `2` dev-only high advisories inside `jsdom` → `parse5`, requiring breaking `jsdom@31.3.0`, not forced).
+  - `pip-audit 2.10.1` against clean minimal `.[app]` wheel (`39` packages, **`RC=1`**): **`lightgbm==4.7.0` → `CVE-2026-92786`** (High, CWE-787 out-of-bounds write when loading untrusted malicious `.txt` model files with `pred_contrib=True`/SHAP; no fixed PyPI release listed yet). **Mitigating context:** OptiDemand never accepts user-uploaded `.lgb.txt` model files; models are trained server-side inside isolated storage and SHA-256 manifest-verified before load. **CI impact:** `.github/workflows/ci.yml` (`security`) and `release.yml` (`quality-security`) will fail closed until LightGBM publishes a patched release or the owner approves a documented, expiring exception.
+  - `pip-audit 2.10.1` against full dev/research `.venv` (**`RC=1`**): same `lightgbm==4.7.0` finding plus research-only `pillow==13.0.0` (`CVE-2026-137940`) and dev/venv-only `setuptools==78.1.0` (`PYSEC-2025-49` fix `78.1.1`, `PYSEC-2026-3447` fix `83.0.0`, `GHSA-xmj3-9gf7-h52w` fix `84.1.0`). `torch==2.16.0+cpu` was skipped by `pip-audit` (local wheel index).
+  - **Local vs CI toolchain note:** Local verification used Node **`v26.15.0`** / npm `11.21.3` vs CI & `docker/frontend.Dockerfile` **`Node 22`**. `actionlint` is not installed locally (workflows validated with PyYAML and daemon-free regression tests).
 
 ## Future Deployment & Rollback
 1. Copy `compose.prod.yaml` to your chosen target host behind a TLS reverse proxy (Caddy/Traefik/Nginx/cloud LB).
