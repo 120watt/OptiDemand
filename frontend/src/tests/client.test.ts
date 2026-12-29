@@ -45,11 +45,15 @@ it("leaves multipart boundaries to fetch and handles binary and empty responses"
   expect(mock.mock.calls[0][1].headers.has("Content-Type")).toBe(false);
   expect(mock.mock.calls[0][1].body.get("name")).toBe("Sales");
   const blob = await api.sample();
-  const text = await new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.readAsText(blob);
-  });
+  const text =
+    typeof blob.text === "function"
+      ? await blob.text()
+      : await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsText(blob);
+        });
   expect(text).toBe("sku");
   expect(await api.deleteDataset("a")).toBeUndefined();
 });
