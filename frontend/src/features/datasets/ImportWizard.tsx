@@ -9,6 +9,7 @@ import { api } from "../../api/endpoints";
 import { queryKeys } from "../../api/queryKeys";
 import { Button, Card, Input, Select } from "../../components/ui";
 import { Facts, Load, Records, humanizeCode } from "../../components/feedback/Records";
+import { formatBytes, formatUploadLimits } from "../../lib/format";
 import type { UploadPreview } from "../../types/responses";
 
 type Dataset = Awaited<ReturnType<typeof api.dataset>>;
@@ -95,7 +96,7 @@ export function ImportWizard({ datasets }: { datasets: Dataset[] }) {
       : !file.size
         ? "This file is empty."
         : file.size > max
-          ? "File exceeds the upload limit."
+          ? `File exceeds the upload limit (${formatBytes(max)}).`
           : "";
   const {
     register,
@@ -270,7 +271,7 @@ export function ImportWizard({ datasets }: { datasets: Dataset[] }) {
             />
             {file && (
               <strong>
-                {file.name} · {file.size.toLocaleString()} bytes
+                {file.name} · {formatBytes(file.size)}
               </strong>
             )}
           </label>
@@ -294,7 +295,15 @@ export function ImportWizard({ datasets }: { datasets: Dataset[] }) {
             <p role="alert">Choose an available dataset.</p>
           )}
           <h2>Upload limits</h2>
-          <Load query={limits}>{(c) => <Facts data={c.upload_limits} />}</Load>
+          <Load query={limits}>
+            {(c) => (
+              <Facts
+                data={formatUploadLimits(
+                  c.upload_limits as Record<string, unknown>,
+                )}
+              />
+            )}
+          </Load>
         </>
       )}
       {step === 1 && p && (

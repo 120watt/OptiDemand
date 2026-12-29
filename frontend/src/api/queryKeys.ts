@@ -23,4 +23,12 @@ export const queryKeys = {
   jobDetail: (id: string) => ["jobs", id, "jobDetail"] as const,
   jobLogs: (id: string) => ["jobs", id, "jobLogs"] as const,
   jobResult: (id: string) => ["jobs", id, "jobResult"] as const,
+  models: (id: string, version?: number) =>
+    ["datasets", id, "models", version ?? "latest"] as const,
+  forecasts: (id: string, query: Record<string, unknown>) =>
+    ["datasets", id, "forecasts", query] as const,
+  calibration: (id: string, version?: number) =>
+    ["datasets", id, "calibration", version ?? "latest"] as const,
+  m5: (kind: "summary" | "attribution" | "calibration" | "full-scale") =>
+    ["benchmarks", "m5", kind] as const,
 };

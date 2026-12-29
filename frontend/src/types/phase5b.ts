@@ -1,0 +1,282 @@
+export type Fields = Record<string, unknown>;
+
+export interface ModelMetrics {
+  rmse: number;
+  mae: number;
+  wmape: number | null;
+  bias: number;
+  relative_bias_pct?: number | null;
+  total_actual?: number;
+  total_pred?: number;
+  horizon_evaluated_days?: number;
+  calibration?: {
+    residual_quantiles?: { q10: number; q50: number; q90: number; q95: number };
+    p10_p90_coverage?: number;
+    p10_p90_width?: number;
+    winkler_score_80?: number;
+    pinball_p10?: number;
+    pinball_p50?: number;
+    pinball_p90?: number;
+    pinball_p95?: number;
+    note?: string;
+  };
+}
+
+export interface ModelResultRow {
+  model_name: string;
+  status: string;
+  reason?: string;
+  artifact_format?: string;
+  artifact_sha256?: string;
+  train_rows?: number;
+  metrics: ModelMetrics | null;
+}
+
+export interface TrainResponse {
+  dataset_scope: "custom_upload";
+  n_skus: number;
+  total_calendar_days: number;
+  train_origin_date: string;
+  forecast_origin_date: string;
+  requested_validation_days: number;
+  validation_days: number;
+  validation_days_note: string | null;
+  horizon_days: number;
+  ranking_criterion: string;
+  ranking_note: string;
+  best_model_by_rmse: string | null;
+  feature_usage_disclosure: Fields;
+  model_results: ModelResultRow[];
+  experiment_id: string;
+  result_id: string;
+}
+
+export interface ModelArtifactItem {
+  id: string;
+  experiment_id: string;
+  dataset_id: string;
+  dataset_version: number;
+  model_name: string;
+  artifact_format: string;
+  artifact_sha256: string;
+  metrics: ModelMetrics;
+  feature_cols: string[];
+  train_rows: number;
+  created_at: string;
+}
+
+export interface ForecastsResponse {
+  dataset_scope: "custom_upload";
+  dataset_id: string;
+  dataset_version: number;
+  model_requested: string | null;
+  model_used: string;
+  fallback_used: boolean;
+  fallback_reason: string | null;
+  trained_horizon_days: number;
+  directly_predicted_days: number;
+  extrapolated_days: number;
+  extension_method: string;
+  interval_calibration_applicable: boolean;
+  horizon_days: number;
+  intervals_source: string;
+  series: {
+    store_id: string;
+    item_id: string;
+    category: string;
+    point_forecast: number[];
+    p10?: (number | null)[];
+    p90?: (number | null)[];
+  }[];
+}
+
+export interface BacktestResponse {
+  dataset_scope?: string;
+  n_folds?: number;
+  horizon_days?: number;
+  folds?: {
+    fold?: number;
+    origin_date?: string;
+    eval_start_date?: string;
+    eval_end_date?: string;
+    models?: Record<string, ModelMetrics>;
+  }[];
+  summary?: Record<string, ModelMetrics>;
+}
+
+export interface CalibrationResponse {
+  dataset_scope: "custom_upload";
+  dataset_id: string;
+  dataset_version: number;
+  models: {
+    model_name: string;
+    calibration: ModelMetrics["calibration"] | null;
+    rmse: number | null;
+    wmape: number | null;
+  }[];
+}
+
+export interface RecommendResponse {
+  dataset_scope: "custom_upload";
+  store_id: string;
+  item_id: string;
+  category: string;
+  model_used: string;
+  fallback_used: boolean;
+  forecast_metadata: Fields;
+  protection_days: number;
+  retail_price_used: number;
+  plan: {
+    recommended_order_qty: number;
+    inventory_position?: number;
+    expected_demand?: number;
+    expected_demand_p?: number;
+    safety_stock?: number;
+    order_up_to?: number;
+    target_order_up_to?: number;
+    reorder_point?: number;
+    shortage_prob_after_order?: number;
+    expected_shortage_after_order?: number;
+    shortage_prob_after_order_pre_cap?: number;
+    expected_shortage_after_order_pre_cap?: number;
+    capacity_clamped?: boolean;
+    binding_constraint?: string;
+    [k: string]: unknown;
+  };
+  effective_config: Fields;
+  assumptions_disclosure: string;
+  result_id: string;
+}
+
+export interface PolicyMetrics extends Fields {
+  total_relevant_cost?: number;
+  holding_cost?: number;
+  ordering_cost?: number;
+  stockout_cost?: number;
+  backorder_cost?: number;
+  procurement_cost?: number;
+  fill_rate?: number;
+  cycle_service_level?: number;
+  stockout_day_rate?: number;
+  avg_on_hand_inventory?: number;
+  order_count?: number;
+  total_units_ordered?: number;
+  total_demand?: number;
+  lost_sales_units?: number;
+}
+
+export interface SimulateResponse {
+  dataset_scope: "custom_upload";
+  n_skus: number;
+  eval_days: number;
+  prediction_origin: string;
+  eval_start_date: string;
+  eval_end_date: string;
+  missing_calendar_cells_in_eval: number;
+  model_requested: string | null;
+  model_used: string;
+  fallback_used: boolean;
+  fallback_reason: string | null;
+  prediction_boundary_padded: boolean;
+  prediction_boundary_max_padded_days: number;
+  prediction_boundary_note: string | null;
+  supported_evaluation_windows: {
+    model_name: string;
+    eval_start_date: string;
+    eval_end_date: string;
+    eval_days: number;
+    origin_date?: string;
+  }[];
+  policies: Record<string, PolicyMetrics>;
+  effective_config: Fields;
+  causality_note: string;
+  assumptions_disclosure: string;
+  result_id: string;
+}
+
+export interface MonteCarloResponse {
+  dataset_scope: "custom_upload";
+  store_id: string;
+  item_id: string;
+  model_used: string;
+  fallback_used: boolean;
+  forecast_metadata: Fields;
+  monte_carlo: Fields;
+  effective_config: Fields;
+  assumptions_disclosure: string;
+  result_id: string;
+}
+
+export interface OptimizeRecommendation {
+  store_id: string;
+  item_id: string;
+  category: string;
+  opening_inventory: number;
+  expected_demand_p: number;
+  order_qty: number;
+  estimated_spend: number;
+}
+
+export interface OptimizeMethodRow extends Fields {
+  status?: string;
+  is_feasible?: boolean;
+  is_proven_optimal_on_grid?: boolean;
+  expected_relevant_cost?: number;
+  total_spend?: number;
+  expected_fill_rate?: number;
+  expected_shortage_units?: number;
+  deferred_skus?: number;
+  mip_gap?: number | null;
+  solve_time_sec?: number | null;
+  violated_constraints?: string[];
+  reason?: string | null;
+}
+
+export interface OptimizeResponse {
+  dataset_scope: "custom_upload";
+  n_skus: number;
+  model_used: string;
+  fallback_used: boolean;
+  forecast_metadata: Fields;
+  protection_days: number;
+  solution_available: boolean;
+  feasibility_status: string;
+  is_zero_order_plan: boolean;
+  actionable_export_allowed: boolean;
+  diagnostics: {
+    solver_status: string;
+    independent_verification_passed: boolean;
+    verification_errors: string[];
+    violated_constraints: string[];
+    reason: string | null;
+    zero_procurement_explanation: string | null;
+    infeasibility_class?: string | null;
+    max_attainable_fill_rate_within_limits?: number | null;
+    min_required_budget_for_requested_fill?: number | null;
+    existing_stock_on_hand_plus_order?: number | null;
+    capacity_excess_units?: number | null;
+    moq_case_pack_notes?: string[] | null;
+  };
+  optimization: {
+    methods: Record<string, OptimizeMethodRow>;
+    unconstrained_reference?: Fields;
+    tradeoff_curve?: {
+      budget: number;
+      expected_relevant_cost: number;
+      expected_fill_rate?: number;
+      spend?: number;
+      is_feasible?: boolean;
+    }[];
+    [k: string]: unknown;
+  };
+  recommendations: OptimizeRecommendation[];
+  effective_config: Fields;
+  assumptions_disclosure: string;
+  result_id: string;
+}
+
+export interface M5BenchmarkEnvelope<T = Fields> {
+  dataset_scope: "m5_official_benchmark";
+  read_only: true;
+  data: T;
+}

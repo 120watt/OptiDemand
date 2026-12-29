@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useApp, type Theme, type Density } from "../../app/AppContext";
 import { useDiagnostics } from "../../hooks/useWorkspace";
 import { getApiBase, getApiKey, setConnection } from "../../api/client";
+import { formatUploadLimits } from "../../lib/format";
+import { Facts } from "../feedback/Records";
 import { Button, Drawer, Input, Select, ErrorState, Skeleton } from "../ui";
 function Settings() {
   const { theme, setTheme, density, setDensity } = useApp();
@@ -84,7 +86,25 @@ function Settings() {
           {q.error ? (
             <ErrorState error={q.error} retry={() => void q.refetch()} />
           ) : q.data ? (
-            <pre>{JSON.stringify(q.data, null, 2)}</pre>
+            name === "capabilities" &&
+            typeof q.data === "object" &&
+            q.data !== null &&
+            "upload_limits" in q.data ? (
+              <div className="stack">
+                <Facts
+                  data={formatUploadLimits(
+                    (q.data as { upload_limits: Record<string, unknown> })
+                      .upload_limits,
+                  )}
+                />
+                <details>
+                  <summary>Raw JSON</summary>
+                  <pre>{JSON.stringify(q.data, null, 2)}</pre>
+                </details>
+              </div>
+            ) : (
+              <pre>{JSON.stringify(q.data, null, 2)}</pre>
+            )
           ) : (
             <Skeleton />
           )}

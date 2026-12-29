@@ -158,7 +158,8 @@ export function JobDetail({ job: j }: { job: Job }) {
   const busy = action.isPending;
   const tel = j.telemetry;
   const [logs, showLogs] = useState(false),
-    [result, showResult] = useState(false);
+    [result, showResult] = useState(false),
+    [tech, showTech] = useState(false);
   const active = live.includes(j.status),
     paused = j.status === "paused";
   const retryable = ["failed", "cancelled"].includes(j.status);
@@ -169,7 +170,7 @@ export function JobDetail({ job: j }: { job: Job }) {
         <Status status={j.status} />
       </div>
       <small>
-        {j.id} · Attempt {j.attempt_count} of {j.max_attempts}
+        Attempt {j.attempt_count} of {j.max_attempts}
       </small>
       <div>
         <div className="row spread">
@@ -226,6 +227,21 @@ export function JobDetail({ job: j }: { job: Job }) {
         </Button>
       </div>
       {action.error && <p role="alert">{action.error.message}</p>}
+      <details onToggle={(e) => showTech(e.currentTarget.open)}>
+        <summary>Technical Details</summary>
+        {tech && (
+          <Facts
+            data={{
+              "Job ID": j.id,
+              "Dataset ID": j.dataset_id,
+              "Experiment ID": j.experiment_id,
+              Attempt: `${j.attempt_count} of ${j.max_attempts}`,
+              Created: new Date(j.created_at).toLocaleString(),
+              Updated: new Date(j.updated_at).toLocaleString(),
+            }}
+          />
+        )}
+      </details>
       <details>
         <summary>Advanced Telemetry</summary>
         <Facts
@@ -406,22 +422,12 @@ export function Jobs() {
                 {
                   accessorKey: "updated_at",
                   header: "Updated",
-                  size: 120,
+                  size: 135,
                   cell: ({ row }) =>
                     new Date(row.original.updated_at).toLocaleDateString(
                       undefined,
                       { year: "2-digit", month: "short", day: "numeric" },
                     ),
-                },
-                {
-                  accessorKey: "id",
-                  header: "Job ID",
-                  size: 150,
-                  cell: ({ row }) => (
-                    <span className="tabular-nums" title={row.original.id}>
-                      {row.original.id.slice(0, 14)}…
-                    </span>
-                  ),
                 },
               ]}
             />

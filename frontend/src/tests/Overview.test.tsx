@@ -41,7 +41,10 @@ it("keeps deltas neutral and links evidence to quality and jobs", async () => {
   expect(await screen.findAllByText("No prior period")).toHaveLength(2);
   expect(screen.getByText("Recorded zeros (not stockouts)")).toBeVisible();
   expect(screen.getByText("Observed vs calendar span")).toBeVisible();
-  expect(await screen.findByText(/Checkpoint 5B/)).toBeVisible();
+  expect(await screen.findByText("Open Forecasting")).toHaveAttribute(
+    "href",
+    "/forecasting?dataset=retail",
+  );
   expect(screen.queryByText(/^[+-]\d+%$/)).toBeNull();
   expect(screen.getByText("3 missing calendar dates")).toHaveAttribute(
     "href",

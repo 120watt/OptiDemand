@@ -19,6 +19,7 @@ import { RecentJobs } from "../jobs/Jobs";
 import { useHistory } from "../jobs/jobQueries";
 import type { Eda } from "../../types/responses";
 import { Trend } from "./Trend";
+import { plural } from "../../lib/format";
 
 const sampleName = "Sample Retail Dataset";
 function Welcome() {
@@ -137,7 +138,7 @@ function KPIs({ data: d }: { data: Eda }) {
                 {t.delta > 0 ? "+" : ""}
                 {t.delta}%
               </Badge>
-              <small>vs. prior {prior.period_days} days</small>
+              <small>vs. prior {plural(prior.period_days, "day")}</small>
             </div>
           ) : (
             <small>
@@ -172,18 +173,22 @@ function Dashboard({ data: d }: { data: Eda }) {
   }[] = [];
   if (d.missing_calendar_dates_in_span > 0)
     exceptions.push({
-      label: d.missing_calendar_dates_in_span + " missing calendar dates",
+      label: plural(d.missing_calendar_dates_in_span, "missing calendar date"),
       tone: "warning",
       to: quality,
     });
-  for (const [key, label] of [
-    ["null_price_rows", "null prices"],
-    ["invalid_or_nonpositive_price_rows", "invalid or nonpositive prices"],
+  for (const [key, sing, plur] of [
+    ["null_price_rows", "null price", "null prices"],
+    [
+      "invalid_or_nonpositive_price_rows",
+      "invalid or nonpositive price",
+      "invalid or nonpositive prices",
+    ],
   ]) {
     const count = Number(report?.[key]);
     if (count > 0)
       exceptions.push({
-        label: count + " " + label + " across this version",
+        label: plural(count, sing, plur) + " across this version",
         tone: "warning",
         to: quality,
       });
@@ -286,10 +291,13 @@ function Dashboard({ data: d }: { data: Eda }) {
             <Card className="stack">
               <h2>No trained models for this dataset yet</h2>
               <p>
-                Model training will be available in Checkpoint 5B. You can
-                inspect the dataset or build historical features now.
+                Train statistical baselines or LightGBM Tweedie in Forecasting,
+                or inspect the dataset and build historical features now.
               </p>
               <div className="row wrap">
+                <Link className="btn primary" to={"/forecasting" + search}>
+                  Open Forecasting
+                </Link>
                 <Link to={"/datasets" + search}>View Datasets</Link>
                 <Link className="btn" to={jobs}>
                   Open Jobs

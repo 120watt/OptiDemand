@@ -1,5 +1,6 @@
 import { memo, useState, type ReactNode } from "react";
-import type { EChartsOption } from "echarts";
+import type { EChartsCoreOption } from "echarts/core";
+import { useMedia } from "../../hooks/useMedia";
 import { EChartBox } from "../../components/charts/EChartBox";
 import { Card, Button } from "../../components/ui";
 import { Facts } from "../../components/feedback/Records";
@@ -21,15 +22,30 @@ function Plot({
   unit?: string;
   headerAction?: ReactNode;
 }) {
+  const isMobile = useMedia("(max-width: 639px)");
+  const labelW = horizontal ? (isMobile ? 112 : 168) : isMobile ? 64 : 110;
   const categories = {
     type: "category" as const,
     data: points.map(([label]) => label),
     inverse: horizontal,
-    axisLabel: { width: horizontal ? 168 : 110, overflow: "truncate" as const },
+    axisLabel: {
+      width: labelW,
+      overflow: "truncate" as const,
+      hideOverlap: !horizontal,
+      fontSize: isMobile ? 10 : 12,
+    },
   };
-  const values = { type: "value" as const };
-  const option: EChartsOption = {
-    grid: { left: horizontal ? 178 : 55, right: 24, top: 22, bottom: 44 },
+  const values = {
+    type: "value" as const,
+    axisLabel: { fontSize: isMobile ? 10 : 12 },
+  };
+  const option: EChartsCoreOption = {
+    grid: {
+      left: horizontal ? (isMobile ? 120 : 178) : isMobile ? 42 : 55,
+      right: isMobile ? 14 : 24,
+      top: 22,
+      bottom: isMobile ? 36 : 44,
+    },
     tooltip: { trigger: "axis", renderMode: "richText" },
     xAxis: horizontal ? values : categories,
     yAxis: horizontal ? categories : values,
@@ -107,14 +123,18 @@ export function TopProducts({ data }: Props) {
   );
 }
 export const Patterns = memo(function Patterns({ data }: Props) {
-  const scatter: EChartsOption = {
+  const scatter: EChartsCoreOption = {
     tooltip: { renderMode: "richText" },
     grid: { left: 60, right: 55, bottom: 48, top: 36 },
-    xAxis: { name: "ADI", min: 0, max: ({ max }) => Math.max(1.6, max * 1.05) },
+    xAxis: {
+      name: "ADI",
+      min: 0,
+      max: ({ max }: { max: number }) => Math.max(1.6, max * 1.05),
+    },
     yAxis: {
       name: "CV²",
       min: 0,
-      max: ({ max }) => Math.max(0.65, max * 1.05),
+      max: ({ max }: { max: number }) => Math.max(0.65, max * 1.05),
     },
     series: [
       {

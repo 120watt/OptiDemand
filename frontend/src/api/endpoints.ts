@@ -19,6 +19,18 @@ import type {
   QualityExamples,
   JobResult,
 } from "../types/responses";
+import type {
+  BacktestResponse,
+  CalibrationResponse,
+  ForecastsResponse,
+  M5BenchmarkEnvelope,
+  ModelArtifactItem,
+  MonteCarloResponse,
+  OptimizeResponse,
+  RecommendResponse,
+  SimulateResponse,
+  TrainResponse,
+} from "../types/phase5b";
 type Preview = { file: File; column_mapping_json?: string };
 type Upload = Preview & {
   name: string;
@@ -117,4 +129,98 @@ export const api = {
       method: "POST",
       signal,
     }),
+  trainModels: (
+    id: string,
+    body: S["TrainRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<TrainResponse>(datasetPath(id) + "/train", {
+      method: "POST",
+      body,
+      signal,
+    }),
+  backtest: (
+    id: string,
+    body: S["BacktestRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<BacktestResponse>(datasetPath(id) + "/backtest", {
+      method: "POST",
+      body,
+      signal,
+    }),
+  models: (id: string, version?: number, signal?: AbortSignal) =>
+    request<ModelArtifactItem[]>(datasetPath(id) + "/models", {
+      query: version ? { version } : undefined,
+      signal,
+    }),
+  forecasts: (
+    id: string,
+    query: Params<"/api/v1/datasets/{dataset_id}/forecasts">,
+    signal?: AbortSignal,
+  ) =>
+    request<ForecastsResponse>(datasetPath(id) + "/forecasts", {
+      query,
+      signal,
+    }),
+  calibration: (id: string, version?: number, signal?: AbortSignal) =>
+    request<CalibrationResponse>(datasetPath(id) + "/calibration", {
+      query: version ? { version } : undefined,
+      signal,
+    }),
+  recommend: (
+    id: string,
+    body: S["SkuRecommendRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<RecommendResponse>(datasetPath(id) + "/inventory/recommend", {
+      method: "POST",
+      body,
+      signal,
+    }),
+  simulate: (
+    id: string,
+    body: S["CustomSimulateRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<SimulateResponse>(datasetPath(id) + "/inventory/simulate", {
+      method: "POST",
+      body,
+      signal,
+    }),
+  monteCarlo: (
+    id: string,
+    body: S["CustomMonteCarloRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<MonteCarloResponse>(datasetPath(id) + "/inventory/monte-carlo", {
+      method: "POST",
+      body,
+      signal,
+    }),
+  optimize: (
+    id: string,
+    body: S["CustomOptimizeRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<OptimizeResponse>(datasetPath(id) + "/inventory/optimize", {
+      method: "POST",
+      body,
+      signal,
+    }),
+  exportResult: (
+    resultId: string,
+    fmt: "csv" | "json",
+    mode: "actionable" | "diagnostic" = "actionable",
+    signal?: AbortSignal,
+  ) =>
+    download("/exports/" + pathId(resultId), signal, { fmt, mode }),
+  m5Summary: (signal?: AbortSignal) =>
+    request<M5BenchmarkEnvelope>("/benchmarks/m5/summary", { signal }),
+  m5Attribution: (signal?: AbortSignal) =>
+    request<M5BenchmarkEnvelope>("/benchmarks/m5/attribution", { signal }),
+  m5Calibration: (signal?: AbortSignal) =>
+    request<M5BenchmarkEnvelope>("/benchmarks/m5/calibration", { signal }),
+  m5FullScale: (signal?: AbortSignal) =>
+    request<M5BenchmarkEnvelope>("/benchmarks/m5/full-scale", { signal }),
 };

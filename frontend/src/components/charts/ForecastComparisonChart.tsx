@@ -5,6 +5,7 @@ import { csv, saveFile } from "../../lib/csv";
 import { Button, Select, Card, Badge } from "../ui";
 import { EChartBox } from "./EChartBox";
 import { forecastView, modelName, type Intervals } from "./forecast";
+import { plural } from "../../lib/format";
 function fmt(v: number | null, unit = "") {
   return v === null ? "—" : v.toFixed(2) + unit;
 }
@@ -213,14 +214,14 @@ export function ForecastComparisonChart({
       {metrics.map((m) => (
         <div className="row wrap tabular-nums" key={m.model}>
           <strong>{modelName(m.model)}</strong>
-          <span>{m.count} pairs</span>
+          <span>{plural(m.count, "pair")}</span>
           <span>MAE {fmt(m.mae)}</span>
           <span>RMSE {fmt(m.rmse)}</span>
           <span>WMAPE {fmt(m.wmape, "%")}</span>
           <span>Bias {fmt(m.bias)}</span>
           {m.available < horizon && (
             <Badge tone="warning">
-              {m.available} of {horizon} future days available
+              {m.available} of {plural(horizon, "future day")} available
             </Badge>
           )}
           {m.available >

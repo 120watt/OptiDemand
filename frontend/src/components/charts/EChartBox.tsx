@@ -1,19 +1,52 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { ECharts, EChartsOption } from "echarts";
+import type { EChartsCoreOption, EChartsType } from "echarts/core";
 import { Download } from "lucide-react";
 import { useApp } from "../../app/AppContext";
+import { useMedia } from "../../hooks/useMedia";
 import { Button, EmptyState, ErrorState, Skeleton } from "../ui";
 import { saveFile } from "../../lib/csv";
+
 interface Props {
   title: string;
-  option: EChartsOption;
+  option: EChartsCoreOption;
   loading?: boolean;
   empty?: boolean;
   error?: Error | null;
   retry?: () => void;
   table?: ReactNode;
   csv?: ReactNode;
+  height?: number;
 }
+
+let chartLibPromise: Promise<typeof import("echarts/core")> | null = null;
+function loadECharts() {
+  if (!chartLibPromise) {
+    chartLibPromise = (async () => {
+      const [core, charts, components, renderers] = await Promise.all([
+        import("echarts/core"),
+        import("echarts/charts"),
+        import("echarts/components"),
+        import("echarts/renderers"),
+      ]);
+      core.use([
+        charts.LineChart,
+        charts.BarChart,
+        charts.ScatterChart,
+        components.GridComponent,
+        components.TooltipComponent,
+        components.LegendComponent,
+        components.DataZoomComponent,
+        components.MarkLineComponent,
+        components.MarkAreaComponent,
+        components.TitleComponent,
+        renderers.CanvasRenderer,
+      ]);
+      return core;
+    })();
+  }
+  return chartLibPromise;
+}
+
 export function EChartBox({
   title,
   option,
@@ -23,26 +56,36 @@ export function EChartBox({
   retry,
   table,
   csv,
+  height,
 }: Props) {
   const { theme } = useApp();
-  const host = useRef<HTMLDivElement>(null),
-    instance = useRef<ECharts>();
+  const isMobile = useMedia("(max-width: 639px)");
+  const host = useRef<HTMLDivElement>(null);
+  const instance = useRef<EChartsType>();
   const [showTable, setShowTable] = useState(false);
   const [failure, setFailure] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [ready, setReady] = useState(false);
   const visible = !(loading || empty || error || failure || showTable);
+
   useEffect(() => {
     const node = host.current;
     if (!visible || !node) return;
-    let disposed = false,
-      observer: ResizeObserver | undefined;
-    import("echarts")
+    let disposed = false;
+    let observer: ResizeObserver | undefined;
+    loadECharts()
       .then((lib) => {
         if (disposed) return;
-        const chart = lib.init(node, theme === "dark" ? "dark" : undefined);
+        const chart = lib.init(node, theme === "dark" ? "dark" : undefined, {
+          renderer: "canvas",
+        });
         instance.current = chart;
         const styles = getComputedStyle(node);
+        const rawTooltip = option.tooltip;
+        const tooltipBase =
+          rawTooltip && !Array.isArray(rawTooltip) && typeof rawTooltip === "object"
+            ? rawTooltip
+            : {};
         chart.setOption({
           animation: !window.matchMedia("(prefers-reduced-motion: reduce)")
             .matches,
@@ -50,15 +93,22 @@ export function EChartBox({
           textStyle: {
             fontFamily: "Inter, sans-serif",
             color: styles.getPropertyValue("--text").trim(),
+            fontSize: isMobile ? 11 : 12,
           },
           ...option,
+          tooltip: {
+            confine: true,
+            triggerOn: "mousemove|click",
+            renderMode: "richText",
+            ...tooltipBase,
+          },
         });
         observer = new ResizeObserver(() => chart.resize());
         observer.observe(node);
         setReady(true);
       })
       .catch((e) => {
-        if (!disposed) setFailure(e);
+        if (!disposed) setFailure(e as Error);
       });
     return () => {
       disposed = true;
@@ -67,7 +117,8 @@ export function EChartBox({
       instance.current = undefined;
       setReady(false);
     };
-  }, [visible, theme, option, attempt]);
+  }, [visible, theme, option, attempt, isMobile]);
+
   if (loading) return <Skeleton />;
   if (error && !retry) return <div role="alert">{error.message}</div>;
   if (error || failure)
@@ -84,11 +135,14 @@ export function EChartBox({
       />
     );
   if (empty) return <EmptyState title="No points to display" />;
+
+  const chartHeight = height ?? (isMobile ? 280 : 340);
+
   return (
     <div className="stack">
       <div className="row wrap spread">
         <h2>{title}</h2>
-        <div className="row">
+        <div className="row wrap">
           {csv}
           {table && (
             <Button onClick={() => setShowTable(!showTable)}>
@@ -115,7 +169,13 @@ export function EChartBox({
       {showTable ? (
         table
       ) : (
-        <div ref={host} role="img" aria-label={title} className="chart" />
+        <div
+          ref={host}
+          role="img"
+          aria-label={title}
+          className="chart chart-touch"
+          style={{ height: chartHeight }}
+        />
       )}
     </div>
   );

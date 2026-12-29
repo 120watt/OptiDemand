@@ -22,6 +22,7 @@ import {
 } from "../../components/feedback/Records";
 import { ForecastComparisonChart } from "../../components/charts/ForecastComparisonChart";
 import { saveFile } from "../../lib/csv";
+import { plural } from "../../lib/format";
 import { FilterBar, useAnalysis, useSeries } from "./Filters";
 import { Patterns } from "./Patterns";
 import type { Eda } from "../../types/responses";
@@ -211,7 +212,8 @@ function Versions({ versions, v }: { versions: Version[]; v: Version }) {
             <div className="version-meta">
               <span>{x.original_filename}</span>
               <span>
-                {x.row_count} rows · {x.unique_series_count} series
+                {plural(x.row_count, "row")} ·{" "}
+                {plural(x.unique_series_count, "series", "series")}
               </span>
               <span>
                 {x.date_min} – {x.date_max}

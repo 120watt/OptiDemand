@@ -16,6 +16,7 @@ import { useMedia } from "../../hooks/useMedia";
 import type { Density } from "../../app/AppContext";
 import { Button, Input, Select, EmptyState } from "../ui";
 import { csv, saveFile } from "../../lib/csv";
+import { plural } from "../../lib/format";
 type View = Pick<
   TableState,
   "columnOrder" | "columnVisibility" | "columnSizing" | "sorting"
@@ -364,7 +365,7 @@ export function DataTable<T>({
       )}
       {!rows.length && <EmptyState title="No matching records" />}
       <div className="row wrap spread">
-        <small>{table.getFilteredRowModel().rows.length} records</small>
+        <small>{plural(table.getFilteredRowModel().rows.length, "record")}</small>
         <div className="row">
           <Button
             disabled={!table.getCanPreviousPage()}
