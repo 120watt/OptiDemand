@@ -20,15 +20,22 @@ if config.config_file_name is not None:
 _DEFAULT_URL = "sqlite:///data/api/optidemand.db"
 configured_url = config.get_main_option("sqlalchemy.url")
 env_url = os.environ.get("OPTIDEMAND_DATABASE_URL")
-if env_url:
+if config.attributes.get("connection") is not None:
+    effective_url = str(config.attributes["connection"].engine.url)
+elif env_url:
     effective_url = env_url
+    config.set_main_option("sqlalchemy.url", effective_url.replace("%", "%%"))
 elif configured_url and configured_url != _DEFAULT_URL:
     effective_url = configured_url
 else:
     effective_url = APISettings().database_url
-config.set_main_option("sqlalchemy.url", effective_url)
+    config.set_main_option("sqlalchemy.url", effective_url.replace("%", "%%"))
 
-if effective_url.startswith("sqlite:///") and ":memory:" not in effective_url:
+if (
+    config.attributes.get("connection") is None
+    and effective_url.startswith("sqlite:///")
+    and ":memory:" not in effective_url
+):
     Path(effective_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
 
 target_metadata = Base.metadata
