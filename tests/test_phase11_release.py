@@ -103,8 +103,43 @@ def test_docker_files_hygiene_and_lf_entrypoint() -> None:
     assert b"\r" not in ep, "backend-entrypoint.sh must use LF line endings for Linux /bin/sh"
     assert b"--workers 1" in ep
     compose = (REPO_ROOT / "compose.yaml").read_text(encoding="utf-8")
+    compose_prod = (REPO_ROOT / "compose.prod.yaml").read_text(encoding="utf-8")
     assert "127.0.0.1:${OPTIDEMAND_WEB_PORT:-8080}:8080" in compose
     assert "docker.sock" not in compose
     assert "privileged:" not in compose
+    # Phase 11B: project-scoped volumes (no fixed global volume names defeating Compose isolation!)
+    assert "name: optidemand_db" not in compose
+    assert "name: optidemand_storage" not in compose
+    assert "name: optidemand_prod_db" not in compose_prod
+    assert "name: optidemand_prod_storage" not in compose_prod
+    dockerfile = (REPO_ROOT / "docker" / "backend.Dockerfile").read_text(encoding="utf-8")
+    assert "OPTIDEMAND_APP_ROOT=/app" in dockerfile
+    assert "OPTIDEMAND_ALEMBIC_INI=/app/alembic.ini" in dockerfile
+    assert "OPTIDEMAND_ALEMBIC_DIR=/app/alembic" in dockerfile
     for rel in ("docker/backend.Dockerfile", "docker/frontend.Dockerfile", "docker/nginx.conf", ".dockerignore", "compose.prod.yaml"):
         assert (REPO_ROOT / rel).exists(), f"Missing {rel}"
+
+
+def test_alembic_resolution_fails_explicitly_when_missing(tmp_path: Path) -> None:
+    from optidemand.api.db.session import resolve_alembic_paths
+
+    with pytest.raises(FileNotFoundError, match="OPTIDEMAND_APP_ROOT"):
+        resolve_alembic_paths(
+            alembic_ini=tmp_path / "missing.ini",
+            script_location=tmp_path / "missing_alembic",
+        )
+    # Valid explicit repo paths pass even when invoked from another directory
+    ini, sdir = resolve_alembic_paths(REPO_ROOT / "alembic.ini", REPO_ROOT / "alembic")
+    assert ini.is_file() and sdir.is_dir() and any((sdir / "versions").glob("*.py"))
+
+
+def test_release_workflow_gates_publish_behind_full_verification() -> None:
+    import yaml
+
+    wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    pub_needs = set(wf["jobs"]["publish"]["needs"])
+    assert {"resolve-and-validate", "build-and-verify"}.issubset(pub_needs)
+    bv_needs = set(wf["jobs"]["build-and-verify"]["needs"])
+    assert {"quality-backend", "quality-frontend", "quality-integration", "quality-security"}.issubset(bv_needs)
+    assert "packages: write" not in str(wf.get("permissions", ""))
+    assert wf["jobs"]["publish"]["permissions"]["packages"] == "write"

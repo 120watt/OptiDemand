@@ -1,8 +1,10 @@
 name: OptiDemand Container Release (GHCR)
 
 # Continuous Delivery ONLY — does NOT deploy to any external server.
-# Triggered explicitly by semantic version tags (vX.Y.Z) or controlled manual dispatch.
-# Never triggered by untrusted pull requests.
+# Enforces full quality + clean integration + container smoke + prod-auth + multi-project isolation
+# on the EXACT candidate images BEFORE publishing. Never rebuilds after verification.
+# Stable `latest` alias advances ONLY after BOTH immutable image pairs succeed and ONLY for the
+# highest stable semver release (never prereleases, never older stable patches, never PRs).
 
 on:
   push:
@@ -12,11 +14,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Image tag override (e.g. 0.1.0-rc2). Ignored unless publish=true."
+        description: "Strict semver tag (e.g. v0.1.0 or v0.1.0-rc.1). Forbidden: latest/stable/main/production."
         required: false
         default: ""
       publish:
-        description: "Push built images to GHCR (false = dry-run build verification only)"
+        description: "Push verified images to GHCR (false = dry-run verification only)"
         required: false
         type: boolean
         default: false
@@ -29,135 +31,244 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
-    name: Pre-release validation gate
-    if: github.event_name != 'pull_request'
+  resolve-and-validate:
+    name: 1. Validate ref, SHA & semver release policy
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      sha_tag: ${{ steps.policy.outputs.sha_tag }}
+      version: ${{ steps.policy.outputs.version }}
+      image_tags_csv: ${{ steps.policy.outputs.image_tags_csv }}
+      do_push: ${{ steps.policy.outputs.do_push }}
+      should_update_latest: ${{ steps.policy.outputs.should_update_latest }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: meta
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Export existing git tags
+        run: git tag --list > /tmp/existing-tags.txt
+      - id: policy
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          python3 scripts/validate_release_tag.py \
+            --event "${{ github.event_name }}" \
+            --ref "${{ github.ref }}" \
+            --sha "${{ steps.meta.outputs.sha }}" \
+            --dispatch-tag "${INPUT_TAG}" \
+            --publish "${INPUT_PUBLISH}" \
+            --existing-tags-file /tmp/existing-tags.txt \
+            --github-output "$GITHUB_OUTPUT"
+
+  quality-backend:
+    name: 2. Backend quality (Ruff + pytest)
+    needs: resolve-and-validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-and-validate.outputs.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[app,ml,research,dev]"
+          ruff check src tests scripts alembic
+      - env:
+          OPTIDEMAND_ENVIRONMENT: test
+          OPTIDEMAND_ENABLE_DISPATCHER: "false"
+        run: pytest -m "not slow and not requires_m5_artifacts" -q
+
+  quality-frontend:
+    name: 3. Frontend quality (typecheck + lint + Vitest + build)
+    needs: resolve-and-validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-and-validate.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Backend lint & deterministic tests
-        env:
-          OPTIDEMAND_ENVIRONMENT: test
-          OPTIDEMAND_ENABLE_DISPATCHER: "false"
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[app,ml,research,dev]"
-          ruff check src tests scripts alembic
-          pytest -m "not slow and not requires_m5_artifacts" -q
-      - name: Frontend typecheck, lint, Vitest & build
-        working-directory: frontend
-        run: |
+      - run: |
           npm ci
           npm run typecheck
           npm run lint
           npm test -- --run
           npm run build
-      - name: Validate Compose files
-        run: |
-          docker compose config -q
-          OPTIDEMAND_API_KEY=release-check-only docker compose -f compose.prod.yaml config -q
 
-  publish:
-    name: Build & publish GHCR container images
-    needs: validate
-    if: github.event_name != 'pull_request'
+  quality-integration:
+    name: 4. Minimal .[app] clean integration suite
+    needs: resolve-and-validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-and-validate.outputs.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[app]" pytest httpx
+      - env:
+          OPTIDEMAND_ENVIRONMENT: test
+          OPTIDEMAND_ENABLE_DISPATCHER: "false"
+        run: pytest tests/test_phase11_release.py tests/test_local_sources.py tests/test_rc2_high_fixes.py tests/test_release_tag_validation.py -q
+
+  quality-security:
+    name: 5. Dependency hygiene (prod gate)
+    needs: resolve-and-validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-and-validate.outputs.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+      - run: |
+          python -m pip install --upgrade pip pip-audit
+          pip install ".[app]"
+          pip-audit --progress-spinner off
+
+  build-and-verify:
+    name: 6. Build candidate images & run full container verification
+    needs: [resolve-and-validate, quality-backend, quality-frontend, quality-integration, quality-security]
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      CAND_API: optidemand-api:cand-${{ needs.resolve-and-validate.outputs.sha_tag }}
+      CAND_WEB: optidemand-web:cand-${{ needs.resolve-and-validate.outputs.sha_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-and-validate.outputs.sha }}
+      - name: Build exact candidate images once
+        run: |
+          docker build -f docker/backend.Dockerfile -t "$CAND_API" .
+          docker build -f docker/frontend.Dockerfile -t "$CAND_WEB" .
+      - name: Inspect non-root UID & resolved Alembic paths inside candidate API image
+        run: |
+          docker run --rm --entrypoint python "$CAND_API" -c "import os, optidemand.api.db.session as s; print('uid=', os.getuid(), 'mod=', s.__file__, 'paths=', s.resolve_alembic_paths())"
+          docker run --rm --entrypoint id "$CAND_WEB" -u
+      - name: Verify dev Compose + smoke test + restart persistence + multi-project isolation
+        run: |
+          OPTIDEMAND_API_IMAGE="$CAND_API" OPTIDEMAND_WEB_IMAGE="$CAND_WEB" OPTIDEMAND_WEB_PORT=18080 docker compose -p optidemand_verify_a up -d --wait --wait-timeout 90
+          OPTIDEMAND_API_IMAGE="$CAND_API" OPTIDEMAND_WEB_IMAGE="$CAND_WEB" OPTIDEMAND_WEB_PORT=18081 docker compose -p optidemand_verify_b up -d --wait --wait-timeout 90
+          python3 scripts/container_smoke_test.py --base-url http://127.0.0.1:18080 --check-restart --project-name optidemand_verify_a --other-base-url http://127.0.0.1:18081
+      - name: Verify production Compose with ephemeral API key
+        run: |
+          EPHEMERAL_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          OPTIDEMAND_API_IMAGE="$CAND_API" OPTIDEMAND_WEB_IMAGE="$CAND_WEB" OPTIDEMAND_API_KEY="$EPHEMERAL_KEY" OPTIDEMAND_WEB_PORT=18082 docker compose -p optidemand_verify_prod -f compose.prod.yaml up -d --wait --wait-timeout 90
+          EPHEMERAL_KEY="$EPHEMERAL_KEY" python3 - <<'PY'
+          import os, urllib.error, urllib.request
+          try:
+              urllib.request.urlopen("http://127.0.0.1:18082/api/v1/datasets", timeout=5)
+              raise AssertionError("Expected HTTP 401 without X-API-Key")
+          except urllib.error.HTTPError as exc:
+              assert exc.code == 401, f"Expected 401, got {exc.code}"
+          req = urllib.request.Request(
+              "http://127.0.0.1:18082/api/v1/datasets",
+              headers={"X-API-Key": os.environ["EPHEMERAL_KEY"]},
+          )
+          assert urllib.request.urlopen(req, timeout=5).status == 200
+          print("PROD_AUTH_CHECK_OK")
+          PY
+      - name: Save exact verified candidate images (no rebuild in publish job)
+        run: |
+          mkdir -p /tmp/candidates
+          docker save "$CAND_API" -o /tmp/candidates/api.tar
+          docker save "$CAND_WEB" -o /tmp/candidates/web.tar
+          sha256sum /tmp/candidates/api.tar /tmp/candidates/web.tar > /tmp/candidates/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-candidate-images
+          path: /tmp/candidates/
+          retention-days: 1
+      - name: Tear down verification Compose projects
+        if: always()
+        run: |
+          docker compose -p optidemand_verify_a down -v --remove-orphans || true
+          docker compose -p optidemand_verify_b down -v --remove-orphans || true
+          docker compose -p optidemand_verify_prod -f compose.prod.yaml down -v --remove-orphans || true
+
+  publish:
+    name: 7. Publish exact verified image pair to GHCR
+    needs: [resolve-and-validate, build-and-verify]
+    if: needs.resolve-and-validate.outputs.do_push == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     env:
       REGISTRY: ghcr.io
       API_IMAGE: ghcr.io/${{ github.repository_owner }}/optidemand-api
       WEB_IMAGE: ghcr.io/${{ github.repository_owner }}/optidemand-web
+      CAND_API: optidemand-api:cand-${{ needs.resolve-and-validate.outputs.sha_tag }}
+      CAND_WEB: optidemand-web:cand-${{ needs.resolve-and-validate.outputs.sha_tag }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Decide whether to push to GHCR
-        id: mode
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-candidate-images
+          path: /tmp/candidates
+      - name: Verify checksums & load exact tested candidate images
         run: |
-          if [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "do_push=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish }}" = "true" ]; then
-            echo "do_push=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "do_push=false" >> "$GITHUB_OUTPUT"
-          fi
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: steps.mode.outputs.do_push == 'true'
-        uses: docker/login-action@v3
+          cd /tmp/candidates
+          sha256sum -c SHA256SUMS.txt
+          docker load -i api.tar
+          docker load -i web.tar
+      - uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Generate API image tags & OCI labels
-        id: meta_api
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.API_IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=${{ steps.mode.outputs.sha_tag }}
-            type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
-
-      - name: Generate Web image tags & OCI labels
-        id: meta_web
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.WEB_IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=${{ steps.mode.outputs.sha_tag }}
-            type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
-
-      - name: Build (& push) API image with SBOM & provenance
-        id: build_api
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/backend.Dockerfile
-          push: ${{ steps.mode.outputs.do_push == 'true' }}
-          tags: ${{ steps.meta_api.outputs.tags }}
-          labels: ${{ steps.meta_api.outputs.labels }}
-          sbom: true
-          provenance: true
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,mode=max,scope=api
-
-      - name: Build (& push) Web image with SBOM & provenance
-        id: build_web
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/frontend.Dockerfile
-          push: ${{ steps.mode.outputs.do_push == 'true' }}
-          tags: ${{ steps.meta_web.outputs.tags }}
-          labels: ${{ steps.meta_web.outputs.labels }}
-          sbom: true
-          provenance: true
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
+      - name: Push immutable & semver tags for BOTH images first (no `latest` yet)
+        env:
+          TAGS_CSV: ${{ needs.resolve-and-validate.outputs.image_tags_csv }}
+        run: |
+          IFS=',' read -ra TAGS <<< "$TAGS_CSV"
+          for t in "${TAGS[@]}"; do
+            [ -n "$t" ] || continue
+            docker tag "$CAND_API" "${API_IMAGE}:${t}"
+            docker tag "$CAND_WEB" "${WEB_IMAGE}:${t}"
+            docker push "${API_IMAGE}:${t}"
+            docker push "${WEB_IMAGE}:${t}"
+          done
+      - name: Advance `latest` alias ONLY after both versioned images succeed
+        if: needs.resolve-and-validate.outputs.should_update_latest == 'true'
+        run: |
+          docker tag "$CAND_API" "${API_IMAGE}:latest"
+          docker tag "$CAND_WEB" "${WEB_IMAGE}:latest"
+          docker push "${API_IMAGE}:latest"
+          docker push "${WEB_IMAGE}:latest"

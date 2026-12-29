@@ -1,15 +1,15 @@
 # OptiDemand local Docker Compose stack (isolated from native ports 5173/8000/8768)
 # Usage: docker compose up --build
 # UI:    http://127.0.0.1:8080/  (API proxied internally via /api/v1 — never exposed publicly)
-
-name: optidemand
+# Note:  Volumes are project-scoped automatically (<COMPOSE_PROJECT_NAME>_optidemand_db / _storage)
+#        so running two projects side-by-side (`-p proj_a`, `-p proj_b`) never collides.
 
 services:
   api:
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
-    image: optidemand-api:local
+    image: ${OPTIDEMAND_API_IMAGE:-optidemand-api:local}
     restart: unless-stopped
     init: true
     environment:
@@ -17,6 +17,9 @@ services:
       OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL: ${OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL:-true}
       OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV: ${OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV:-false}
       OPTIDEMAND_API_KEY: ${OPTIDEMAND_API_KEY:-}
+      OPTIDEMAND_APP_ROOT: /app
+      OPTIDEMAND_ALEMBIC_INI: /app/alembic.ini
+      OPTIDEMAND_ALEMBIC_DIR: /app/alembic
       OPTIDEMAND_DATABASE_URL: sqlite:////app/data/db/optidemand.db
       OPTIDEMAND_STORAGE_DIR: /app/data/storage
       OPTIDEMAND_LOCAL_DATASETS_DIR: /imports
@@ -26,7 +29,7 @@ services:
       OPTIDEMAND_CORS_ORIGINS: '["http://127.0.0.1:${OPTIDEMAND_WEB_PORT:-8080}","http://localhost:${OPTIDEMAND_WEB_PORT:-8080}"]'
       OPTIDEMAND_MAX_CONCURRENT_JOBS: ${OPTIDEMAND_MAX_CONCURRENT_JOBS:-1}
       OPTIDEMAND_JOB_OS_HEADROOM_GB: ${OPTIDEMAND_JOB_OS_HEADROOM_GB:-1.0}
-      OPTIDEMAND_FORWARDED_ALLOW_IPS: "*"
+      OPTIDEMAND_FORWARDED_ALLOW_IPS: "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
     volumes:
       - optidemand_db:/app/data/db
       - optidemand_storage:/app/data/storage
@@ -58,7 +61,7 @@ services:
       dockerfile: docker/frontend.Dockerfile
       args:
         VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL:-}
-    image: optidemand-web:local
+    image: ${OPTIDEMAND_WEB_IMAGE:-optidemand-web:local}
     restart: unless-stopped
     depends_on:
       api:
@@ -78,9 +81,7 @@ services:
 
 volumes:
   optidemand_db:
-    name: optidemand_db
   optidemand_storage:
-    name: optidemand_storage
 
 networks:
   optidemand_internal:

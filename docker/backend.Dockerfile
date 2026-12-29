@@ -51,7 +51,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
     OPTIDEMAND_SAMPLES_DIR=/app/samples \
     OPTIDEMAND_BUNDLED_BENCHMARKS_DIR=/app/benchmarks/m5_summary \
     OPTIDEMAND_M5_BENCHMARKS_DIR=/app/artifacts/benchmarks \
-    OPTIDEMAND_M5_MANIFESTS_DIR=/app/artifacts/manifests
+    OPTIDEMAND_M5_MANIFESTS_DIR=/app/artifacts/manifests \
+    OPTIDEMAND_APP_ROOT=/app \
+    OPTIDEMAND_ALEMBIC_INI=/app/alembic.ini \
+    OPTIDEMAND_ALEMBIC_DIR=/app/alembic
 
 WORKDIR /app
 

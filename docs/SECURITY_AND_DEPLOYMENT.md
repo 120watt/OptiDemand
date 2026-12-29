@@ -32,4 +32,19 @@ OptiDemand defaults to a **single-user local/loopback posture**:
 3. Rollback by pinning `OPTIDEMAND_IMAGE_TAG` to a prior verified semver or `sha-<commit>` image tag and restoring the matching database backup if schema changed.
 
 ## Docker Verification Blocker (`2026-12-29`)
-Docker CLI (`29.10.1`) and Docker Compose (`v5.8.1`) are installed locally, and both `compose.yaml` and `compose.prod.yaml` pass `docker compose config -q`. However, the Docker Desktop Linux engine pipe (`//./pipe/dockerDesktopLinuxEngine`) was unreachable during Phase 11, so live image builds, runtime smoke tests, image sizes, and container resource timings are recorded as **BLOCKED / NOT TESTED** until Docker Desktop is started or GitHub Actions executes Job 3.
+Docker CLI (`29.10.1`) and Docker Compose (`v5.8.1`) are installed locally, and both `compose.yaml` and `compose.prod.yaml` pass `docker compose config -q`. However, the Docker Desktop Linux engine pipe (`//./pipe/dockerDesktopLinuxEngine`) was unreachable during Phase 11/11B, so live image builds, runtime smoke tests, image sizes, and container resource timings are recorded as **BLOCKED / NOT TESTED** until Docker Desktop is started or GitHub Actions executes CI/release container jobs.
+
+## Migrating From Fixed Volume Names (Pre-Phase 11B)
+`compose.yaml` and `compose.prod.yaml` now use **project-scoped named volumes** (`<project>_optidemand_db`, `<project>_optidemand_storage`). If an existing installation used the old fixed names (`optidemand_db`, `optidemand_storage`), copy data into the new project-scoped volumes before starting (never delete old volumes until verified):
+```bash
+# Example for project name "optidemand":
+docker volume create optidemand_optidemand_db
+docker volume create optidemand_optidemand_storage
+docker run --rm -v optidemand_db:/from:ro -v optidemand_optidemand_db:/to alpine sh -c "cp -a /from/. /to/"
+docker run --rm -v optidemand_storage:/from:ro -v optidemand_optidemand_storage:/to alpine sh -c "cp -a /from/. /to/"
+```
+
+## Partial Release Recovery (GHCR)
+`release.yml` loads the exact verified candidate tarballs and pushes immutable `sha-<short>` and semver tags for **both** images before advancing `latest`. GHCR does not support atomic multi-repository transactions; if a push fails midway through the pair, `latest` remains at the previous complete stable release. Re-run the `publish` job (idempotent) or delete/ignore the incomplete version tag before retrying.
+
+See also [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
