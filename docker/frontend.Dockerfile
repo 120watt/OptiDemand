@@ -22,7 +22,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2: Lightweight non-root Nginx static server + /api reverse proxy
 # ---------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.30-alpine3.24-slim AS runtime
 
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder --chown=nginx:nginx /build/dist /usr/share/nginx/html

@@ -38,6 +38,7 @@ const STALE_MSG = "Inputs changed. Recalculate to update these results.";
 
 const MODEL_OPTIONS = [
   "",
+  "xgb_tweedie",
   "lgbm_tweedie",
   "seasonal_naive_7",
   "moving_average_28",

@@ -8,11 +8,11 @@
 
 > *Note: CI and GHCR release workflows are configured locally under `.github/workflows/`. No GitHub Actions status badge is shown until hosted workflows execute on a remote repository.*
 
-An end-to-end, reproducible **retail demand forecasting, probabilistic uncertainty, inventory simulation, Monte Carlo risk analysis, and HiGHS MILP budget optimization** platform built to run completely locally with **Python 3.12**, **DuckDB/Parquet**, **LightGBM**, **SciPy HiGHS**, **FastAPI**, **React/TypeScript**, and **Apache ECharts**.
+An end-to-end, reproducible **retail demand forecasting, probabilistic uncertainty, inventory simulation, Monte Carlo risk analysis, and HiGHS MILP budget optimization** platform built to run completely locally with **Python 3.12**, **DuckDB/Parquet**, **XGBoost (CPU)** (`xgboost-cpu` in the hardened production app; optional **LightGBM** for reproducing historical M5 research benchmarks), **SciPy HiGHS**, **FastAPI**, **React/TypeScript**, and **Apache ECharts**.
 
 OptiDemand separates two scopes strictly:
-1. **Official M5 Forecasting Research Benchmark (Read-Only):** Out-of-core processing of all **59,181,090** store-item-day observations (`30,490` series × `1,941` days), full-scale `3,414,880` SKU-day inventory evaluation, and exact 3-player Shapley policy attribution. Compact aggregate summaries (`benchmarks/m5_summary/`, `28.7 KB`, zero raw Kaggle data or SKU IDs) ship tracked for clean clones and containers.
-2. **Custom Dataset Planning Application:** Import CSV/Parquet sales histories (or discover approved files via the local `/imports` folder), inspect data quality, train statistical baselines and LightGBM Tweedie models, explore native gain + TreeSHAP contributions, calculate order recommendations, stress-test with path-indexed CRN Monte Carlo, and solve constrained procurement budgets.
+1. **Official M5 Forecasting Research Benchmark (Read-Only):** Out-of-core processing of all **59,181,090** store-item-day observations (`30,490` series × `1,941` days), full-scale `3,414,880` SKU-day inventory evaluation, and exact 3-player Shapley policy attribution (historical research runs generated with LightGBM `lgbm_store_direct_3bucket`). Compact aggregate summaries (`benchmarks/m5_summary/`, `28.7 KB`, zero raw Kaggle data or SKU IDs) ship tracked for clean clones and containers.
+2. **Custom Dataset Planning Application:** Import CSV/Parquet sales histories (or discover approved files via the local `/imports` folder), inspect data quality, train statistical baselines and **XGBoost Tweedie (`p=1.2`)** models, explore native gain + exact TreeSHAP contributions, calculate order recommendations, stress-test with path-indexed CRN Monte Carlo, and solve constrained procurement budgets.
 
 ---
 
@@ -43,9 +43,9 @@ flowchart LR
   Browser["Browser (Same-Origin)"] --> Web["web · Nginx (unprivileged :8080)<br/>Static Vite dist + /api proxy + SSE"]
   Web -->|"http://api:8000/api/*"| API["api · FastAPI /api/v1 (--workers 1)<br/>Strict Pydantic extra=forbid + tini"]
   API --> DB["SQLAlchemy 2.0 + Alembic<br/>(SQLite WAL / PostgreSQL)"]
-  API --> Store["Isolated Storage Volume<br/>(Parquet, .lgb.txt, .npy, SHA-256)"]
+  API --> Store["Isolated Storage Volume<br/>(Parquet, .xgb.json, .npy, SHA-256)"]
   API --> Imports["Read-Only /imports Mount<br/>(local_sources path checker)"]
-  API --> Engine["Pure Python Engines<br/>(Baselines, LightGBM, Sim, MC, HiGHS)"]
+  API --> Engine["Pure Python Engines<br/>(Baselines, XGBoost CPU, Sim, MC, HiGHS)"]
   API --> M5["Read-Only M5 Benchmarks<br/>(local artifacts -> bundled summary)"]
 ```
 
@@ -96,7 +96,7 @@ docker compose -f compose.prod.yaml up -d
 ## Core User Workflow
 1. **Select or Import Data** (`/datasets`): Explore `samples/custom_retail_sample.csv`, upload CSV/Parquet (≤ `50 MB` / `500,000` rows), or inspect auto-discovered files with live path health checks (`Ready`, `File missing / moved`, `Exceeds cap`).
 2. **Overview & Data Quality** (`/`): Filter by date/store/category/SKU. Missing calendar dates stay `null` (chart gaps), strictly distinct from observed zero sales.
-3. **Forecasting & Explainability** (`/forecasting`): Train Seasonal Naive, Moving Average, Croston/SBA, TSB, and LightGBM Tweedie chronologically; compare horizons, calibrated direct-day `P10–P90` bands, and TreeSHAP contributions.
+3. **Forecasting & Explainability** (`/forecasting`): Train Seasonal Naive, Moving Average, Croston/SBA, TSB, and XGBoost Tweedie chronologically (optional LightGBM remains available in the `.[ml]` research extra); compare horizons, calibrated direct-day `P10–P90` bands, and TreeSHAP contributions.
 4. **Inventory Planner & Risk** (`/inventory`, `/risk`): Compute exact protection-period `P = R + max(L − 1, 0)` order recommendations, run lost-sales/backorder simulations, and compare Baseline vs Stress scenarios with path-indexed CRN Monte Carlo.
 5. **Budget Optimizer** (`/optimizer`): Solve discrete Multiple-Choice Knapsack with SciPy HiGHS (`budget`, `total_capacity`, `MOQ`, `case_pack`, `min_fill_rate_pct` in `0–100`). Infeasible plans fail closed (`HTTP 409` on actionable CSV export) and show diagnostics.
 6. **Guided Tour, FAQ & Help**: First-visit 9-step walkthrough (replayable via Topbar Compass), searchable `/faq` (21 categorized fixes with numbered steps and deep links), `/help` issue reporter, and `/settings` live diagnostics.

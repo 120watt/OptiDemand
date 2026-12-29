@@ -42,7 +42,7 @@ export function ForecastComparisonChart({
   };
 }) {
   const { theme } = useApp();
-  const [selected, setSelected] = useState("lgbm_tweedie");
+  const [selected, setSelected] = useState("xgb_tweedie");
   const [compare, setCompare] = useState("");
   const [all, setAll] = useState(false);
   const [history, setHistory] = useState(56);

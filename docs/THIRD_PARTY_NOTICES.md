@@ -18,7 +18,7 @@ The following open-source packages are used (not redistributed inside source con
 | Apache Arrow / PyArrow | Columnar storage & Parquet | Apache-2.0 |
 | Polars | Fast DataFrame ingestion | MIT |
 | NumPy / SciPy (HiGHS) / Pandas | Numerical computing & MILP | BSD-3-Clause / MIT |
-| LightGBM | Gradient boosted forecasting | MIT |
+| XGBoost (`xgboost-cpu`, prod `.[app]`) | Gradient boosted forecasting & TreeSHAP | Apache-2.0 |
 | psutil / PyYAML / python-multipart | Resource checks, config, uploads | BSD-3-Clause / MIT / Apache-2.0 |
 | React / React Router / TanStack Query & Table | Frontend UI & state | MIT |
 | Apache ECharts | Interactive data visualization | Apache-2.0 |
@@ -27,7 +27,7 @@ The following open-source packages are used (not redistributed inside source con
 | `tini` / `libgomp1` | Container PID 1 init / OpenMP | MIT / GPL-3.0 GCC Runtime Library Exception |
 
 ### Optional Research / Development Packages (Not in Minimal `.[app]` Prod Image)
-- Plotly (MIT), Matplotlib (PSF-based), PyTorch (BSD-3-Clause), scikit-learn (BSD-3-Clause), XGBoost (Apache-2.0), statsmodels (BSD-3-Clause), Optuna (MIT), SHAP (MIT), pytest (MIT), Ruff (MIT), Vitest (MIT), ESLint (MIT), TypeScript (Apache-2.0).
+- LightGBM (MIT — optional `.[ml]` for reproducing historical M5 benchmarks; excluded from `.[app]` container image due to unpatched `CVE-2026-92786`), Plotly (MIT), Matplotlib (PSF-based), PyTorch (BSD-3-Clause), scikit-learn (BSD-3-Clause), statsmodels (BSD-3-Clause), Optuna (MIT), SHAP (MIT), pytest (MIT), Ruff (MIT), Vitest (MIT), ESLint (MIT), TypeScript (Apache-2.0).
 
 ### Dataset Attribution
 - **Official M5 Forecasting Dataset:** © Walmart / University of Nicosia (Makridakis Open Forecasting Center). **Raw data, SKU identifiers, and row-level predictions are NOT redistributed in this repository.** Tracked files in `benchmarks/m5_summary/` contain compact aggregate portfolio-level evaluation metrics only.

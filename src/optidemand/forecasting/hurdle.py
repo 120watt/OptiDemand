@@ -5,7 +5,6 @@ from __future__ import annotations
 import gc
 from typing import Any
 
-import lightgbm as lgb
 import numpy as np
 
 from optidemand.forecasting.baselines import tsb_intermittent
@@ -79,6 +78,8 @@ def train_and_predict_hurdle_lgbm(
     num_threads: int = 6,
 ) -> dict[str, Any]:
     """Fit two-stage Hurdle LightGBM: E[y] = P(y > 0) * E[y | y > 0]."""
+    import lightgbm as lgb
+
     y_bin = (y_tr > 0.0).astype(np.float32)
 
     # Stage 1: Occurrence classifier P(sales > 0)

@@ -236,7 +236,7 @@ def test_forecast_horizon_integrity_and_simulation_consistency(tmp_path: Path):
         assert "ranking_note" in tr.json() and "feature_usage_disclosure" in tr.json()
 
         # 14d forecast -> direct, NOT fallback, intervals calibrated on all 14 days
-        fc14 = cl.get(f"/api/v1/datasets/{ds_id}/forecasts", params={"model_name": "lgbm_tweedie", "horizon_days": 14})
+        fc14 = cl.get(f"/api/v1/datasets/{ds_id}/forecasts", params={"model_name": "xgb_tweedie", "horizon_days": 14})
         assert fc14.status_code == 200
         j14 = fc14.json()
         assert j14["fallback_used"] is False
@@ -247,7 +247,7 @@ def test_forecast_horizon_integrity_and_simulation_consistency(tmp_path: Path):
         assert all(v is not None for v in j14["series"][0]["p90"])
 
         # 28d forecast after 14d training -> honest extrapolation disclosure & null tail intervals!
-        fc28 = cl.get(f"/api/v1/datasets/{ds_id}/forecasts", params={"model_name": "lgbm_tweedie", "horizon_days": 28})
+        fc28 = cl.get(f"/api/v1/datasets/{ds_id}/forecasts", params={"model_name": "xgb_tweedie", "horizon_days": 28})
         assert fc28.status_code == 200
         j28 = fc28.json()
         assert j28["fallback_used"] is True
@@ -262,7 +262,7 @@ def test_forecast_horizon_integrity_and_simulation_consistency(tmp_path: Path):
         # strict_horizon=true rejects 28d request with HTTP 422
         fc28_strict = cl.get(
             f"/api/v1/datasets/{ds_id}/forecasts",
-            params={"model_name": "lgbm_tweedie", "horizon_days": 28, "strict_horizon": True},
+            params={"model_name": "xgb_tweedie", "horizon_days": 28, "strict_horizon": True},
         )
         assert fc28_strict.status_code == 422
         assert fc28_strict.json()["error"]["code"] == "horizon_not_trained"
@@ -271,12 +271,12 @@ def test_forecast_horizon_integrity_and_simulation_consistency(tmp_path: Path):
         assert cl.get(f"/api/v1/datasets/{ds_id}/forecasts", params={"store_id": "NO_SUCH_STORE"}).status_code == 404
 
         # Default simulation (eval_days=14) aligns seamlessly with default training (validation_days=14)!
-        sim_def = cl.post(f"/api/v1/datasets/{ds_id}/inventory/simulate", json={"model_name": "lgbm_tweedie"})
+        sim_def = cl.post(f"/api/v1/datasets/{ds_id}/inventory/simulate", json={"model_name": "xgb_tweedie"})
         assert sim_def.status_code == 200
         sd = sim_def.json()
         assert sd["eval_days"] == 14
-        assert sd["model_requested"] == "lgbm_tweedie"
-        assert sd["model_used"] == "lgbm_tweedie_oof_val"
+        assert sd["model_requested"] == "xgb_tweedie"
+        assert sd["model_used"] == "xgb_tweedie_oof_val"
         assert sd["fallback_used"] is False
         assert sd["fallback_reason"] is None
         assert len(sd["supported_evaluation_windows"]) >= 1
@@ -284,7 +284,7 @@ def test_forecast_horizon_integrity_and_simulation_consistency(tmp_path: Path):
         # 21d simulation falls back honestly with reason + supported_evaluation_windows
         sim_21 = cl.post(
             f"/api/v1/datasets/{ds_id}/inventory/simulate",
-            json={"model_name": "lgbm_tweedie", "eval_days": 21},
+            json={"model_name": "xgb_tweedie", "eval_days": 21},
         )
         assert sim_21.status_code == 200
         s21 = sim_21.json()
@@ -294,7 +294,7 @@ def test_forecast_horizon_integrity_and_simulation_consistency(tmp_path: Path):
         # strict_model=true on 21d rejects HTTP 422 cleanly
         sim_21_strict = cl.post(
             f"/api/v1/datasets/{ds_id}/inventory/simulate",
-            json={"model_name": "lgbm_tweedie", "eval_days": 21, "strict_model": True},
+            json={"model_name": "xgb_tweedie", "eval_days": 21, "strict_model": True},
         )
         assert sim_21_strict.status_code == 422
         assert sim_21_strict.json()["error"]["code"] == "model_window_unavailable"
@@ -309,6 +309,7 @@ def test_strict_validation_capabilities_and_hints(tmp_path: Path):
         assert cj["defaults"]["simulate_eval_days"] == 14
         assert cj["defaults"]["train_validation_days"] == 14
         assert cj["upload_limits"]["max_upload_bytes"] > 0
+        assert "xgb_tweedie" in cj["supported_models"]
         assert "lgbm_tweedie" in cj["supported_models"]
 
         up = cl.post(

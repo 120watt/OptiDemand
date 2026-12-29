@@ -46,7 +46,7 @@ class FullWorkflowRequest(BaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "example": {
-                "models": ["seasonal_naive_7", "moving_average_28", "seasonal_tsb_7", "lgbm_tweedie"],
+                "models": ["seasonal_naive_7", "moving_average_28", "seasonal_tsb_7", "xgb_tweedie"],
                 "horizon_days": 14,
                 "validation_days": 14,
                 "eval_days": 14,
@@ -73,7 +73,7 @@ class FullWorkflowRequest(BaseModel):
             "seasonal_naive_7",
             "moving_average_28",
             "seasonal_tsb_7",
-            "lgbm_tweedie",
+            "xgb_tweedie",
         ],
         min_length=1,
     )

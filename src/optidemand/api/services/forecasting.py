@@ -1,7 +1,8 @@
 """Phase 7C: Reusable forecasting, backtesting, and interval calibration for custom datasets.
 
 Strictly reuses existing baseline & metric engines (`baselines.py`, `hurdle.py`, `metrics.py`).
-LightGBM models persist as native `.lgb.txt` text boosters — NEVER pickle!
+Production XGBoost models persist as native `.xgb.json` boosters (and optional research LightGBM
+models as `.lgb.txt` text boosters) — NEVER pickle!
 """
 
 from __future__ import annotations
@@ -17,9 +18,9 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
+import xgboost as xgb
 
 from optidemand.api.db.models import DatasetVersion, ModelArtifact
 from optidemand.api.errors import APIError
@@ -271,14 +272,40 @@ def _build_direct_lgbm_matrix(
     return x, y
 
 
+def _load_optional_lightgbm():
+    """Lazily import optional LightGBM (excluded from hardened `.[app]` due to CVE-2026-92786)."""
+    try:
+        import lightgbm as lgb
+
+        return lgb
+    except ImportError as exc:
+        raise APIError(
+            422,
+            "optional_dependency_missing",
+            "lgbm_tweedie is not installed in this hardened production runtime (LightGBM <= 4.7.0 is affected by unpatched CVE-2026-92786). Use xgb_tweedie (XGBoost Tweedie p=1.2) instead, or install the optional `ml` extra locally.",
+        ) from exc
+
+
 def _predict_lgbm_origin(
-    booster: lgb.Booster, panel: CustomPanel, origin_t: int, horizon: int
+    booster: Any, panel: CustomPanel, origin_t: int, horizon: int
 ) -> np.ndarray:
     out = np.empty((len(panel.meta_df), horizon), dtype=np.float64)
     for i in range(0, out.size, BATCH_ROWS):
         pos = np.arange(i, min(i + BATCH_ROWS, out.size))
         x = _direct_features(panel, pos // horizon, np.full_like(pos, origin_t), pos % horizon + 1)
         out.flat[i : i + len(pos)] = booster.predict(x, num_threads=2)
+    return out
+
+
+def _predict_xgb_origin(
+    booster: xgb.Booster, panel: CustomPanel, origin_t: int, horizon: int
+) -> np.ndarray:
+    out = np.empty((len(panel.meta_df), horizon), dtype=np.float64)
+    for i in range(0, out.size, BATCH_ROWS):
+        pos = np.arange(i, min(i + BATCH_ROWS, out.size))
+        x = _direct_features(panel, pos // horizon, np.full_like(pos, origin_t), pos % horizon + 1)
+        dmat = xgb.DMatrix(x, feature_names=LGBM_CUSTOM_FEATURES, missing=np.nan)
+        out.flat[i : i + len(pos)] = booster.predict(dmat)
     return out
 
 
@@ -312,6 +339,112 @@ FEATURE_DISPLAY_LABELS: dict[str, str] = {
 }
 
 
+def explain_custom_xgb(
+    parquet_path: Path,
+    booster_path: Path,
+    *,
+    store_id: str | None = None,
+    item_id: str | None = None,
+    horizon_step: int = 1,
+    saved: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Native XGBoost gain importance and prediction-level TreeSHAP contributions (`pred_contribs=True`).
+
+    Strictly operates on the uploaded dataset's own `.xgb.json` booster (never reuses M5 SHAP!).
+    """
+    if not booster_path.exists():
+        raise APIError(409, "artifact_integrity_error", "Published booster is missing.")
+    try:
+        bst = xgb.Booster()
+        bst.load_model(str(booster_path))
+    except (xgb.core.XGBoostError, OSError, ValueError) as exc:
+        raise APIError(409, "artifact_integrity_error", "Invalid native XGBoost booster.") from exc
+    fnames = list(bst.feature_names or LGBM_CUSTOM_FEATURES)
+    gain_map = bst.get_score(importance_type="gain")
+    split_map = bst.get_score(importance_type="weight")
+    gains = np.asarray([float(gain_map.get(fn, 0.0)) for fn in fnames], dtype=np.float64)
+    splits = np.asarray([int(round(float(split_map.get(fn, 0.0)))) for fn in fnames], dtype=np.int64)
+    tot_gain = float(np.sum(gains))
+    imp_rows = []
+    for fn, g_val, sp_val in zip(fnames, gains, splits, strict=True):
+        imp_rows.append(
+            {
+                "feature": fn,
+                "label": FEATURE_DISPLAY_LABELS.get(fn, fn.replace("_", " ").title()),
+                "gain": round(float(g_val), 4),
+                "gain_share_pct": round(float(g_val / tot_gain * 100.0), 2)
+                if tot_gain > 0
+                else 0.0,
+                "split_count": int(sp_val),
+            }
+        )
+    imp_rows.sort(key=lambda r: (-r["gain"], r["feature"]))
+
+    panel = load_custom_panel(parquet_path)
+    t_len = len(panel.dates)
+    s_i = resolve_sku_idx(panel.meta_df, store_id, item_id)
+    if saved is None:
+        saved = np.load(
+            booster_path.with_name("forecast_xgb_tweedie.npy"), mmap_mode="r", allow_pickle=False
+        )
+    if not 1 <= horizon_step <= saved.shape[1]:
+        raise APIError(
+            422, "horizon_not_trained", "No direct training support for this horizon step."
+        )
+    tgt_dt = date.fromisoformat(panel.dates[-1]) + timedelta(days=horizon_step)
+    x_row = _direct_features(panel, np.array([s_i]), np.array([t_len]), np.array([horizon_step]))
+    d_row = xgb.DMatrix(x_row, feature_names=fnames, missing=np.nan)
+    raw_pred = float(bst.predict(d_row, output_margin=True)[0])
+    pred_units = math.exp(raw_pred)
+    saved_units = float(saved[s_i, horizon_step - 1])
+    contrib = np.asarray(bst.predict(d_row, pred_contribs=True)[0], dtype=np.float64)
+    if not (
+        math.isclose(math.fsum(contrib), raw_pred, rel_tol=1e-5, abs_tol=1e-5)
+        and math.isclose(pred_units, saved_units, rel_tol=1e-5, abs_tol=1e-5)
+    ):
+        raise APIError(
+            409, "artifact_integrity_error", "Native contributions or saved forecast disagree."
+        )
+    base_margin = float(contrib[-1])
+    c_rows = []
+    for fn, fval, cv in zip(fnames, x_row[0], contrib[:-1], strict=True):
+        c_rows.append(
+            {
+                "feature": fn,
+                "label": FEATURE_DISPLAY_LABELS.get(fn, fn.replace("_", " ").title()),
+                "value": (None if not np.isfinite(float(fval)) else float(fval)),
+                "contribution_margin": float(cv),
+            }
+        )
+    c_rows.sort(key=lambda r: (-abs(r["contribution_margin"]), r["feature"]))
+    sku_contrib = {
+        "store_id": str(panel.meta_df.store_id.iloc[s_i]),
+        "item_id": str(panel.meta_df.item_id.iloc[s_i]),
+        "horizon_step": int(max(1, horizon_step)),
+        "target_date": tgt_dt.isoformat(),
+        "base_raw_margin": base_margin,
+        "predicted_raw_margin": raw_pred,
+        "predicted_units": pred_units,
+        "saved_forecast_units": saved_units,
+        "feature_schema_version": FEATURE_SCHEMA_VERSION,
+        "link_function": "exp",
+        "note": (
+            "TreeSHAP contributions are computed in XGBoost Tweedie log-link (raw margin) space "
+            "using the native `pred_contribs=True` API (additive before exp() link). Non-causal associations only."
+        ),
+        "contributions": c_rows,
+    }
+
+    return {
+        "available": True,
+        "model_name": "xgb_tweedie",
+        "method": "xgboost_native_gain_and_pred_contribs",
+        "causal_warning": "Feature importance and TreeSHAP contributions reflect associative model splits, NOT causal effects.",
+        "feature_importance": imp_rows,
+        "sku_contributions": sku_contrib,
+    }
+
+
 def explain_custom_lgbm(
     parquet_path: Path,
     booster_path: Path,
@@ -327,6 +460,7 @@ def explain_custom_lgbm(
     """
     if not booster_path.exists():
         raise APIError(409, "artifact_integrity_error", "Published booster is missing.")
+    lgb = _load_optional_lightgbm()
     try:
         bst = lgb.Booster(model_file=str(booster_path))
     except lgb.basic.LightGBMError as exc:
@@ -512,8 +646,8 @@ def _train_staged(
     keys_sha = sku_digest(panel.meta_df)
     support = _step_support(panel, 14, t_len, horizon_days)
     has_positive_labels = np.any(panel.sales_wide[:, 14:origin_t] > 0)
-    if "lgbm_tweedie" in requested_models and origin_t >= 28 and has_positive_labels:
-        # Fail fast if LightGBM is the only requested model; if baselines are also requested,
+    if any(m in requested_models for m in ("xgb_tweedie", "lgbm_tweedie")) and origin_t >= 28 and has_positive_labels:
+        # Fail fast if a GBDT is the only requested model; if baselines are also requested,
         # record skipped_matrix_too_large below so baselines still train cleanly.
         if len(requested_models) == 1:
             _check_expansion(sum(support))
@@ -526,8 +660,11 @@ def _train_staged(
 
     for mname in requested_models:
         m_eval = panel.active_wide[:, origin_t:t_len].copy()
+        is_xgb = mname == "xgb_tweedie"
         is_lgb = mname == "lgbm_tweedie"
-        if is_lgb:
+        is_gbdt = is_xgb or is_lgb
+        if is_gbdt:
+            label = "XGBoost" if is_xgb else "LightGBM"
             validation_support = _step_support(panel, 14, origin_t, eval_h)
             m_eval[:, np.array(validation_support) == 0] = False
             if origin_t < 28:
@@ -535,7 +672,7 @@ def _train_staged(
                     {
                         "model_name": mname,
                         "status": "skipped_insufficient_history",
-                        "reason": f"LightGBM requires >= 28 training days; dataset has {origin_t} pre-validation days.",
+                        "reason": f"{label} requires >= 28 training days; dataset has {origin_t} pre-validation days.",
                         "metrics": None,
                     }
                 )
@@ -555,7 +692,7 @@ def _train_staged(
                     {
                         "model_name": mname,
                         "status": "skipped_insufficient_rows",
-                        "reason": f"LightGBM requires >= 20 training examples; got {sum(validation_support)}.",
+                        "reason": f"{label} requires >= 20 training examples; got {sum(validation_support)}.",
                         "metrics": None,
                     }
                 )
@@ -574,45 +711,84 @@ def _train_staged(
                     }
                 )
                 continue
-            x_tr, y_tr = _build_direct_lgbm_matrix(
-                panel, t_start=14, t_end=origin_t, horizon=eval_h
-            )
-            ds = lgb.Dataset(
-                x_tr, label=y_tr, feature_name=LGBM_CUSTOM_FEATURES, free_raw_data=True
-            )
-            params: dict[str, Any] = {
-                "objective": "tweedie",
-                "tweedie_variance_power": 1.2,
-                "learning_rate": 0.05,
-                "num_leaves": 15,
-                "min_data_in_leaf": max(5, min(20, len(y_tr) // 10)),
-                "verbosity": -1,
-                "seed": seed,
-                "num_threads": 2,
-            }
-            bst = lgb.train(params, ds, num_boost_round=num_boost_round)
-            val_pred = _predict_lgbm_origin(bst, panel, origin_t=origin_t, horizon=eval_h)
-            del bst, ds, x_tr, y_tr
-            # Refit on full history strictly for future horizon forecasts (separate artifact!)
-            x_full, y_full = _build_direct_lgbm_matrix(
-                panel, t_start=14, t_end=t_len, horizon=horizon_days
-            )
-            ds_full = lgb.Dataset(
-                x_full, label=y_full, feature_name=LGBM_CUSTOM_FEATURES, free_raw_data=True
-            )
-            bst_full = lgb.train(params, ds_full, num_boost_round=num_boost_round)
-            fut_pred = _predict_lgbm_origin(
-                bst_full, panel, origin_t=t_len, horizon=sum(n > 0 for n in support)
-            )
+            if is_xgb:
+                x_tr, y_tr = _build_direct_lgbm_matrix(
+                    panel, t_start=14, t_end=origin_t, horizon=eval_h
+                )
+                dm = xgb.DMatrix(x_tr, label=y_tr, feature_names=LGBM_CUSTOM_FEATURES, missing=np.nan)
+                xgb_params: dict[str, Any] = {
+                    "objective": "reg:tweedie",
+                    "tweedie_variance_power": 1.2,
+                    "learning_rate": 0.05,
+                    "max_depth": 4,
+                    "min_child_weight": max(1.0, min(10.0, len(y_tr) / 50.0)),
+                    "tree_method": "hist",
+                    "seed": seed,
+                    "nthread": 2,
+                    "verbosity": 0,
+                }
+                bst_x = xgb.train(xgb_params, dm, num_boost_round=num_boost_round)
+                val_pred = _predict_xgb_origin(bst_x, panel, origin_t=origin_t, horizon=eval_h)
+                del bst_x, dm, x_tr, y_tr
+                x_full, y_full = _build_direct_lgbm_matrix(
+                    panel, t_start=14, t_end=t_len, horizon=horizon_days
+                )
+                dm_full = xgb.DMatrix(
+                    x_full, label=y_full, feature_names=LGBM_CUSTOM_FEATURES, missing=np.nan
+                )
+                bst_x_full = xgb.train(xgb_params, dm_full, num_boost_round=num_boost_round)
+                fut_pred = _predict_xgb_origin(
+                    bst_x_full, panel, origin_t=t_len, horizon=sum(n > 0 for n in support)
+                )
+                booster_path = models_dir / f"{mname}.xgb.json"
+                models_dir.mkdir(parents=True, exist_ok=True)
+                bst_x_full.save_model(str(booster_path))
+                b_sha = sha256_file(booster_path)
+                train_rows = int(len(y_full))
+                del bst_x_full, dm_full, x_full, y_full
+                art_fmt = "xgb_json"
+                art_path = booster_path
+            else:
+                lgb = _load_optional_lightgbm()
+                x_tr, y_tr = _build_direct_lgbm_matrix(
+                    panel, t_start=14, t_end=origin_t, horizon=eval_h
+                )
+                ds = lgb.Dataset(
+                    x_tr, label=y_tr, feature_name=LGBM_CUSTOM_FEATURES, free_raw_data=True
+                )
+                params: dict[str, Any] = {
+                    "objective": "tweedie",
+                    "tweedie_variance_power": 1.2,
+                    "learning_rate": 0.05,
+                    "num_leaves": 15,
+                    "min_data_in_leaf": max(5, min(20, len(y_tr) // 10)),
+                    "verbosity": -1,
+                    "seed": seed,
+                    "num_threads": 2,
+                }
+                bst = lgb.train(params, ds, num_boost_round=num_boost_round)
+                val_pred = _predict_lgbm_origin(bst, panel, origin_t=origin_t, horizon=eval_h)
+                del bst, ds, x_tr, y_tr
+                # Refit on full history strictly for future horizon forecasts (separate artifact!)
+                x_full, y_full = _build_direct_lgbm_matrix(
+                    panel, t_start=14, t_end=t_len, horizon=horizon_days
+                )
+                ds_full = lgb.Dataset(
+                    x_full, label=y_full, feature_name=LGBM_CUSTOM_FEATURES, free_raw_data=True
+                )
+                bst_full = lgb.train(params, ds_full, num_boost_round=num_boost_round)
+                fut_pred = _predict_lgbm_origin(
+                    bst_full, panel, origin_t=t_len, horizon=sum(n > 0 for n in support)
+                )
 
-            booster_path = models_dir / f"{mname}.lgb.txt"
-            models_dir.mkdir(parents=True, exist_ok=True)
-            bst_full.save_model(str(booster_path))
-            b_sha = sha256_file(booster_path)
-            train_rows = int(len(y_full))
-            del bst_full, ds_full, x_full, y_full
-            art_fmt = "lgb_txt"
-            art_path = booster_path
+                booster_path = models_dir / f"{mname}.lgb.txt"
+                models_dir.mkdir(parents=True, exist_ok=True)
+                bst_full.save_model(str(booster_path))
+                b_sha = sha256_file(booster_path)
+                train_rows = int(len(y_full))
+                del bst_full, ds_full, x_full, y_full
+                art_fmt = "lgb_txt"
+                art_path = booster_path
         else:
             val_pred = _predict_baseline_model(mname, panel, origin_t=origin_t, horizon=eval_h)
             fut_pred = _predict_baseline_model(mname, panel, origin_t=t_len, horizon=horizon_days)
@@ -715,11 +891,11 @@ def _train_staged(
         )
         forecasts_saved[mname] = fut_path.name
 
-        features = LGBM_CUSTOM_FEATURES if is_lgb else ["history_quantity"]
+        features = LGBM_CUSTOM_FEATURES if is_gbdt else ["history_quantity"]
         run_info = {
             "forecast_origin_date": panel.dates[-1],
             "trained_horizon_days": int(fut_pred.shape[1]),
-            "training_rows_by_step": support if is_lgb else None,
+            "training_rows_by_step": support if is_gbdt else None,
             "validation_days": eval_h,
             "validation_origin_date": panel.dates[origin_t - 1],
             "validation_start_date": panel.dates[origin_t],
@@ -727,7 +903,7 @@ def _train_staged(
             "validation_samples_by_step": m_eval.sum(axis=0).tolist(),
             "evaluated_sample_count": int(m_eval.sum()),
             "calibration_method": "pooled_validation_residual_quantiles",
-            "feature_schema_version": FEATURE_SCHEMA_VERSION if is_lgb else "history_v1",
+            "feature_schema_version": FEATURE_SCHEMA_VERSION if is_gbdt else "history_v1",
         }
         components = [
             art_path,
@@ -839,6 +1015,9 @@ def run_custom_backtest(
         mt = panel.active_wide[:, origin_t : origin_t + eff_h]
         fold_metrics: dict[str, Any] = {}
         for mname in models:
+            if mname == "xgb_tweedie":
+                fold_metrics[mname] = {"status": "use_train_endpoint_for_xgb"}
+                continue
             if mname == "lgbm_tweedie":
                 fold_metrics[mname] = {"status": "use_train_endpoint_for_lgbm"}
                 continue
@@ -913,12 +1092,17 @@ def _verified_bundle(
     try:
         primary = storage.resolve_safe(row.artifact_relpath)
         name = row.model_name
-        native = name == "lgbm_tweedie"
-        expected_name = f"{name}.lgb.txt" if native else f"{name}_meta.json"
+        is_xgb = name == "xgb_tweedie"
+        is_lgb = name == "lgbm_tweedie"
+        native = is_xgb or is_lgb
+        expected_name = (
+            f"{name}.xgb.json" if is_xgb else f"{name}.lgb.txt" if is_lgb else f"{name}_meta.json"
+        )
+        expected_fmt = "xgb_json" if is_xgb else "lgb_txt" if is_lgb else "json_params"
         if (
             name not in SUPPORTED_MODELS
             or primary.name != expected_name
-            or row.artifact_format != ("lgb_txt" if native else "json_params")
+            or row.artifact_format != expected_fmt
         ):
             raise ValueError("primary")
         directory = primary.parent
@@ -1034,7 +1218,7 @@ def resolve_artifacts(
         latest_only=latest_only,
     )
     if single and rows:
-        preferred = ["lgbm_tweedie", "seasonal_tsb_7", "seasonal_naive_7"]
+        preferred = ["xgb_tweedie", "lgbm_tweedie", "seasonal_tsb_7", "seasonal_naive_7"]
         rows = [
             min(
                 rows,
@@ -1120,7 +1304,7 @@ def load_forecast_with_metadata(
         for m in (
             [requested_model]
             if requested_model
-            else ["lgbm_tweedie", "seasonal_tsb_7", "seasonal_naive_7"]
+            else ["xgb_tweedie", "lgbm_tweedie", "seasonal_tsb_7", "seasonal_naive_7"]
         ):
             fp = models_dir / f"forecast_{m}.npy"
             fm = models_dir / f"forecast_{m}_meta.json"

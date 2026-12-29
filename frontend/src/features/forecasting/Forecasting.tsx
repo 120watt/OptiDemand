@@ -46,6 +46,7 @@ const ALL_MODELS = [
   "croston_sba",
   "tsb_intermittent",
   "seasonal_tsb_7",
+  "xgb_tweedie",
   "lgbm_tweedie",
 ] as const;
 type ModelKey = (typeof ALL_MODELS)[number];
@@ -54,7 +55,7 @@ const DEFAULT_SELECTED: ModelKey[] = [
   "seasonal_naive_7",
   "moving_average_28",
   "seasonal_tsb_7",
-  "lgbm_tweedie",
+  "xgb_tweedie",
 ];
 
 function isAsyncJob(
@@ -386,7 +387,9 @@ export function Forecasting() {
   });
 
   const backtestParams: BacktestSnapParams = useMemo(() => {
-    const btModels = selected.filter((m) => m !== "lgbm_tweedie");
+    const btModels = selected.filter(
+      (m) => m !== "xgb_tweedie" && m !== "lgbm_tweedie",
+    );
     return {
       dataset,
       version: verNum ?? null,
@@ -481,7 +484,8 @@ export function Forecasting() {
       ),
     enabled:
       !!dataset &&
-      trainedModelNames.includes("lgbm_tweedie") &&
+      (trainedModelNames.includes("xgb_tweedie") ||
+        trainedModelNames.includes("lgbm_tweedie")) &&
       activeTab === "Explainability",
   });
 
@@ -558,7 +562,7 @@ export function Forecasting() {
         <div>
           <h2>Training &amp; evaluation configuration</h2>
           <small>
-            Train &amp; compare statistical baselines and LightGBM Tweedie
+            Train &amp; compare statistical baselines and XGBoost Tweedie
             chronologically on the active uploaded dataset.
           </small>
         </div>
@@ -625,7 +629,7 @@ export function Forecasting() {
           />
         </label>
         <label htmlFor="tr-rounds">
-          LightGBM rounds
+          Boosting rounds
           <span className="param-unit">Trees (10–500)</span>
           <Input
             id="tr-rounds"
@@ -701,7 +705,7 @@ export function Forecasting() {
                 {latestModels.length === 0 ? (
                   <EmptyState title="No trained models for this dataset version yet">
                     <p>
-                      Train baselines or LightGBM Tweedie in{" "}
+                      Train baselines or XGBoost Tweedie in{" "}
                       <Button
                         onClick={() => {
                           setUserChoseTab(true);
@@ -995,7 +999,7 @@ export function Forecasting() {
                 <EmptyState title="No models trained for this dataset version yet">
                   <p>
                     Open <strong>Training &amp; Configuration</strong> to train
-                    baselines and LightGBM Tweedie.
+                    baselines and XGBoost Tweedie.
                   </p>
                 </EmptyState>
               )}
@@ -1022,8 +1026,8 @@ export function Forecasting() {
                 <h2>Rolling-origin baseline backtest</h2>
                 <small>
                   Evaluates statistical baselines across chronological folds.
-                  LightGBM Tweedie uses chronological evaluation in Train &amp;
-                  Evaluate.
+                  XGBoost Tweedie (and optional LightGBM) use chronological
+                  evaluation in Train &amp; Evaluate.
                 </small>
               </div>
               <div className="row wrap">
@@ -1155,12 +1159,16 @@ export function Forecasting() {
     },
     {
       label: "Explainability",
-      content: !trainedModelNames.includes("lgbm_tweedie") ? (
-        <EmptyState title="LightGBM Tweedie not trained for this dataset version">
+      content: !(
+        trainedModelNames.includes("xgb_tweedie") ||
+        trainedModelNames.includes("lgbm_tweedie")
+      ) ? (
+        <EmptyState title="XGBoost Tweedie not trained for this dataset version">
           <p>
             Feature importance and per-SKU TreeSHAP log-link contributions come
-            directly from this dataset&apos;s own native LightGBM artifact — M5
-            SHAP values are never reused for uploaded datasets.
+            directly from this dataset&apos;s own native XGBoost (or optional
+            LightGBM) artifact — M5 SHAP values are never reused for uploaded
+            datasets.
           </p>
         </EmptyState>
       ) : (
@@ -1177,7 +1185,11 @@ export function Forecasting() {
                   {ex.causal_warning}
                 </div>
                 <Card className="stack">
-                  <h2>Native LightGBM Feature Importance (Gain Share %)</h2>
+                  <h2>
+                    Native{" "}
+                    {ex.model_name === "lgbm_tweedie" ? "LightGBM" : "XGBoost"}{" "}
+                    Feature Importance (Gain Share %)
+                  </h2>
                   <DataTable
                     id="fc-explain-gain"
                     density={density}

@@ -31,17 +31,22 @@ CANONICAL_OPTIONAL_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 FORECAST_FEATURE_USAGE_DISCLOSURE: dict[str, Any] = {
+    "xgb_tweedie_features_used": [
+        "lag_1", "lag_7", "lag_14", "rmean_7", "rmean_28", "rstd_28",
+        "zero_prop_28", "dow", "is_weekend", "horizon_step", "group_code (store_id, category tuple)",
+    ],
     "lgbm_tweedie_features_used": [
         "lag_1", "lag_7", "lag_14", "rmean_7", "rmean_28", "rstd_28",
         "zero_prop_28", "dow", "is_weekend", "horizon_step", "group_code (store_id, category tuple)",
     ],
     "preserved_not_consumed_by_custom_lgbm": ["promo", "holiday", "price", "region"],
+    "preserved_not_consumed_by_custom_gbdt": ["promo", "holiday", "price", "region"],
     "inventory_cost_uses_price": True,
     "note": (
         "promo, holiday, price, and region are validated, preserved in canonical Parquet, and surfaced in EDA & causal "
         "feature tables. Retail price converts to unit cost proxy via assumed_gross_margin in inventory optimization. "
-        "Custom lgbm_tweedie does NOT currently consume promo, holiday, price, or region because future schedules "
-        "are not provided at forecast origin."
+        "Custom xgb_tweedie (and optional lgbm_tweedie) do NOT currently consume promo, holiday, price, or region "
+        "because future schedules are not provided at forecast origin."
     ),
 }
 

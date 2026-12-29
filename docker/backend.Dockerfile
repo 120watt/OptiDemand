@@ -19,9 +19,9 @@ COPY pyproject.toml README.md ./
 COPY src/ ./src/
 
 # Install ONLY minimal application runtime dependencies (`duckdb`, `pyarrow`, `polars`,
-# `numpy`, `pandas`, `scipy`, `psutil`, `pyyaml` + `lightgbm`, `fastapi`, `uvicorn[standard]`,
+# `numpy`, `pandas`, `scipy`, `psutil`, `pyyaml` + `xgboost-cpu`, `fastapi`, `uvicorn[standard]`,
 # `pydantic`, `pydantic-settings`, `python-multipart`, `sqlalchemy`, `alembic`).
-# Explicitly excludes `research` (plotly/matplotlib), `ml` (xgboost/statsmodels/optuna/shap),
+# Explicitly excludes `research` (plotly/matplotlib), `ml` (lightgbm/statsmodels/optuna/shap),
 # `dl` (torch), and `dev` (pytest/httpx/ruff).
 RUN pip install --upgrade pip \
  && pip install ".[app]"
@@ -31,7 +31,7 @@ RUN pip install --upgrade pip \
 # ---------------------------------------------------------------------------
 FROM python:3.12-slim-bookworm AS runtime
 
-# libgomp1 is required by LightGBM; tini provides PID 1 signal forwarding & clean shutdown.
+# libgomp1 is required by XGBoost OpenMP; tini provides PID 1 signal forwarding & clean shutdown.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libgomp1 tini \
  && rm -rf /var/lib/apt/lists/* \

@@ -1,6 +1,6 @@
 {
   "name": "optidemand-frontend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -52,5 +52,8 @@
     "@tailwindcss/vite": "^4.2.0",
     "openapi-typescript": "^7.10.1",
     "@testing-library/dom": "10.4.2"
+  },
+  "overrides": {
+    "parse5": "^8.1.1"
   }
 }

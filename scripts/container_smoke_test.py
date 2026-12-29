@@ -192,7 +192,7 @@ def _check_restart(
     if baseline_forecast is not None:
         st_fc, fc_raw, _ = _req(
             "GET",
-            f"{dataset}/forecasts?model_name=lgbm_tweedie&horizon_days=14"
+            f"{dataset}/forecasts?model_name=xgb_tweedie&horizon_days=14"
             f"&store_id={baseline_forecast['store_id']}&item_id={baseline_forecast['item_id']}",
         )
         after_fc = json.loads(fc_raw.decode())
@@ -359,12 +359,12 @@ def main() -> int:
     st_t, _, _ = _req(
         "POST",
         f"{api}/datasets/{ds_id}/train",
-        json_body={"models": ["seasonal_naive_7", "lgbm_tweedie"], "horizon_days": 14, "validation_days": 14, "num_boost_round": 40},
+        json_body={"models": ["seasonal_naive_7", "xgb_tweedie"], "horizon_days": 14, "validation_days": 14, "num_boost_round": 40},
         timeout=120,
     )
     assert_ok("Model training succeeds", st_t == 200, st_t)
 
-    st_fc, fc_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/forecasts?model_name=lgbm_tweedie&horizon_days=14")
+    st_fc, fc_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/forecasts?model_name=xgb_tweedie&horizon_days=14")
     fc = json.loads(fc_raw.decode())
     fc_series = fc.get("series")
     fc_ids_ok = all(
@@ -397,14 +397,18 @@ def main() -> int:
 
     st_ex, ex_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/explain")
     ex = json.loads(ex_raw.decode())
-    assert_ok("Explainability TreeSHAP returned", st_ex == 200 and ex.get("available") is True, ex.get("method"))
+    assert_ok(
+        "Explainability TreeSHAP returned (XGBoost native)",
+        st_ex == 200 and ex.get("available") is True and ex.get("method") == "xgboost_native_gain_and_pred_contribs",
+        ex.get("method"),
+    )
 
     rec_params = {"min_order_qty": 2, "case_pack_size": 2, "max_storage_capacity": 500}
     st_rec, rec_raw, _ = _req(
         "POST",
         f"{api}/datasets/{ds_id}/inventory/recommend",
         json_body={
-            "model_name": "lgbm_tweedie",
+            "model_name": "xgb_tweedie",
             "store_id": lead_store,
             "item_id": lead_item,
             "current_inventory": 10,
@@ -416,7 +420,7 @@ def main() -> int:
     assert_ok(
         "Inventory recommend schema, identity & constraints",
         st_rec == 200
-        and rec.get("model_name") == "lgbm_tweedie"
+        and rec.get("model_name") == "xgb_tweedie"
         and rec.get("store_id") == lead_store
         and rec.get("item_id") == lead_item
         and math.isfinite(rec_q)
@@ -427,14 +431,14 @@ def main() -> int:
         f"q={rec_q}, model={rec.get('model_name')}",
     )
 
-    st_sim, _, _ = _req("POST", f"{api}/datasets/{ds_id}/inventory/simulate", json_body={"model_name": "lgbm_tweedie", "eval_days": 14})
+    st_sim, _, _ = _req("POST", f"{api}/datasets/{ds_id}/inventory/simulate", json_body={"model_name": "xgb_tweedie", "eval_days": 14})
     assert_ok("Inventory simulation succeeds", st_sim == 200, st_sim)
 
     st_mc, mc_raw, _ = _req(
         "POST",
         f"{api}/datasets/{ds_id}/inventory/monte-carlo",
         json_body={
-            "model_name": "lgbm_tweedie",
+            "model_name": "xgb_tweedie",
             "store_id": lead_store,
             "item_id": lead_item,
             "n_paths": 100,
@@ -505,7 +509,7 @@ def main() -> int:
             "budget": opt_budget,
             "total_capacity": opt_cap,
             "max_skus": 12,
-            "model_name": "lgbm_tweedie",
+            "model_name": "xgb_tweedie",
             "params": {"min_order_qty": 2, "case_pack_size": 2},
         },
     )
@@ -533,7 +537,7 @@ def main() -> int:
         and all(
             r.get("result_id") == rid
             and r.get("export_mode") == "ACTIONABLE"
-            and r.get("model_name") == "lgbm_tweedie"
+            and r.get("model_name") == "xgb_tweedie"
             and (float(r["order_qty"]) == 0.0 or (float(r["order_qty"]) >= 2.0 - 1e-6 and abs(float(r["order_qty"]) / 2.0 - round(float(r["order_qty"]) / 2.0)) < 1e-6))
             for r in csv_rows
         )

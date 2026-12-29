@@ -14,6 +14,7 @@ SUPPORTED_MODELS = (
     "croston_sba",
     "tsb_intermittent",
     "seasonal_tsb_7",
+    "xgb_tweedie",
     "lgbm_tweedie",
 )
 
@@ -24,6 +25,7 @@ ModelName = Literal[
     "croston_sba",
     "tsb_intermittent",
     "seasonal_tsb_7",
+    "xgb_tweedie",
     "lgbm_tweedie",
 ]
 
@@ -36,7 +38,7 @@ class TrainRequest(BaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "example": {
-                "models": ["seasonal_naive_7", "moving_average_28", "seasonal_tsb_7", "lgbm_tweedie"],
+                "models": ["seasonal_naive_7", "moving_average_28", "seasonal_tsb_7", "xgb_tweedie"],
                 "horizon_days": 14,
                 "validation_days": 14,
                 "seed": 42,
@@ -52,7 +54,7 @@ class TrainRequest(BaseModel):
             "seasonal_naive_7",
             "moving_average_28",
             "seasonal_tsb_7",
-            "lgbm_tweedie",
+            "xgb_tweedie",
         ],
         min_length=1,
         description="Unique list of models to train/evaluate.",
@@ -60,7 +62,7 @@ class TrainRequest(BaseModel):
     horizon_days: int = Field(default=14, ge=1, le=28, description="Future forecast horizon in days (1-28).")
     validation_days: int = Field(default=14, ge=7, le=56, description="Chronological holdout validation window in days (7-56).")
     seed: int = Field(default=42, ge=0, le=2_147_483_647, description="Deterministic RNG seed.")
-    num_boost_round: int = Field(default=80, ge=10, le=500, description="LightGBM boosting rounds (10-500).")
+    num_boost_round: int = Field(default=80, ge=10, le=500, description="GBDT boosting rounds (10-500).")
     run_async: bool = Field(default=False, description="Enqueue as background job when true.")
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -120,7 +122,7 @@ class BacktestRequest(BaseModel):
     models: list[ModelName] = Field(
         default_factory=lambda: ["seasonal_naive_7", "moving_average_28", "tsb_intermittent", "seasonal_tsb_7"],
         min_length=1,
-        description="Unique list of supported models. Note: lgbm_tweedie uses /train for multi-step evaluation.",
+        description="Unique list of supported models. Note: xgb_tweedie and optional lgbm_tweedie use /train for multi-step evaluation.",
     )
     horizon_days: int = Field(default=14, ge=1, le=28, description="Forecast horizon per fold in days (1-28).")
     n_folds: int = Field(default=2, ge=1, le=4, description="Number of rolling chronological folds (1-4).")

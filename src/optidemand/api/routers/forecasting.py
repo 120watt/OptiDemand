@@ -32,6 +32,7 @@ from optidemand.api.security import resolve_owner, validate_safe_id
 from optidemand.api.services.forecasting import (
     _verified_bundle,
     explain_custom_lgbm,
+    explain_custom_xgb,
     get_catalog,
     load_custom_panel,
     load_forecast_with_metadata,
@@ -454,6 +455,7 @@ def get_dataset_explainability(
     dataset_id: str,
     request: Request,
     version: int | None = Query(None, ge=1),
+    model_name: str | None = Query(None),
     store_id: str | None = Query(None),
     item_id: str | None = Query(None),
     horizon_step: int = Query(1, ge=1, le=28),
@@ -461,27 +463,55 @@ def get_dataset_explainability(
     owner_id: str = Depends(resolve_owner),
     db: Session = Depends(_get_db),
 ) -> dict[str, Any]:
-    """Return native LightGBM gain importance and per-SKU TreeSHAP log-link contributions for custom data."""
+    """Return native GBDT gain importance and per-SKU TreeSHAP log-link contributions for custom data."""
     ds_id = validate_safe_id(dataset_id, "dataset_id")
+    if model_name is not None and model_name not in ("xgb_tweedie", "lgbm_tweedie"):
+        raise APIError(
+            422,
+            "invalid_model_name",
+            f"Explainability supports 'xgb_tweedie' or optional 'lgbm_tweedie', got '{model_name}'.",
+        )
     ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
     if ver is None:
         raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
     storage = request.app.state.storage
-    path, _, bundles = resolve_artifacts(
-        storage,
-        ExperimentRepository(db),
-        ver,
-        model_name="lgbm_tweedie",
-        model_artifact_id=model_artifact_id,
-    )
-    if not bundles:
+    repo = ExperimentRepository(db)
+    path = None
+    bundles = []
+    if model_artifact_id is not None and model_name is None:
+        path, _, bundles = resolve_artifacts(
+            storage,
+            repo,
+            ver,
+            model_name=None,
+            model_artifact_id=model_artifact_id,
+        )
+        if bundles and bundles[0].row.model_name not in ("xgb_tweedie", "lgbm_tweedie"):
+            raise APIError(
+                422,
+                "invalid_model_name",
+                f"Explainability supports 'xgb_tweedie' or optional 'lgbm_tweedie', got '{bundles[0].row.model_name}'.",
+            )
+    else:
+        candidates = [model_name] if model_name else ["xgb_tweedie", "lgbm_tweedie"]
+        for cand in candidates:
+            path, _, bundles = resolve_artifacts(
+                storage,
+                repo,
+                ver,
+                model_name=cand,
+                model_artifact_id=model_artifact_id,
+            )
+            if bundles:
+                break
+    if not bundles or path is None:
         return {
             "dataset_scope": "custom_upload",
             "dataset_id": ds_id,
             "dataset_version": ver.version,
             "model_artifact_id": None,
             "available": False,
-            "reason": "Train LightGBM (Tweedie p=1.2) on this dataset version to inspect native feature contributions.",
+            "reason": "Train XGBoost (Tweedie p=1.2) on this dataset version to inspect native feature contributions.",
         }
     bundle = bundles[0]
     if (
@@ -491,7 +521,10 @@ def get_dataset_explainability(
         raise APIError(
             422, "horizon_not_trained", "No direct training support for this horizon step."
         )
-    out = explain_custom_lgbm(
+    explainer_fn = (
+        explain_custom_xgb if bundle.row.model_name == "xgb_tweedie" else explain_custom_lgbm
+    )
+    out = explainer_fn(
         path,
         bundle.primary,
         store_id=store_id,

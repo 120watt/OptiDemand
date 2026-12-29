@@ -4,7 +4,8 @@ import { forecastMetrics } from "./metrics";
 type Style = [string, string, string, "solid" | "dashed" | "dotted" | number[]];
 const styles: Record<string, Style> = {
   actual: ["Actual", "#172B4D", "#E6EDF7", "solid"],
-  lgbm_tweedie: ["LightGBM", "#0F766E", "#2DD4BF", "solid"],
+  xgb_tweedie: ["XGBoost", "#0F766E", "#2DD4BF", "solid"],
+  lgbm_tweedie: ["LightGBM", "#0369A1", "#38BDF8", "solid"],
   seasonal_naive_7: ["Seasonal Naive", "#B45309", "#F59E0B", "dashed"],
   moving_average_28: ["Moving Average", "#7C3AED", "#A78BFA", [8, 4, 2, 4]],
   tsb_intermittent: ["TSB", "#2563EB", "#60A5FA", "dotted"],

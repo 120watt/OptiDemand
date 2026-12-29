@@ -95,7 +95,7 @@ const FAQ_CATEGORIES: FaqCategory[] = [
         cause: "Calibrated intervals exist only for direct-horizon trained days and never cover extrapolated tails.",
         steps: [
           "Shorten the requested horizon to match trained_horizon_days (e.g., 14 days).",
-          "Ensure a model trained with residual calibration (e.g., LightGBM Tweedie) is selected.",
+          "Ensure a model trained with residual calibration (e.g., XGBoost Tweedie) is selected.",
           "Retrain on Forecasting if you need longer direct-horizon intervals.",
         ],
         action: { label: "Open Forecasting", to: "/forecasting" },
@@ -113,11 +113,11 @@ const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         id: "matrix-too-large",
-        issue: "LightGBM was skipped with 'skipped_matrix_too_large' while baselines succeeded",
+        issue: "XGBoost/LightGBM was skipped with 'skipped_matrix_too_large' while baselines succeeded",
         cause: "High SKU × day panels exceed the safe dense training matrix cap (12M cells / 768 MB).",
         steps: [
           "Use Seasonal Naive (7d), Moving Average (28d), or TSB baselines directly on very wide catalogs.",
-          "Or filter/slice to top stores or recent days before training LightGBM.",
+          "Or filter/slice to top stores or recent days before training GBDT models.",
         ],
         action: { label: "Open Forecasting", to: "/forecasting" },
       },
@@ -149,11 +149,11 @@ const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         id: "ma28-fallback",
-        issue: "Simulation displays 'Moving Average (28d, causal)' instead of LightGBM",
-        cause: "No matching verified LightGBM out-of-fold predictions exist for the requested evaluation window.",
+        issue: "Simulation displays 'Moving Average (28d, causal)' instead of XGBoost/LightGBM",
+        cause: "No matching verified GBDT out-of-fold predictions exist for the requested evaluation window.",
         steps: [
           "Check the fallback reason note shown beneath the simulation summary.",
-          "Train LightGBM with a matching validation_days window on Forecasting, or enable Strict mode to reject fallbacks.",
+          "Train XGBoost Tweedie with a matching validation_days window on Forecasting, or enable Strict mode to reject fallbacks.",
         ],
         action: { label: "Open Inventory Planner", to: "/inventory" },
       },

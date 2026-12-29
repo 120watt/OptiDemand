@@ -1,5 +1,17 @@
 # Security, Trust Model & Deployment Guide
 
+## Current Status & Security Remediation (`2026-12-30`, v1.0.0)
+- **Production `.[app]` GBDT engine migrated to `xgboost-cpu>=3.2,<4.0` (`3.5.0`, zero known CVEs):**
+  - Authoritative verification of `CVE-2026-92786` / `GHSA-fhjh-xqqj-cjf5` (`CVSS 4.0 8.5 HIGH`, `CWE-787` out-of-bounds write in `leaf_depth_` during SHAP parsing of crafted text models) confirmed:
+    1. **Affected versions:** LightGBM `<= 4.7.0` (`last_affected: 4.7.0`); downgrading does not remediate.
+    2. **Patched official release:** None (`v4.7.0` from `2026-07-18` is latest on PyPI and GitHub; PR `#7532` `WIP: release v4.8.0` is still open).
+    3. **Verified upstream patch:** Issue `#7357` is open; PR `#7366` is unmerged (`CHANGES_REQUESTED`); PR `#7587` is unmerged and covers OpenMP exception handling rather than `Tree::ValidateStructure`.
+    4. **Remediation chosen:** Moved `lightgbm` out of `.[app]` (retained solely in optional `.[ml]` for reproducing historical offline M5 research benchmarks) and implemented `xgb_tweedie` (`XGBoost Tweedie p=1.2`, native `.xgb.json`, exact TreeSHAP via `pred_contribs=True`, `6.3 MB` CPU-only wheel, zero CUDA, zero CVEs).
+    5. **Historical M5 research integrity:** Preserved immutable M5 benchmark figures remain truthfully attributed to `LightGBM` (`lgbm_store_direct_3bucket`).
+- **Frontend dependencies:** Added `"overrides": { "parse5": "^8.1.1" }` in `frontend/package.json` resolving dev-only `GHSA-wp8c-jm64-5g84`; both `npm audit --omit=dev` and full `npm audit` report **`0` vulnerabilities**.
+- **GitHub Actions:** Upgraded all workflows to native Node 24 majors (`actions/checkout@v7`, `actions/setup-python@v7`, `actions/setup-node@v7`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`, `docker/login-action@v4`).
+- **Mandatory security gates preserved intact:** Neither `pip-audit` nor `npm audit` is suppressed or weakened in `ci.yml` or `release.yml`.
+
 ## Current Trust Model
 OptiDemand defaults to a **single-user local/loopback posture**:
 - **Native Windows:** FastAPI `127.0.0.1:8000`, Vite preview `127.0.0.1:5173`, preserved Inventory Lab `127.0.0.1:8768`.
@@ -8,8 +20,8 @@ OptiDemand defaults to a **single-user local/loopback posture**:
 
 ## Container Hardening & Deployment Boundaries
 - **Non-root execution:**
-  - `docker/backend.Dockerfile` runs as UID/GID `10001` (`optidemand`) with `tini` as PID 1 and minimal runtime packages (`libgomp1`, `tini`). Installs `.[app]` only — zero compilers, PyTorch, Jupyter, Plotly, Matplotlib, scikit-learn, pytest, or ruff.
-  - `docker/frontend.Dockerfile` runs `nginxinc/nginx-unprivileged:1.27-alpine` (UID `101`, port `8080`).
+  - `docker/backend.Dockerfile` runs as UID/GID `10001` (`optidemand`) with `tini` as PID 1 and minimal runtime packages (`libgomp1`, `tini`). Installs `.[app]` only — zero compilers, LightGBM, PyTorch, Jupyter, Plotly, Matplotlib, scikit-learn, pytest, or ruff.
+  - `docker/frontend.Dockerfile` runs `nginxinc/nginx-unprivileged:1.30-alpine3.24-slim` (UID `101`, port `8080`).
 - **Single-worker backend rationale:** `JobDispatcher` runs in-process inside FastAPI lifespan; `docker/backend-entrypoint.sh` explicitly passes **`--workers 1`** to avoid duplicate job dispatchers and SQLite write races. Migrations run deliberately once beforehand via `python -m optidemand.api.migrate` (serialized with `fcntl.flock`), then `OPTIDEMAND_AUTO_MIGRATE=false`.
 - **Local source & import path boundaries:**
   - `OPTIDEMAND_CONTAINER_MODE=true` and `OPTIDEMAND_ALLOW_ARBITRARY_LOCAL_PATHS=false` disable arbitrary host filesystem registration (`403 path_outside_allowed_dir`).
@@ -20,7 +32,7 @@ OptiDemand defaults to a **single-user local/loopback posture**:
 ## Existing Defensive Application Controls
 - **Fail-closed production auth:** `validate_security_posture()` refuses startup in `production` without configured credentials (`hmac.compare_digest` comparison; conflicting `X-Owner-Id` → `403`).
 - **Upload & request bounds:** `50 MiB` upload cap, `55 MiB` body cap, `500,000` row cap, `64` column cap, strict dense panel/matrix caps (`12M` cells / `768 MiB`).
-- **No arbitrary pickle loading:** LightGBM persists as text `*.lgb.txt`; NumPy arrays load with `allow_pickle=False`; SHA-256 manifests verify artifacts on read (integrity protection assumes the manifest itself resides in trusted server-side storage; hashes alone do not authenticate a replaced manifest).
+- **No arbitrary pickle loading:** Production XGBoost models persist as native `*.xgb.json` boosters (and optional research LightGBM models as `*.lgb.txt`); NumPy arrays load with `allow_pickle=False`; SHA-256 manifests verify artifacts on read (integrity protection assumes the manifest itself resides in trusted server-side storage; hashes alone do not authenticate a replaced manifest).
 - **Path traversal & CSV injection guards:** Regex-validated IDs rejecting Windows reserved names, `relative_to(base_dir)` checks, and `neutralize_csv_cell` on CSV exports.
 - **Fail-closed optimization exports:** Standalone & nested `full_workflow` actionable CSV exports return `409 optimization_infeasible` unless verified feasible.
 - **Strict request validation:** Pydantic `extra="forbid"` and `allow_inf_nan=False`.

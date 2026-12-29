@@ -19,11 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -41,7 +41,7 @@ jobs:
         run: pytest -m "not slow and not requires_m5_artifacts" --junitxml=pytest-report.xml -q
       - name: Upload pytest report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-pytest-report
           path: pytest-report.xml
@@ -55,11 +55,11 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -80,11 +80,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -110,7 +110,7 @@ jobs:
       OPTIDEMAND_WEB_IMAGE: optidemand-web:ci-${{ github.sha }}
       OPTIDEMAND_WEB_PORT: "18080"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -124,7 +124,7 @@ jobs:
         run: docker compose up -d --no-build --pull never --wait --wait-timeout 90
       - name: Run deterministic container smoke tests (including restart persistence)
         run: |
-          docker compose exec -T api python -c "import os, optidemand.api.db.session as s; ini, d = s.resolve_alembic_paths(); assert os.getuid() != 0 and os.geteuid() != 0, 'API must not run as root'; assert ini.is_file() and d.is_dir() and any((d / 'versions').glob('*.py')), f'Missing Alembic assets: {ini}, {d}'; print('api_uid=', os.getuid(), 'paths=', (str(ini), str(d)))"
+          docker compose exec -T api python -c "import importlib.util, os, optidemand.api.db.session as s; ini, d = s.resolve_alembic_paths(); assert os.getuid() != 0 and os.geteuid() != 0, 'API must not run as root'; assert importlib.util.find_spec('lightgbm') is None, 'lightgbm must not ship in production container'; assert ini.is_file() and d.is_dir() and any((d / 'versions').glob('*.py')), f'Missing Alembic assets: {ini}, {d}'; print('api_uid=', os.getuid(), 'paths=', (str(ini), str(d)))"
           web_uid="$(docker compose exec -T web id -u | tr -d '[:space:]')"
           test "$web_uid" -ne 0
           echo "web_uid=$web_uid"
@@ -136,7 +136,7 @@ jobs:
         run: docker compose logs --no-color > ci-compose.log 2>&1 || true
       - name: Upload container logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: container-ci-logs
           path: ci-compose.log
@@ -150,14 +150,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm

@@ -37,12 +37,12 @@ jobs:
       sha_tag: ${{ steps.policy.outputs.sha_tag }}
       do_push: ${{ steps.policy.outputs.do_push }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - id: meta
@@ -70,11 +70,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-and-validate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -97,11 +97,11 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-and-validate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -119,11 +119,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-and-validate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -142,14 +142,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-and-validate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -171,7 +171,7 @@ jobs:
       OPTIDEMAND_WEB_IMAGE: optidemand-web:cand-${{ needs.resolve-and-validate.outputs.sha_tag }}
       OPTIDEMAND_WEB_PORT: "18080"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-and-validate.outputs.sha }}
           persist-credentials: false
@@ -196,7 +196,7 @@ jobs:
           PY
       - name: Assert non-root UID & resolved Alembic paths inside candidate images
         run: |
-          docker run --rm --entrypoint python "$OPTIDEMAND_API_IMAGE" -c "import os, optidemand.api.db.session as s; ini, d = s.resolve_alembic_paths(); assert os.getuid() != 0 and os.geteuid() != 0, 'API image runs as root'; assert ini.is_file() and d.is_dir() and any((d / 'versions').glob('*.py')), f'Missing Alembic assets: {ini}, {d}'; print('api_uid=', os.getuid(), 'mod=', s.__file__, 'paths=', (str(ini), str(d)))"
+          docker run --rm --entrypoint python "$OPTIDEMAND_API_IMAGE" -c "import importlib.util, os, optidemand.api.db.session as s; ini, d = s.resolve_alembic_paths(); assert os.getuid() != 0 and os.geteuid() != 0, 'API image runs as root'; assert importlib.util.find_spec('lightgbm') is None, 'lightgbm must not ship in production container'; assert ini.is_file() and d.is_dir() and any((d / 'versions').glob('*.py')), f'Missing Alembic assets: {ini}, {d}'; print('api_uid=', os.getuid(), 'mod=', s.__file__, 'paths=', (str(ini), str(d)))"
           web_uid="$(docker run --rm --entrypoint id "$OPTIDEMAND_WEB_IMAGE" -u | tr -d '[:space:]')"
           test "$web_uid" -ne 0
           echo "web_uid=$web_uid"
@@ -240,7 +240,7 @@ jobs:
           docker save "$OPTIDEMAND_API_IMAGE" -o api.tar
           docker save "$OPTIDEMAND_WEB_IMAGE" -o web.tar
           sha256sum api.tar web.tar IMAGE_IDENTITIES.json > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: verified-candidate-images
           path: /tmp/candidates/
@@ -309,11 +309,11 @@ jobs:
           owner_lc="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
           echo "api_image=${REGISTRY}/${owner_lc}/optidemand-api" >> "$GITHUB_OUTPUT"
           echo "web_image=${REGISTRY}/${owner_lc}/optidemand-web" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-and-validate.outputs.sha }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: verified-candidate-images
           path: /tmp/candidates
@@ -336,7 +336,7 @@ jobs:
               if ref != expected["ref"] or not actual or actual != expected["id"]:
                   raise SystemExit(f"Candidate identity mismatch for {ref}: {actual} vs {expected}")
           PY
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
