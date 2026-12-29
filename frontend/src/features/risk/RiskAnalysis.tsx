@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import { Download, Play, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
@@ -17,9 +17,11 @@ import {
   Input,
   Select,
 } from "../../components/ui";
-import { Facts, Load } from "../../components/feedback/Records";
+import { Facts } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
+import { SkuPicker, type SkuChoice } from "../../components/ui/SkuPicker";
+import { SavedScenarios } from "../../components/ui/SavedScenarios";
 import { saveFile } from "../../lib/csv";
 import { formatPct, formatUsd, friendlyModelName } from "../../lib/format";
 import type { MonteCarloResponse } from "../../types/phase5b";
@@ -48,12 +50,17 @@ type RiskSnapParams = {
 
 export function RiskAnalysis() {
   const { dataset, version, density } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMedia("(max-width: 639px)");
   const verNum = version ? Number(version) : undefined;
   const scopeKey = `${dataset}@${version || "latest"}`;
 
-  const [skuKey, setSkuKey] = useState("");
-  const [modelName, setModelName] = useState("");
+  const urlStore = searchParams.get("store");
+  const urlItem = searchParams.get("item");
+  const [skuChoice, setSkuChoice] = useState<SkuChoice | null>(
+    urlStore && urlItem ? { store_id: urlStore, item_id: urlItem } : null,
+  );
+  const [modelName, setModelName] = useState(searchParams.get("model") ?? "");
   const [strictModel, setStrictModel] = useState(false);
   const [strictHorizon, setStrictHorizon] = useState(false);
   const [onHand, setOnHand] = useState(10);
@@ -66,10 +73,34 @@ export function RiskAnalysis() {
   const [seed, setSeed] = useState(42);
   const [defaultRetailPrice, setDefaultRetailPrice] = useState(10.0);
   const [lostMarginMultiplier, setLostMarginMultiplier] = useState(1.0);
+  const [baselineRef, setBaselineRef] = useState<{
+    seed: number;
+    storeId: string;
+    itemId: string;
+    nPaths: number;
+    meanCost: number;
+    p95Cost: number;
+    fillRate: number;
+  } | null>(null);
+  const [basePending, setBasePending] = useState(false);
 
   useEffect(() => {
-    setSkuKey("");
+    setSkuChoice(null);
+    setBaselineRef(null);
   }, [scopeKey]);
+
+  const setSkuAndUrl = (choice: SkuChoice | null) => {
+    setSkuChoice(choice);
+    const next = new URLSearchParams(searchParams);
+    if (choice) {
+      next.set("store", choice.store_id);
+      next.set("item", choice.item_id);
+    } else {
+      next.delete("store");
+      next.delete("item");
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const modelsQuery = useQuery({
     queryKey: queryKeys.models(dataset, verNum),
@@ -86,24 +117,12 @@ export function RiskAnalysis() {
     [modelsQuery.data],
   );
 
-  const seriesQuery = useQuery({
-    queryKey: queryKeys.series(dataset, {
-      version: verNum,
-      history_days: 30,
-      include_val_pred: false,
-    }),
-    queryFn: ({ signal }) =>
-      api.series(
-        dataset,
-        { version: verNum, history_days: 30, include_val_pred: false },
-        signal,
-      ),
-    enabled: !!dataset,
-  });
-
   const chosenSku = useMemo(
-    () => (skuKey ? (JSON.parse(skuKey) as [string, string]) : null),
-    [skuKey],
+    () =>
+      skuChoice
+        ? ([skuChoice.store_id, skuChoice.item_id] as [string, string])
+        : null,
+    [skuChoice],
   );
 
   const mcParams: RiskSnapParams = useMemo(
@@ -289,14 +308,74 @@ export function RiskAnalysis() {
               what-if assumptions, not observed historical disruptions.
             </small>
           </div>
-          <Button
-            variant="primary"
-            disabled={mcSnap.isPending}
-            onClick={() => void mcSnap.execute()}
-          >
-            <Play />
-            {mcSnap.isPending ? "Simulating…" : "Run Monte Carlo"}
-          </Button>
+          <div className="row wrap">
+            <Button
+              variant="primary"
+              disabled={mcSnap.isPending}
+              onClick={() => void mcSnap.execute()}
+            >
+              <Play />
+              {mcSnap.isPending ? "Simulating…" : "Run Monte Carlo"}
+            </Button>
+            <Button
+              disabled={mcSnap.isPending || basePending}
+              onClick={async () => {
+                setBasePending(true);
+                try {
+                  const res = await api.monteCarlo(dataset, {
+                    version: verNum ?? null,
+                    store_id: chosenSku?.[0] ?? null,
+                    item_id: chosenSku?.[1] ?? null,
+                    model_name: (modelName || null) as never,
+                    strict_model: strictModel,
+                    strict_horizon: strictHorizon,
+                    current_inventory: onHand,
+                    demand_multiplier: 1.0,
+                    lead_time_delta_days: 0,
+                    variable_delay: false,
+                    holding_cost_multiplier: 1.0,
+                    shortage_penalty_multiplier: 1.0,
+                    n_paths: nPaths,
+                    seed,
+                    params: {
+                      mode: "lost_sales",
+                      lead_time_days: 7,
+                      review_period_days: 7,
+                      target_service_level: 0.9,
+                      target_fill_rate: 0.95,
+                      assumed_gross_margin: 0.3,
+                      annual_holding_rate: 0.25,
+                      fixed_ordering_cost: 2.0,
+                      lost_margin_multiplier: lostMarginMultiplier,
+                      default_retail_price: defaultRetailPrice,
+                      min_order_qty: 0,
+                      case_pack_size: 1,
+                    },
+                  });
+                  const mcB = res.monte_carlo as Record<string, unknown>;
+                  const sum = (mcB?.policy_summaries ?? mcB?.policies) as
+                    | Record<string, Record<string, unknown>>
+                    | undefined;
+                  const ref = sum?.ss_policy ?? (sum ? Object.values(sum)[0] : undefined);
+                  if (ref) {
+                    setBaselineRef({
+                      seed,
+                      storeId: res.store_id,
+                      itemId: res.item_id,
+                      nPaths,
+                      meanCost: Number(ref.mean_relevant_cost ?? 0),
+                      p95Cost: Number(ref.p95_cost ?? 0),
+                      fillRate: Number(ref.mean_fill_rate ?? 0),
+                    });
+                  }
+                } finally {
+                  setBasePending(false);
+                }
+              }}
+            >
+              {basePending ? "Running baseline…" : "Compare vs Baseline (same seed)"}
+            </Button>
+          </div>
         </div>
 
         <div className="preset-bar">
@@ -347,28 +426,13 @@ export function RiskAnalysis() {
         </div>
 
         <div className="form-grid">
-          <Load query={seriesQuery}>
-            {(s) => (
-              <label htmlFor="risk-sku">
-                Store–SKU series
-                <Select
-                  id="risk-sku"
-                  value={skuKey}
-                  onChange={(e) => setSkuKey(e.target.value)}
-                >
-                  <option value="">Leading SKU by volume</option>
-                  {s.catalog_sample.map((c) => {
-                    const val = JSON.stringify([c.store_id, c.item_id]);
-                    return (
-                      <option key={val} value={val}>
-                        {c.store_id} · {c.item_id}
-                      </option>
-                    );
-                  })}
-                </Select>
-              </label>
-            )}
-          </Load>
+          <SkuPicker
+            datasetId={dataset}
+            version={verNum}
+            value={skuChoice}
+            onChange={setSkuAndUrl}
+            idPrefix="risk-sku"
+          />
           <label htmlFor="risk-model">
             Model
             <span className="param-unit">Optional override</span>
@@ -514,6 +578,52 @@ export function RiskAnalysis() {
           </div>
         </details>
 
+        <SavedScenarios
+          type="risk"
+          datasetId={dataset}
+          datasetVersion={verNum ?? null}
+          currentAssumptions={{
+            modelName,
+            onHand,
+            demandMult,
+            ltDelta,
+            variableDelay,
+            holdMult,
+            shortMult,
+            nPaths,
+            seed,
+            defaultRetailPrice,
+            lostMarginMultiplier,
+          }}
+          onLoad={(a) => {
+            if (typeof a.modelName === "string") setModelName(a.modelName);
+            if (typeof a.onHand === "number") setOnHand(a.onHand);
+            if (typeof a.demandMult === "number") setDemandMult(a.demandMult);
+            if (typeof a.ltDelta === "number") setLtDelta(a.ltDelta);
+            if (typeof a.variableDelay === "boolean") setVariableDelay(a.variableDelay);
+            if (typeof a.holdMult === "number") setHoldMult(a.holdMult);
+            if (typeof a.shortMult === "number") setShortMult(a.shortMult);
+            if (typeof a.nPaths === "number") setNPaths(a.nPaths);
+            if (typeof a.seed === "number") setSeed(a.seed);
+            if (typeof a.defaultRetailPrice === "number") setDefaultRetailPrice(a.defaultRetailPrice);
+            if (typeof a.lostMarginMultiplier === "number") setLostMarginMultiplier(a.lostMarginMultiplier);
+          }}
+          onResetDefaults={() => {
+            setModelName("");
+            setOnHand(10);
+            setDemandMult(1.0);
+            setLtDelta(0);
+            setVariableDelay(false);
+            setHoldMult(1.0);
+            setShortMult(1.0);
+            setNPaths(200);
+            setSeed(42);
+            setDefaultRetailPrice(10.0);
+            setLostMarginMultiplier(1.0);
+            setBaselineRef(null);
+          }}
+        />
+
         <div className="row wrap">
           <label className="check-pill">
             <input
@@ -621,6 +731,30 @@ export function RiskAnalysis() {
               {formatUsd(mcUsed.default_retail_price)} · lost-margin{" "}
               {mcUsed.lost_margin_multiplier}×
             </small>
+            {baselineRef &&
+              policyStats.length > 0 &&
+              baselineRef.seed === mcUsed.seed &&
+              baselineRef.storeId === mcSnap.data.store_id &&
+              baselineRef.itemId === mcSnap.data.item_id && (
+                <div className="callout-info">
+                  <strong>Baseline vs Stress Delta (matched seed {baselineRef.seed}, {baselineRef.nPaths} paths):</strong>{" "}
+                  Baseline mean {formatUsd(baselineRef.meanCost)} (P95{" "}
+                  {formatUsd(baselineRef.p95Cost)}, fill{" "}
+                  {formatPct(baselineRef.fillRate * 100, 1)}) → Stress mean{" "}
+                  {formatUsd(policyStats[policyStats.length - 1].mean_cost)} (Δ{" "}
+                  {formatUsd(
+                    policyStats[policyStats.length - 1].mean_cost -
+                      baselineRef.meanCost,
+                  )}
+                  , fill Δ{" "}
+                  {(
+                    (policyStats[policyStats.length - 1].mean_fill -
+                      baselineRef.fillRate) *
+                    100
+                  ).toFixed(1)}{" "}
+                  pp). Synthetic stress scenario — not an observed disruption.
+                </div>
+              )}
             {policyStats.length > 0 && (
               <>
                 <EChartBox

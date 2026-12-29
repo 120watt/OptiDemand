@@ -34,6 +34,7 @@ from optidemand.api.services.analytics import (
     compute_quality_examples,
     compute_sku_series,
     export_filtered_dataset_csv,
+    list_dataset_skus,
 )
 from optidemand.api.services.ingestion import (
     ingest_and_validate_file,
@@ -368,6 +369,40 @@ def get_dataset_sku_series(
         history_days=history_days,
         include_val_pred=include_val_pred,
         horizon_days=horizon_days,
+    )
+    out["dataset_id"] = ds_id
+    out["dataset_version"] = ver.version
+    return out
+
+
+@router.get("/{dataset_id}/skus")
+def search_dataset_skus(
+    dataset_id: str,
+    request: Request,
+    version: int | None = Query(None, ge=1),
+    q: str | None = Query(None, max_length=120, description="Partial case-insensitive search on store_id or item_id."),
+    store: str | None = Query(None, max_length=120),
+    category: str | None = Query(None, max_length=120),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    owner_id: str = Depends(resolve_owner),
+    db: Session = Depends(_get_db),
+) -> dict[str, Any]:
+    """Scalable server-side SKU search, store/category filtering, and pagination."""
+    ds_id = validate_safe_id(dataset_id, "dataset_id")
+    ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
+    if ver is None:
+        raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
+    storage = request.app.state.storage
+    if not storage.verify_sha256(ver.parquet_relpath, ver.parquet_sha256):
+        raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
+    out = list_dataset_skus(
+        storage.resolve_safe(ver.parquet_relpath),
+        q=q,
+        store=store,
+        category=category,
+        limit=limit,
+        offset=offset,
     )
     out["dataset_id"] = ds_id
     out["dataset_version"] = ver.version

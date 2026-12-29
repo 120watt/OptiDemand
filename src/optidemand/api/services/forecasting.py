@@ -285,6 +285,129 @@ LGBM_CUSTOM_FEATURES = [
 ]
 
 
+FEATURE_DISPLAY_LABELS: dict[str, str] = {
+    "lag_1": "Sales Lag (1 day ago)",
+    "lag_7": "Sales Lag (7 days ago)",
+    "lag_14": "Sales Lag (14 days ago)",
+    "rmean_7": "Rolling Mean (7 days)",
+    "rmean_28": "Rolling Mean (28 days)",
+    "rstd_28": "Rolling Std Dev (28 days)",
+    "zero_prop_28": "Zero-Sales Share (28 days)",
+    "dow": "Day of Week",
+    "is_weekend": "Weekend Indicator",
+    "horizon_step": "Forecast Horizon Step",
+    "group_code": "Store | Category Group",
+}
+
+
+def explain_custom_lgbm(
+    parquet_path: Path,
+    booster_path: Path,
+    *,
+    store_id: str | None = None,
+    item_id: str | None = None,
+    horizon_step: int = 1,
+) -> dict[str, Any]:
+    """Native LightGBM gain importance and prediction-level TreeSHAP contributions (`pred_contrib=True`).
+
+    Strictly operates on the uploaded dataset's own `.lgb.txt` booster (never reuses M5 SHAP!).
+    """
+    if not booster_path.exists():
+        return {
+            "available": False,
+            "reason": "No trained native LightGBM (.lgb.txt) artifact found for this dataset version.",
+        }
+    bst = lgb.Booster(model_file=str(booster_path))
+    fnames = list(bst.feature_name())
+    gains = np.asarray(bst.feature_importance(importance_type="gain"), dtype=np.float64)
+    splits = np.asarray(bst.feature_importance(importance_type="split"), dtype=np.int64)
+    tot_gain = float(np.sum(gains))
+    imp_rows = []
+    for fn, g_val, sp_val in zip(fnames, gains, splits, strict=True):
+        imp_rows.append({
+            "feature": fn,
+            "label": FEATURE_DISPLAY_LABELS.get(fn, fn.replace("_", " ").title()),
+            "gain": round(float(g_val), 4),
+            "gain_share_pct": round(float(g_val / tot_gain * 100.0), 2) if tot_gain > 0 else 0.0,
+            "split_count": int(sp_val),
+        })
+    imp_rows.sort(key=lambda r: (-r["gain"], r["feature"]))
+
+    # Optional prediction-level contributions for the requested (or highest-volume) SKU at horizon_step
+    panel = load_custom_panel(parquet_path)
+    n_skus, t_len = panel.sales_wide.shape
+    obs_totals = np.sum(np.where(panel.active_wide, panel.sales_wide, 0.0), axis=1)
+    stores_arr = panel.meta_df["store_id"].astype(str).to_numpy()
+    items_arr = panel.meta_df["item_id"].astype(str).to_numpy()
+    mask = np.ones(n_skus, dtype=bool)
+    if store_id is not None:
+        mask &= stores_arr == store_id
+    if item_id is not None:
+        mask &= items_arr == item_id
+    idxs = np.flatnonzero(mask)
+    sku_contrib: dict[str, Any] | None = None
+    if idxs.size > 0 and t_len >= 2:
+        ranked = sorted((int(i) for i in idxs), key=lambda i: (-float(obs_totals[i]), stores_arr[i], items_arr[i]))
+        s_i = ranked[0]
+        sh = panel.sales_wide[:, :t_len]
+        ah = panel.active_wide[:, :t_len]
+        lag1 = float(sh[s_i, -1]) if ah[s_i, -1] else float("nan")
+        lag7 = float(sh[s_i, -7]) if t_len >= 7 and ah[s_i, -7] else lag1
+        lag14 = float(sh[s_i, -14]) if t_len >= 14 and ah[s_i, -14] else lag7
+        w7_cnt = max(float(np.sum(ah[s_i, -7:])), 1.0)
+        rmean7 = float(np.sum(np.where(ah[s_i, -7:], sh[s_i, -7:], 0.0)) / w7_cnt)
+        w28 = min(28, t_len)
+        w28_s = np.where(ah[s_i, -w28:], sh[s_i, -w28:], np.nan)
+        w28_cnt = max(float(np.sum(ah[s_i, -w28:])), 1.0)
+        rmean28 = float(np.sum(np.where(ah[s_i, -w28:], sh[s_i, -w28:], 0.0)) / w28_cnt)
+        fin_cnt = int(np.sum(np.isfinite(w28_s)))
+        rstd28 = float(np.nan_to_num(np.nanstd(w28_s), nan=0.0)) if fin_cnt >= 2 else 0.0
+        zero_p = 1.0 - float(np.sum(np.where(ah[s_i, -w28:], (sh[s_i, -w28:] > 0).astype(np.float64), 0.0)) / w28_cnt)
+        tgt_dt = pd.Timestamp(panel.dates[-1]) + timedelta(days=int(max(1, horizon_step)))
+        x_row = np.array([[
+            lag1, lag7, lag14, rmean7, rmean28, rstd28, zero_p,
+            float(tgt_dt.dayofweek), 1.0 if tgt_dt.dayofweek >= 5 else 0.0,
+            float(max(1, horizon_step)), float(panel.group_codes[s_i]),
+        ]], dtype=np.float32)
+        raw_pred = float(bst.predict(x_row, raw_score=True)[0])
+        pred_units = float(max(bst.predict(x_row)[0], 0.0))
+        contrib = np.asarray(bst.predict(x_row, pred_contrib=True)[0], dtype=np.float64)
+        base_margin = float(contrib[-1])
+        c_rows = []
+        for idx_f, (fn, fval, cv) in enumerate(zip(fnames, x_row[0], contrib[:-1], strict=True)):
+            _ = idx_f
+            c_rows.append({
+                "feature": fn,
+                "label": FEATURE_DISPLAY_LABELS.get(fn, fn.replace("_", " ").title()),
+                "value": (None if not np.isfinite(float(fval)) else round(float(fval), 3)),
+                "contribution_margin": round(float(cv), 5),
+            })
+        c_rows.sort(key=lambda r: (-abs(r["contribution_margin"]), r["feature"]))
+        sku_contrib = {
+            "store_id": str(stores_arr[s_i]),
+            "item_id": str(items_arr[s_i]),
+            "horizon_step": int(max(1, horizon_step)),
+            "target_date": tgt_dt.date().isoformat(),
+            "base_raw_margin": round(base_margin, 5),
+            "predicted_raw_margin": round(raw_pred, 5),
+            "predicted_units": round(pred_units, 3),
+            "note": (
+                "TreeSHAP contributions are computed in LightGBM Tweedie log-link (raw margin) space "
+                "using the native `pred_contrib=True` API (additive before exp() link). Non-causal associations only."
+            ),
+            "contributions": c_rows,
+        }
+
+    return {
+        "available": True,
+        "model_name": "lgbm_tweedie",
+        "method": "lightgbm_native_gain_and_pred_contrib",
+        "causal_warning": "Feature importance and TreeSHAP contributions reflect associative model splits, NOT causal effects.",
+        "feature_importance": imp_rows,
+        "sku_contributions": sku_contrib,
+    }
+
+
 def _save_npy_atomic(path: Path, arr: np.ndarray) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.stem}.{os.getpid()}.tmp.npy")

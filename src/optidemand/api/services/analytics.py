@@ -600,6 +600,76 @@ def compute_sku_series(
     }
 
 
+def list_dataset_skus(
+    parquet_path: Path,
+    *,
+    q: str | None = None,
+    store: str | None = None,
+    category: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Scalable server-side SKU catalog search, filter, and pagination (no silent 100-SKU cap!).
+
+    Sorted deterministically by (-total_observed_volume, store_id ASC, item_id ASC).
+    """
+    # Read region only if present in parquet schema (avoid loading extra columns blindly).
+    import pyarrow.parquet as pq
+    schema_cols = set(pq.read_schema(parquet_path).names)
+    read_cols = ["store_id", "item_id", "category", "date", "quantity"] + (["region"] if "region" in schema_cols else [])
+    df = pd.read_parquet(parquet_path, columns=read_cols)
+    if "region" not in df.columns:
+        df["region"] = "UNKNOWN"
+    df["date"] = pd.to_datetime(df["date"])
+    grp = (
+        df.sort_values(["store_id", "item_id", "date"])
+        .groupby(["store_id", "item_id"], as_index=False)
+        .agg(
+            category=("category", "last"),
+            region=("region", "last"),
+            total_quantity=("quantity", "sum"),
+            obs_count=("quantity", "count"),
+            zero_days=("quantity", lambda s: int((s == 0.0).sum())),
+        )
+    )
+    all_stores = sorted(grp["store_id"].astype(str).unique().tolist())
+    all_cats = sorted(grp["category"].astype(str).unique().tolist())
+    if store and store.strip():
+        grp = grp[grp["store_id"] == store.strip()]
+    if category and category.strip():
+        grp = grp[grp["category"] == category.strip()]
+    if q and q.strip():
+        ql = q.strip().lower()
+        grp = grp[
+            grp["item_id"].astype(str).str.lower().str.contains(ql, regex=False)
+            | grp["store_id"].astype(str).str.lower().str.contains(ql, regex=False)
+        ]
+    grp = grp.sort_values(["total_quantity", "store_id", "item_id"], ascending=[False, True, True]).reset_index(drop=True)
+    total = int(len(grp))
+    page_df = grp.iloc[offset : offset + limit]
+    items = [
+        {
+            "store_id": str(r.store_id),
+            "item_id": str(r.item_id),
+            "category": str(r.category),
+            "region": str(r.region),
+            "total_quantity": round(float(r.total_quantity), 2),
+            "obs_count": int(r.obs_count),
+            "zero_pct": round(float(r.zero_days / max(int(r.obs_count), 1) * 100.0), 2),
+        }
+        for r in page_df.itertuples(index=False)
+    ]
+    return {
+        "total": total,
+        "offset": int(offset),
+        "limit": int(limit),
+        "available_stores": all_stores,
+        "available_categories": all_cats,
+        "ordering_rule": "highest_observed_volume_tiebreak_store_item",
+        "items": items,
+    }
+
+
 def export_filtered_dataset_csv(
     parquet_path: Path,
     *,

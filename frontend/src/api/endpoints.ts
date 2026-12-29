@@ -168,6 +168,82 @@ export const api = {
       query: version ? { version } : undefined,
       signal,
     }),
+  skus: (
+    id: string,
+    query: {
+      version?: number;
+      q?: string;
+      store?: string;
+      category?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<{
+      dataset_id: string;
+      dataset_version: number;
+      total: number;
+      offset: number;
+      limit: number;
+      available_stores: string[];
+      available_categories: string[];
+      ordering_rule: string;
+      items: {
+        store_id: string;
+        item_id: string;
+        category: string;
+        region: string;
+        total_quantity: number;
+        obs_count: number;
+        zero_pct: number;
+      }[];
+    }>(datasetPath(id) + "/skus", { query, signal }),
+  explain: (
+    id: string,
+    query: {
+      version?: number;
+      store_id?: string;
+      item_id?: string;
+      horizon_step?: number;
+    } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<{
+      dataset_scope: "custom_upload";
+      dataset_id: string;
+      dataset_version: number;
+      model_artifact_id: string | null;
+      experiment_id?: string;
+      available: boolean;
+      reason?: string;
+      model_name?: string;
+      method?: string;
+      causal_warning?: string;
+      feature_importance?: {
+        feature: string;
+        label: string;
+        gain: number;
+        gain_share_pct: number;
+        split_count: number;
+      }[];
+      sku_contributions?: {
+        store_id: string;
+        item_id: string;
+        horizon_step: number;
+        target_date: string;
+        base_raw_margin: number;
+        predicted_raw_margin: number;
+        predicted_units: number;
+        note: string;
+        contributions: {
+          feature: string;
+          label: string;
+          value: number | null;
+          contribution_margin: number;
+        }[];
+      } | null;
+    }>(datasetPath(id) + "/explain", { query, signal }),
   recommend: (
     id: string,
     body: S["SkuRecommendRequest"],

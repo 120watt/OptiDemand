@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import { Download, Play, FlaskConical, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
@@ -21,6 +21,7 @@ import {
 import { Facts, Load } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
+import { SkuPicker, type SkuChoice } from "../../components/ui/SkuPicker";
 import {
   ForecastComparisonChart,
   type IntervalStatusInfo,
@@ -172,25 +173,47 @@ type TrainSnapParams = {
 
 export function Forecasting() {
   const { dataset, version, density, openJob } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const client = useQueryClient();
   const verNum = version ? Number(version) : undefined;
   const scopeKey = `${dataset}@${version || "latest"}`;
 
+  const urlStore = searchParams.get("store");
+  const urlItem = searchParams.get("item");
   const [selected, setSelected] = useState<ModelKey[]>(DEFAULT_SELECTED);
   const [horizonDays, setHorizonDays] = useState(14);
   const [validationDays, setValidationDays] = useState(14);
   const [boostRounds, setBoostRounds] = useState(80);
   const [seed, setSeed] = useState(42);
   const [nFolds, setNFolds] = useState(2);
-  const [skuKey, setSkuKey] = useState("");
+  const [skuChoice, setSkuChoice] = useState<SkuChoice | null>(
+    urlStore && urlItem ? { store_id: urlStore, item_id: urlItem } : null,
+  );
   const [chartHorizon, setChartHorizon] = useState(14);
-  const [activeTab, setActiveTab] = useState("Compare Models");
+  const [baselineModel, setBaselineModel] = useState("seasonal_naive_7");
+  const [activeTab, setActiveTab] = useState("SKU Forecast");
   const [exportErr, setExportErr] = useState<string | null>(null);
   const [asyncPending, setAsyncPending] = useState(false);
+  const [userChoseTab, setUserChoseTab] = useState(false);
 
+  const prevScopeSku = useMemo(() => scopeKey, [scopeKey]);
   useEffect(() => {
-    setSkuKey("");
-  }, [scopeKey]);
+    setSkuChoice(null);
+    setUserChoseTab(false);
+  }, [prevScopeSku]);
+
+  const setSkuAndUrl = (choice: SkuChoice | null) => {
+    setSkuChoice(choice);
+    const next = new URLSearchParams(searchParams);
+    if (choice) {
+      next.set("store", choice.store_id);
+      next.set("item", choice.item_id);
+    } else {
+      next.delete("store");
+      next.delete("item");
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const modelsQuery = useQuery({
     queryKey: queryKeys.models(dataset, verNum),
@@ -204,7 +227,9 @@ export function Forecasting() {
     enabled: !!dataset,
   });
 
-  const chosenSku = skuKey ? (JSON.parse(skuKey) as [string, string]) : null;
+  const chosenSku = skuChoice
+    ? ([skuChoice.store_id, skuChoice.item_id] as [string, string])
+    : null;
   const seriesQuery = useQuery({
     queryKey: queryKeys.series(dataset, {
       version: verNum,
@@ -439,6 +464,40 @@ export function Forecasting() {
     }
   };
 
+  const explainQuery = useQuery({
+    queryKey: queryKeys.explain(dataset, {
+      version: verNum,
+      store_id: targetSku?.store_id,
+      item_id: targetSku?.item_id,
+      horizon_step: 1,
+    }),
+    queryFn: ({ signal }) =>
+      api.explain(
+        dataset,
+        {
+          version: verNum,
+          store_id: targetSku?.store_id,
+          item_id: targetSku?.item_id,
+          horizon_step: 1,
+        },
+        signal,
+      ),
+    enabled:
+      !!dataset &&
+      trainedModelNames.includes("lgbm_tweedie") &&
+      activeTab === "Explainability",
+  });
+
+  const bestWmapeModel = useMemo(() => {
+    const withW = latestModels.filter((m) => m.metrics?.wmape != null);
+    if (!withW.length) return null;
+    return withW.reduce((best, cur) =>
+      (cur.metrics?.wmape ?? Infinity) < (best.metrics?.wmape ?? Infinity)
+        ? cur
+        : best,
+    );
+  }, [latestModels]);
+
   if (!dataset) {
     return (
       <EmptyState title="Select a dataset to forecast">
@@ -463,23 +522,214 @@ export function Forecasting() {
 
   const chartLabels = latestModels.map((m) => friendlyModelName(m.model_name));
   const bestRmseName = latestModels[0]?.model_name ?? null;
+  const effectiveTab = userChoseTab
+    ? activeTab
+    : modelsQuery.isSuccess && latestModels.length === 0
+      ? "Training & Configuration"
+      : "SKU Forecast";
   const lastTrain = trainSnap.data;
 
-  const leaderboardRows = latestModels.map((m) => ({
-    model_name: m.model_name,
-    display_name: friendlyModelName(m.model_name),
-    train_rows: m.train_rows,
-    rmse: m.metrics?.rmse ?? null,
-    mae: m.metrics?.mae ?? null,
-    wmape: m.metrics?.wmape != null ? m.metrics.wmape * 100 : null,
-    bias: m.metrics?.bias ?? null,
-    coverage: m.metrics?.calibration?.p10_p90_coverage ?? null,
-    winkler80: m.metrics?.calibration?.winkler_score_80 ?? null,
-    pinball90: m.metrics?.calibration?.pinball_p90 ?? null,
-    is_best_rmse: m.model_name === bestRmseName,
-  }));
+  const baseRow = latestModels.find((m) => m.model_name === baselineModel);
+  const baseRmse = baseRow?.metrics?.rmse ?? null;
+  const leaderboardRows = latestModels.map((m) => {
+    const rmse = m.metrics?.rmse ?? null;
+    const deltaPct =
+      rmse != null && baseRmse != null && baseRmse > 0
+        ? ((rmse - baseRmse) / baseRmse) * 100
+        : null;
+    return {
+      model_name: m.model_name,
+      display_name: friendlyModelName(m.model_name),
+      train_rows: m.train_rows,
+      eval_days: m.metrics?.horizon_evaluated_days ?? null,
+      rmse,
+      delta_rmse_pct: deltaPct,
+      mae: m.metrics?.mae ?? null,
+      wmape: m.metrics?.wmape != null ? m.metrics.wmape * 100 : null,
+      bias: m.metrics?.bias ?? null,
+      coverage: m.metrics?.calibration?.p10_p90_coverage ?? null,
+      winkler80: m.metrics?.calibration?.winkler_score_80 ?? null,
+      is_best_rmse: m.model_name === bestRmseName,
+      is_best_wmape:
+        bestWmapeModel !== null && m.model_name === bestWmapeModel.model_name,
+    };
+  });
+
+  const trainingCard = (
+    <Card className="stack">
+      <div className="row spread wrap">
+        <div>
+          <h2>Training &amp; evaluation configuration</h2>
+          <small>
+            Train &amp; compare statistical baselines and LightGBM Tweedie
+            chronologically on the active uploaded dataset.
+          </small>
+        </div>
+        <div className="row wrap">
+          <Button
+            variant="primary"
+            disabled={trainSnap.isPending || asyncPending}
+            onClick={() => void trainSnap.execute()}
+          >
+            <Play />
+            {trainSnap.isPending ? "Training…" : "Train & Evaluate"}
+          </Button>
+          <Button
+            disabled={trainSnap.isPending || asyncPending}
+            onClick={() => void runTrainAsync()}
+          >
+            Run in Background
+          </Button>
+        </div>
+      </div>
+
+      <div className="row wrap">
+        {ALL_MODELS.map((m) => (
+          <label key={m} className="check-pill">
+            <input
+              type="checkbox"
+              checked={selected.includes(m)}
+              onChange={() => toggleModel(m)}
+            />
+            <span>{friendlyModelName(m)}</span>
+          </label>
+        ))}
+      </div>
+
+      <div className="form-grid">
+        <label htmlFor="tr-horizon">
+          Training horizon
+          <span className="param-unit">Days (1–28)</span>
+          <Input
+            id="tr-horizon"
+            type="number"
+            min={1}
+            max={28}
+            value={horizonDays}
+            onChange={(e) =>
+              setHorizonDays(Math.min(28, Math.max(1, Number(e.target.value))))
+            }
+          />
+        </label>
+        <label htmlFor="tr-val-days">
+          Validation window
+          <span className="param-unit">Days (7–56)</span>
+          <Input
+            id="tr-val-days"
+            type="number"
+            min={7}
+            max={56}
+            value={validationDays}
+            onChange={(e) =>
+              setValidationDays(
+                Math.min(56, Math.max(7, Number(e.target.value))),
+              )
+            }
+          />
+        </label>
+        <label htmlFor="tr-rounds">
+          LightGBM rounds
+          <span className="param-unit">Trees (10–500)</span>
+          <Input
+            id="tr-rounds"
+            type="number"
+            min={10}
+            max={500}
+            value={boostRounds}
+            onChange={(e) =>
+              setBoostRounds(
+                Math.min(500, Math.max(10, Number(e.target.value))),
+              )
+            }
+          />
+        </label>
+        <label htmlFor="tr-seed">
+          Random seed
+          <span className="param-unit">Deterministic RNG</span>
+          <Input
+            id="tr-seed"
+            type="number"
+            min={0}
+            value={seed}
+            onChange={(e) => setSeed(Math.max(0, Number(e.target.value)))}
+          />
+        </label>
+      </div>
+
+      {trainSnap.error && (
+        <ErrorState
+          error={trainSnap.error}
+          retry={() => void trainSnap.execute()}
+        />
+      )}
+      {exportErr && <p role="alert">{exportErr}</p>}
+    </Card>
+  );
 
   const tabs = [
+    {
+      label: "SKU Forecast",
+      content: (
+        <Load query={seriesQuery}>
+          {(s) => {
+            const baseQs = `dataset=${encodeURIComponent(dataset)}${verNum ? `&version=${verNum}` : ""}&store=${encodeURIComponent(s.sku_meta.store_id)}&item=${encodeURIComponent(s.sku_meta.item_id)}`;
+            return (
+              <div className="stack">
+                <Card className="stack">
+                  <div className="row wrap spread" style={{ alignItems: "end" }}>
+                    <SkuPicker
+                      datasetId={dataset}
+                      version={verNum}
+                      value={
+                        skuChoice ?? {
+                          store_id: s.sku_meta.store_id,
+                          item_id: s.sku_meta.item_id,
+                          category: s.sku_meta.category,
+                        }
+                      }
+                      onChange={setSkuAndUrl}
+                      idPrefix="fc-sku"
+                    />
+                    <small>
+                      Missing calendar dates remain gapped (never 0). Intervals
+                      appear only when calibrated and date-aligned for the
+                      selected model.
+                    </small>
+                  </div>
+                </Card>
+                {latestModels.length === 0 ? (
+                  <EmptyState title="No trained models for this dataset version yet">
+                    <p>
+                      Train baselines or LightGBM Tweedie in{" "}
+                      <Button
+                        onClick={() => {
+                          setUserChoseTab(true);
+                          setActiveTab("Training & Configuration");
+                        }}
+                      >
+                        Training &amp; Configuration
+                      </Button>{" "}
+                      to overlay forecasts and intervals.
+                    </p>
+                  </EmptyState>
+                ) : null}
+                <ForecastComparisonChart
+                  data={s}
+                  intervals={forecastIntervalQuery.data?.intervals}
+                  horizon={chartHorizon}
+                  onHorizonChange={setChartHorizon}
+                  intervalStatusByModel={intervalStatusMap}
+                  crossLinks={{
+                    inventoryHref: `/inventory?${baseQs}`,
+                    riskHref: `/risk?${baseQs}`,
+                  }}
+                />
+              </div>
+            );
+          }}
+        </Load>
+      ),
+    },
     {
       label: "Compare Models",
       content: (
@@ -553,6 +803,17 @@ export function Forecasting() {
 
           {latestModels.length > 0 ? (
             <>
+              {bestRmseName &&
+                bestWmapeModel &&
+                bestWmapeModel.model_name !== bestRmseName && (
+                  <div className="callout-info">
+                    <strong>Metrics disagree:</strong>{" "}
+                    {friendlyModelName(bestRmseName)} leads on RMSE while{" "}
+                    {friendlyModelName(bestWmapeModel.model_name)} leads on
+                    WMAPE — inspect inventory simulation cost before choosing a
+                    production policy.
+                  </div>
+                )}
               <div className="metrics-grid-2">
                 <MetricBarChart
                   title="WMAPE"
@@ -592,14 +853,31 @@ export function Forecasting() {
               </div>
               <Card className="stack">
                 <div className="row spread wrap">
-                  <h2>Model evaluation leaderboard</h2>
-                  <Badge tone="info">Custom upload · not M5</Badge>
+                  <div>
+                    <h2>Model evaluation leaderboard</h2>
+                    <small>
+                      RMSE ranking may differ from WMAPE or lowest simulated
+                      inventory cost.
+                    </small>
+                  </div>
+                  <div className="row wrap">
+                    <label htmlFor="fc-baseline-sel" style={{ minWidth: 170 }}>
+                      Baseline comparison
+                      <Select
+                        id="fc-baseline-sel"
+                        value={baselineModel}
+                        onChange={(e) => setBaselineModel(e.target.value)}
+                      >
+                        {latestModels.map((m) => (
+                          <option key={m.model_name} value={m.model_name}>
+                            {friendlyModelName(m.model_name)}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    <Badge tone="info">Custom upload · not M5</Badge>
+                  </div>
                 </div>
-                <small>
-                  Separate metric axes above avoid mixing percentages with unit
-                  errors. Validation RMSE ranking may differ from lowest
-                  inventory cost or WMAPE.
-                </small>
                 <DataTable
                   id="forecast-models"
                   density={density}
@@ -608,20 +886,24 @@ export function Forecasting() {
                     {
                       accessorKey: "display_name",
                       header: "Model",
-                      size: 185,
+                      size: 180,
                       cell: ({ row }) => (
-                        <div className="row wrap">
+                        <div className="row wrap" style={{ gap: 4 }}>
                           <strong>{row.original.display_name}</strong>
                           {row.original.is_best_rmse && (
                             <Badge tone="positive">Best RMSE</Badge>
                           )}
+                          {row.original.is_best_wmape &&
+                            !row.original.is_best_rmse && (
+                              <Badge tone="info">Best WMAPE</Badge>
+                            )}
                         </div>
                       ),
                     },
                     {
                       accessorKey: "train_rows",
                       header: "Train rows",
-                      size: 92,
+                      size: 86,
                       cell: ({ row }) => (
                         <span className="tabular-nums">
                           {row.original.train_rows.toLocaleString("en-US")}
@@ -631,7 +913,7 @@ export function Forecasting() {
                     {
                       accessorKey: "rmse",
                       header: "RMSE",
-                      size: 80,
+                      size: 74,
                       cell: ({ row }) => (
                         <span className="tabular-nums">
                           {formatNum(row.original.rmse, 3)}
@@ -639,9 +921,21 @@ export function Forecasting() {
                       ),
                     },
                     {
+                      accessorKey: "delta_rmse_pct",
+                      header: "Δ RMSE vs base",
+                      size: 108,
+                      cell: ({ row }) => (
+                        <span className="tabular-nums">
+                          {row.original.delta_rmse_pct == null
+                            ? "—"
+                            : `${row.original.delta_rmse_pct > 0 ? "+" : ""}${row.original.delta_rmse_pct.toFixed(1)}%`}
+                        </span>
+                      ),
+                    },
+                    {
                       accessorKey: "mae",
                       header: "MAE",
-                      size: 80,
+                      size: 70,
                       cell: ({ row }) => (
                         <span className="tabular-nums">
                           {formatNum(row.original.mae, 3)}
@@ -651,7 +945,7 @@ export function Forecasting() {
                     {
                       accessorKey: "wmape",
                       header: "WMAPE %",
-                      size: 86,
+                      size: 82,
                       cell: ({ row }) => (
                         <span className="tabular-nums">
                           {formatPct(row.original.wmape, 2)}
@@ -661,7 +955,7 @@ export function Forecasting() {
                     {
                       accessorKey: "bias",
                       header: "Bias",
-                      size: 80,
+                      size: 70,
                       cell: ({ row }) => (
                         <span className="tabular-nums">
                           {formatNum(row.original.bias, 3)}
@@ -670,23 +964,13 @@ export function Forecasting() {
                     },
                     {
                       accessorKey: "coverage",
-                      header: "P10–P90 cov.",
-                      size: 102,
+                      header: "P10–P90",
+                      size: 82,
                       cell: ({ row }) => (
                         <span className="tabular-nums">
                           {row.original.coverage != null
                             ? formatPct(row.original.coverage * 100, 1)
                             : "—"}
-                        </span>
-                      ),
-                    },
-                    {
-                      accessorKey: "winkler80",
-                      header: "Winkler 80",
-                      size: 92,
-                      cell: ({ row }) => (
-                        <span className="tabular-nums">
-                          {formatNum(row.original.winkler80, 3)}
                         </span>
                       ),
                     },
@@ -699,72 +983,14 @@ export function Forecasting() {
               {() => (
                 <EmptyState title="No models trained for this dataset version yet">
                   <p>
-                    Select one or more models above and click{" "}
-                    <strong>Train &amp; Evaluate</strong> (or{" "}
-                    <strong>Run in Background</strong>).
+                    Open <strong>Training &amp; Configuration</strong> to train
+                    baselines and LightGBM Tweedie.
                   </p>
                 </EmptyState>
               )}
             </Load>
           )}
         </div>
-      ),
-    },
-    {
-      label: "SKU Forecast Chart",
-      content: (
-        <Load query={seriesQuery}>
-          {(s) => {
-            const choices = s.catalog_sample;
-            const currentVal = JSON.stringify([
-              s.sku_meta.store_id,
-              s.sku_meta.item_id,
-            ]);
-            return (
-              <div className="stack">
-                <div className="row wrap spread">
-                  <label htmlFor="fc-sku-select" style={{ minWidth: 240 }}>
-                    Select Store–SKU series
-                    <Select
-                      id="fc-sku-select"
-                      value={currentVal}
-                      onChange={(e) => setSkuKey(e.target.value)}
-                    >
-                      {!choices.some(
-                        (c) =>
-                          c.store_id === s.sku_meta.store_id &&
-                          c.item_id === s.sku_meta.item_id,
-                      ) && (
-                        <option value={currentVal}>
-                          {s.sku_meta.store_id} · {s.sku_meta.item_id}
-                        </option>
-                      )}
-                      {choices.map((c) => {
-                        const val = JSON.stringify([c.store_id, c.item_id]);
-                        return (
-                          <option key={val} value={val}>
-                            {c.store_id} · {c.item_id} ({c.category})
-                          </option>
-                        );
-                      })}
-                    </Select>
-                  </label>
-                  <small>
-                    Missing calendar dates remain gapped. Intervals appear only
-                    when calibrated for the selected model and direct horizon.
-                  </small>
-                </div>
-                <ForecastComparisonChart
-                  data={s}
-                  intervals={forecastIntervalQuery.data?.intervals}
-                  horizon={chartHorizon}
-                  onHorizonChange={setChartHorizon}
-                  intervalStatusByModel={intervalStatusMap}
-                />
-              </div>
-            );
-          }}
-        </Load>
       ),
     },
     {
@@ -916,116 +1142,203 @@ export function Forecasting() {
         </div>
       ),
     },
+    {
+      label: "Explainability",
+      content: !trainedModelNames.includes("lgbm_tweedie") ? (
+        <EmptyState title="LightGBM Tweedie not trained for this dataset version">
+          <p>
+            Feature importance and per-SKU TreeSHAP log-link contributions come
+            directly from this dataset&apos;s own native LightGBM artifact — M5
+            SHAP values are never reused for uploaded datasets.
+          </p>
+        </EmptyState>
+      ) : (
+        <Load query={explainQuery}>
+          {(ex) =>
+            !ex.available ? (
+              <EmptyState title="Explainability unavailable">
+                <p>{ex.reason}</p>
+              </EmptyState>
+            ) : (
+              <div className="stack">
+                <div className="callout-info">
+                  <strong>Non-causal associative explanation:</strong>{" "}
+                  {ex.causal_warning}
+                </div>
+                <Card className="stack">
+                  <h2>Native LightGBM Feature Importance (Gain Share %)</h2>
+                  <DataTable
+                    id="fc-explain-gain"
+                    density={density}
+                    data={ex.feature_importance ?? []}
+                    columns={[
+                      {
+                        accessorKey: "label",
+                        header: "Feature",
+                        size: 220,
+                        cell: ({ row }) => (
+                          <span title={row.original.feature}>
+                            <strong>{row.original.label}</strong>{" "}
+                            <small>({row.original.feature})</small>
+                          </span>
+                        ),
+                      },
+                      {
+                        accessorKey: "gain_share_pct",
+                        header: "Gain Share %",
+                        cell: ({ row }) =>
+                          formatPct(row.original.gain_share_pct, 2),
+                      },
+                      {
+                        accessorKey: "gain",
+                        header: "Total Gain",
+                        cell: ({ row }) => formatNum(row.original.gain, 2),
+                      },
+                      {
+                        accessorKey: "split_count",
+                        header: "Splits",
+                        cell: ({ row }) =>
+                          row.original.split_count.toLocaleString("en-US"),
+                      },
+                    ]}
+                  />
+                </Card>
+                {ex.sku_contributions && (
+                  <Card className="stack">
+                    <div className="row spread wrap">
+                      <h2>
+                        Step-1 TreeSHAP Contributions ·{" "}
+                        {ex.sku_contributions.store_id} ·{" "}
+                        {ex.sku_contributions.item_id}
+                      </h2>
+                      <Badge tone="info">
+                        Pred ({ex.sku_contributions.target_date}):{" "}
+                        {ex.sku_contributions.predicted_units} units
+                      </Badge>
+                    </div>
+                    <small>{ex.sku_contributions.note}</small>
+                    <DataTable
+                      id="fc-explain-sku"
+                      density={density}
+                      data={ex.sku_contributions.contributions}
+                      columns={[
+                        {
+                          accessorKey: "label",
+                          header: "Feature",
+                          size: 220,
+                          cell: ({ row }) => (
+                            <span title={row.original.feature}>
+                              <strong>{row.original.label}</strong>
+                            </span>
+                          ),
+                        },
+                        {
+                          accessorKey: "value",
+                          header: "Observed Value",
+                          cell: ({ row }) =>
+                            row.original.value == null
+                              ? "—"
+                              : formatNum(row.original.value, 3),
+                        },
+                        {
+                          accessorKey: "contribution_margin",
+                          header: "Log-Link Δ",
+                          cell: ({ row }) =>
+                            `${row.original.contribution_margin >= 0 ? "+" : ""}${row.original.contribution_margin.toFixed(4)}`,
+                        },
+                      ]}
+                    />
+                  </Card>
+                )}
+              </div>
+            )
+          }
+        </Load>
+      ),
+    },
+    {
+      label: "Training & Configuration",
+      content: (
+        <div className="stack">
+          {trainingCard}
+          {lastTrain && trainSnap.snapshot && (
+            <Card className="stack">
+              <div className="row spread wrap">
+                <strong>
+                  Last run completed: {lastTrain.best_model_by_rmse
+                    ? `Best RMSE = ${friendlyModelName(lastTrain.best_model_by_rmse)}`
+                    : "Complete"}
+                </strong>
+                <Button
+                  onClick={() => {
+                    setUserChoseTab(true);
+                    setActiveTab("Compare Models");
+                  }}
+                >
+                  View Model Comparison →
+                </Button>
+              </div>
+            </Card>
+          )}
+        </div>
+      ),
+    },
   ];
 
   return (
     <div className="stack">
-      <Card className="stack">
-        <div className="row spread wrap">
-          <div>
-            <h2>Forecasting workbench</h2>
+      {latestModels.length > 0 && (
+        <div className="metrics">
+          <Card className="tabular-nums">
+            <small>Trained Models</small>
+            <div className="kpi">{latestModels.length}</div>
+            <small>Custom upload · v{verNum ?? "latest"}</small>
+          </Card>
+          <Card className="tabular-nums">
+            <small>Best Validation RMSE</small>
+            <div className="kpi">
+              {formatNum(latestModels[0]?.metrics?.rmse ?? null, 3)}
+            </div>
+            <small>{friendlyModelName(latestModels[0]?.model_name ?? "")}</small>
+          </Card>
+          <Card className="tabular-nums">
+            <small>Best Validation WMAPE</small>
+            <div className="kpi">
+              {bestWmapeModel?.metrics?.wmape != null
+                ? formatPct(bestWmapeModel.metrics.wmape * 100, 2)
+                : "—"}
+            </div>
             <small>
-              Train &amp; compare statistical baselines and LightGBM Tweedie
-              chronologically on the active uploaded dataset.
+              {bestWmapeModel
+                ? friendlyModelName(bestWmapeModel.model_name)
+                : "—"}
             </small>
-          </div>
-          <div className="row wrap">
-            <Button
-              variant="primary"
-              disabled={trainSnap.isPending || asyncPending}
-              onClick={() => void trainSnap.execute()}
-            >
-              <Play />
-              {trainSnap.isPending ? "Training…" : "Train & Evaluate"}
-            </Button>
-            <Button
-              disabled={trainSnap.isPending || asyncPending}
-              onClick={() => void runTrainAsync()}
-            >
-              Run in Background
-            </Button>
-          </div>
+          </Card>
+          <Card className="tabular-nums">
+            <small>Quick Actions</small>
+            <div className="row wrap" style={{ marginTop: 8 }}>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setUserChoseTab(true);
+                  setActiveTab("Training & Configuration");
+                }}
+              >
+                <Play size={14} /> Train / Retrain
+              </Button>
+            </div>
+          </Card>
         </div>
+      )}
 
-        <div className="row wrap">
-          {ALL_MODELS.map((m) => (
-            <label key={m} className="check-pill">
-              <input
-                type="checkbox"
-                checked={selected.includes(m)}
-                onChange={() => toggleModel(m)}
-              />
-              <span>{friendlyModelName(m)}</span>
-            </label>
-          ))}
-        </div>
-
-        <div className="form-grid">
-          <label>
-            Forecast horizon
-            <span className="param-unit">Days (1–28)</span>
-            <Input
-              type="number"
-              min={1}
-              max={28}
-              value={horizonDays}
-              onChange={(e) =>
-                setHorizonDays(Math.min(28, Math.max(1, Number(e.target.value))))
-              }
-            />
-          </label>
-          <label>
-            Validation window
-            <span className="param-unit">Days (7–56)</span>
-            <Input
-              type="number"
-              min={7}
-              max={56}
-              value={validationDays}
-              onChange={(e) =>
-                setValidationDays(
-                  Math.min(56, Math.max(7, Number(e.target.value))),
-                )
-              }
-            />
-          </label>
-          <label>
-            LightGBM rounds
-            <span className="param-unit">Trees (10–500)</span>
-            <Input
-              type="number"
-              min={10}
-              max={500}
-              value={boostRounds}
-              onChange={(e) =>
-                setBoostRounds(
-                  Math.min(500, Math.max(10, Number(e.target.value))),
-                )
-              }
-            />
-          </label>
-          <label>
-            Random seed
-            <span className="param-unit">Deterministic RNG</span>
-            <Input
-              type="number"
-              min={0}
-              value={seed}
-              onChange={(e) => setSeed(Math.max(0, Number(e.target.value)))}
-            />
-          </label>
-        </div>
-
-        {trainSnap.error && (
-          <ErrorState
-            error={trainSnap.error}
-            retry={() => void trainSnap.execute()}
-          />
-        )}
-        {exportErr && <p role="alert">{exportErr}</p>}
-      </Card>
-
-      <Tabs items={tabs} value={activeTab} onValueChange={setActiveTab} />
+      <Tabs
+        items={tabs}
+        value={effectiveTab}
+        onValueChange={(t) => {
+          setUserChoseTab(true);
+          setActiveTab(t);
+        }}
+      />
     </div>
   );
 }

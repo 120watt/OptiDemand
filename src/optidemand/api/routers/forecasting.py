@@ -28,6 +28,7 @@ from optidemand.api.schemas.forecasting import (
 )
 from optidemand.api.security import resolve_owner, validate_safe_id
 from optidemand.api.services.forecasting import (
+    explain_custom_lgbm,
     load_custom_panel,
     load_forecast_with_metadata,
     run_custom_backtest,
@@ -293,6 +294,55 @@ def get_dataset_forecasts(
         "intervals_source": intervals_src,
         "series": rows,
     }
+
+
+@router.get("/datasets/{dataset_id}/explain")
+def get_dataset_explainability(
+    dataset_id: str,
+    request: Request,
+    version: int | None = Query(None, ge=1),
+    store_id: str | None = Query(None),
+    item_id: str | None = Query(None),
+    horizon_step: int = Query(1, ge=1, le=28),
+    owner_id: str = Depends(resolve_owner),
+    db: Session = Depends(_get_db),
+) -> dict[str, Any]:
+    """Return native LightGBM gain importance and per-SKU TreeSHAP log-link contributions for custom data."""
+    ds_id = validate_safe_id(dataset_id, "dataset_id")
+    ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
+    if ver is None:
+        raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
+    storage = request.app.state.storage
+    if not storage.verify_sha256(ver.parquet_relpath, ver.parquet_sha256):
+        raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
+    exp_repo = ExperimentRepository(db)
+    latest = exp_repo.get_latest_model(owner_id, ds_id, ver.version, model_name="lgbm_tweedie")
+    if latest is None or latest.artifact_format != "lgb_txt":
+        return {
+            "dataset_scope": "custom_upload",
+            "dataset_id": ds_id,
+            "dataset_version": ver.version,
+            "model_artifact_id": None,
+            "available": False,
+            "reason": "Train LightGBM (Tweedie p=1.2) on this dataset version to inspect native feature contributions.",
+        }
+    if not storage.verify_sha256(latest.artifact_relpath, latest.artifact_sha256):
+        raise APIError(409, "artifact_integrity_error", "LightGBM artifact SHA-256 mismatch.")
+    out = explain_custom_lgbm(
+        storage.resolve_safe(ver.parquet_relpath),
+        storage.resolve_safe(latest.artifact_relpath),
+        store_id=store_id,
+        item_id=item_id,
+        horizon_step=horizon_step,
+    )
+    out.update({
+        "dataset_scope": "custom_upload",
+        "dataset_id": ds_id,
+        "dataset_version": ver.version,
+        "model_artifact_id": latest.id,
+        "experiment_id": latest.experiment_id,
+    })
+    return out
 
 
 @router.get("/datasets/{dataset_id}/calibration")

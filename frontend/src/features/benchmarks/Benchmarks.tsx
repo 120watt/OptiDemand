@@ -328,16 +328,27 @@ function AttributionTab() {
 
         return (
           <div className="stack">
-            <div className="callout-info">
-              <strong>Reconciliation:</strong> Original Phase 6A benchmark
-              showed{" "}
-              <strong>{String(rec.phase6a_reduction_pct)}%</strong> (
-              {formatUsd(Number(rec.phase6a_sn7_cost))} →{" "}
-              {formatUsd(Number(rec.phase6a_ss_policy_cost))}). Matched Phase 6D
-              attribution (equal OOF residual std methodology) shows{" "}
-              <strong>{String(rec.phase6d_reduction_pct)}%</strong> (
-              {formatUsd(Number(rec.phase6d_matched_sn7_cost))} →{" "}
-              {formatUsd(Number(rec.phase6d_ss_policy_cost))}).
+            <div className="callout-info stack">
+              <div>
+                <strong>Reconciliation (3 separate non-conflated comparisons):</strong>{" "}
+                Phase 6A historical baseline showed{" "}
+                <strong>{String(rec.phase6a_reduction_pct)}%</strong> (
+                {formatUsd(Number(rec.phase6a_sn7_cost))} →{" "}
+                {formatUsd(Number(rec.phase6a_ss_policy_cost))}). Matched Phase 6D
+                attribution (equal OOF residual std) showed{" "}
+                <strong>{String(rec.phase6d_reduction_pct)}%</strong> (
+                {formatUsd(Number(rec.phase6d_matched_sn7_cost))} →{" "}
+                {formatUsd(Number(rec.phase6d_ss_policy_cost))}). Full 10-store
+                Phase 6E (30,490 SKUs × 112d, empirical block SS) showed{" "}
+                <strong>-46.62%</strong> vs SN7 (R,S).
+              </div>
+              <small>
+                <strong>Key methodological disclosure:</strong> Under the $2.00 fixed
+                ordering fee, matched EOQ policy comparisons do NOT establish
+                LightGBM forecast superiority over Seasonal Naive — EOQ batching
+                and (R,s,S) policy structure drive the majority of simulated cost
+                reduction.
+              </small>
             </div>
             <Card className="stack">
               <EChartBox
@@ -515,6 +526,7 @@ function CalibrationTab() {
 function FullScaleTab() {
   const { density } = useApp();
   const isMobile = useMedia("(max-width: 639px)");
+  const [viewMode, setViewMode] = useState<"Cost" | "Service & Ops">("Cost");
   const q = useQuery({
     queryKey: queryKeys.m5("full-scale"),
     queryFn: ({ signal }) => api.m5FullScale(signal),
@@ -616,49 +628,94 @@ function FullScaleTab() {
               />
             </Card>
             <Card className="stack">
-              <h2>Full-Scale Policy Comparison</h2>
+              <div className="row spread wrap">
+                <h2>Full-Scale Policy Comparison</h2>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "Cost"}
+                    className={`btn ${viewMode === "Cost" ? "primary" : "secondary"}`}
+                    onClick={() => setViewMode("Cost")}
+                  >
+                    Cost Breakdown
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "Service & Ops"}
+                    className={`btn ${viewMode === "Service & Ops" ? "primary" : "secondary"}`}
+                    onClick={() => setViewMode("Service & Ops")}
+                  >
+                    Service &amp; Ops
+                  </button>
+                </div>
+              </div>
+              <small>
+                10-store replication (3,414,880 SKU-days). Matched EOQ policy
+                results do NOT prove LightGBM outperforms Seasonal Naive under
+                the $2.00 fixed ordering fee; full CSV export includes all columns.
+              </small>
               <DataTable
-                id="m5-fullscale"
+                id={`m5-fullscale-${viewMode === "Cost" ? "cost" : "ops"}`}
                 density={density}
                 data={rows}
-                columns={[
-                  { accessorKey: "policy", header: "Policy", size: 215 },
-                  {
-                    accessorKey: "total_cost",
-                    header: "Total Cost",
-                    cell: ({ row }) => formatUsd(row.original.total_cost),
-                  },
-                  {
-                    accessorKey: "holding",
-                    header: "Holding",
-                    cell: ({ row }) => formatUsd(row.original.holding),
-                  },
-                  {
-                    accessorKey: "ordering",
-                    header: "Ordering",
-                    cell: ({ row }) => formatUsd(row.original.ordering),
-                  },
-                  {
-                    accessorKey: "shortage",
-                    header: "Shortage",
-                    cell: ({ row }) => formatUsd(row.original.shortage),
-                  },
-                  {
-                    accessorKey: "fill_rate",
-                    header: "Fill Rate",
-                    cell: ({ row }) => formatPct(row.original.fill_rate, 2),
-                  },
-                  {
-                    accessorKey: "csl",
-                    header: "Cycle SL",
-                    cell: ({ row }) => formatPct(row.original.csl, 2),
-                  },
-                  {
-                    accessorKey: "orders",
-                    header: "Orders",
-                    cell: ({ row }) => row.original.orders.toLocaleString(),
-                  },
-                ]}
+                columns={
+                  viewMode === "Cost"
+                    ? [
+                        { accessorKey: "policy", header: "Policy", size: 225 },
+                        {
+                          accessorKey: "total_cost",
+                          header: "Total Cost",
+                          size: 115,
+                          cell: ({ row }) => formatUsd(row.original.total_cost),
+                        },
+                        {
+                          accessorKey: "holding",
+                          header: "Holding",
+                          size: 105,
+                          cell: ({ row }) => formatUsd(row.original.holding),
+                        },
+                        {
+                          accessorKey: "ordering",
+                          header: "Ordering",
+                          size: 105,
+                          cell: ({ row }) => formatUsd(row.original.ordering),
+                        },
+                        {
+                          accessorKey: "shortage",
+                          header: "Shortage",
+                          size: 105,
+                          cell: ({ row }) => formatUsd(row.original.shortage),
+                        },
+                      ]
+                    : [
+                        { accessorKey: "policy", header: "Policy", size: 235 },
+                        {
+                          accessorKey: "total_cost",
+                          header: "Total Cost",
+                          size: 115,
+                          cell: ({ row }) => formatUsd(row.original.total_cost),
+                        },
+                        {
+                          accessorKey: "fill_rate",
+                          header: "Fill Rate",
+                          size: 100,
+                          cell: ({ row }) => formatPct(row.original.fill_rate, 2),
+                        },
+                        {
+                          accessorKey: "csl",
+                          header: "Cycle SL",
+                          size: 100,
+                          cell: ({ row }) => formatPct(row.original.csl, 2),
+                        },
+                        {
+                          accessorKey: "orders",
+                          header: "Orders",
+                          size: 105,
+                          cell: ({ row }) =>
+                            row.original.orders.toLocaleString("en-US"),
+                        },
+                      ]
+                }
               />
             </Card>
           </div>

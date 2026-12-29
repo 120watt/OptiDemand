@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useApp } from "../../app/AppContext";
 import type { SkuSeries } from "../../types/series";
 import { csv, saveFile } from "../../lib/csv";
@@ -22,12 +23,14 @@ export function ForecastComparisonChart({
   horizon: controlledHorizon,
   onHorizonChange,
   intervalStatusByModel,
+  crossLinks,
 }: {
   data: SkuSeries;
   intervals?: Intervals;
   horizon?: number;
   onHorizonChange?: (h: number) => void;
   intervalStatusByModel?: Record<string, IntervalStatusInfo>;
+  crossLinks?: { inventoryHref: string; riskHref: string };
 }) {
   const { theme } = useApp();
   const [selected, setSelected] = useState("lgbm_tweedie");
@@ -186,12 +189,27 @@ export function ForecastComparisonChart({
         </label>
       </div>
       {primary && pStatus && (
-        <small
-          role={pStatus.state === "error" ? "alert" : undefined}
-          className={pStatus.state === "error" ? "negative" : undefined}
-        >
-          {bandHint}
-        </small>
+        <div className="row spread wrap">
+          <small
+            role={pStatus.state === "error" ? "alert" : undefined}
+            className={pStatus.state === "error" ? "negative" : undefined}
+          >
+            {bandHint}
+            {data.future_predictions[primary]?.origin_date
+              ? ` · Forecast origin: ${data.future_predictions[primary].origin_date}`
+              : ""}
+          </small>
+          {crossLinks && (
+            <div className="row wrap" style={{ gap: 8 }}>
+              <Link className="link" to={crossLinks.inventoryHref}>
+                Plan this SKU →
+              </Link>
+              <Link className="link" to={crossLinks.riskHref}>
+                Stress-test →
+              </Link>
+            </div>
+          )}
+        </div>
       )}
       <EChartBox
         title={data.sku_meta.store_id + " · " + data.sku_meta.item_id}
@@ -254,6 +272,22 @@ export function ForecastComparisonChart({
             {l.name}
           </span>
         ))}
+        {canBand && band && primary && (
+          <span className="row">
+            <svg width="28" height="12" aria-hidden="true">
+              <rect
+                x="0"
+                y="1"
+                width="28"
+                height="10"
+                rx="2"
+                fill={legend.find((x) => x.name === modelName(primary))?.color ?? "#0F766E"}
+                opacity="0.22"
+              />
+            </svg>
+            {modelName(primary)} P10–P90 band
+          </span>
+        )}
       </div>
       <small>
         <strong>Validation vs future forecasts:</strong> Lines left of the

@@ -27,6 +27,10 @@ export const queryKeys = {
     ["datasets", id, "models", version ?? "latest"] as const,
   forecasts: (id: string, query: Record<string, unknown>) =>
     ["datasets", id, "forecasts", query] as const,
+  skus: (id: string, query: Record<string, unknown>) =>
+    ["datasets", id, "skus", query] as const,
+  explain: (id: string, query: Record<string, unknown>) =>
+    ["datasets", id, "explain", query] as const,
   calibration: (id: string, version?: number) =>
     ["datasets", id, "calibration", version ?? "latest"] as const,
   m5: (kind: "summary" | "attribution" | "calibration" | "full-scale") =>

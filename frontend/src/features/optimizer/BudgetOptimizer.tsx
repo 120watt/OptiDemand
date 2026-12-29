@@ -26,6 +26,7 @@ import {
 import { Facts } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
+import { SavedScenarios } from "../../components/ui/SavedScenarios";
 import { saveFile } from "../../lib/csv";
 import {
   formatNum,
@@ -37,6 +38,17 @@ import {
 import type { OptimizeResponse } from "../../types/phase5b";
 
 const STALE_MSG = "Inputs changed. Recalculate to update these results.";
+
+const OPT_METHOD_NAMES: Record<string, string> = {
+  unconstrained_reference: "Unconstrained Reference",
+  unconstrained: "Unconstrained Reference",
+  proportional: "Proportional Allocation",
+  highest_demand_first: "Highest Demand First",
+  greedy_marginal_benefit: "Greedy Marginal Benefit",
+  milp_highs: "MILP Optimizer (HiGHS)",
+};
+const optMethodLabel = (k: string) =>
+  Object.hasOwn(OPT_METHOD_NAMES, k) ? OPT_METHOD_NAMES[k] : friendlyModelName(k);
 
 const PRESETS = [
   {
@@ -300,7 +312,7 @@ export function BudgetOptimizer() {
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true },
       xAxis: {
         type: "category",
-        data: constrainedEntries.map(([k]) => friendlyModelName(k)),
+        data: constrainedEntries.map(([k]) => optMethodLabel(k)),
         axisLabel: {
           interval: 0,
           rotate: isMobile ? 25 : 15,
@@ -330,7 +342,7 @@ export function BudgetOptimizer() {
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true },
       xAxis: {
         type: "category",
-        data: constrainedEntries.map(([k]) => friendlyModelName(k)),
+        data: constrainedEntries.map(([k]) => optMethodLabel(k)),
         axisLabel: {
           interval: 0,
           rotate: isMobile ? 25 : 15,
@@ -643,6 +655,63 @@ export function BudgetOptimizer() {
           </div>
         </details>
 
+        <SavedScenarios
+          type="optimizer"
+          datasetId={dataset}
+          datasetVersion={verNum ?? null}
+          currentAssumptions={{
+            modelName,
+            budget,
+            minFillPct,
+            totalCap,
+            maxSkus,
+            initDos,
+            moq,
+            casePack,
+            leadTime,
+            reviewPeriod,
+            grossMargin,
+            holdingRate,
+            orderCost,
+            defaultRetailPrice,
+            lostMarginMultiplier,
+          }}
+          onLoad={(a) => {
+            if (typeof a.modelName === "string") setModelName(a.modelName);
+            if (typeof a.budget === "number") setBudget(a.budget);
+            if (typeof a.minFillPct === "string") setMinFillPct(a.minFillPct);
+            if (typeof a.totalCap === "string") setTotalCap(a.totalCap);
+            if (typeof a.maxSkus === "number") setMaxSkus(a.maxSkus);
+            if (typeof a.initDos === "number") setInitDos(a.initDos);
+            if (typeof a.moq === "number") setMoq(a.moq);
+            if (typeof a.casePack === "number") setCasePack(a.casePack);
+            if (typeof a.leadTime === "number") setLeadTime(a.leadTime);
+            if (typeof a.reviewPeriod === "number") setReviewPeriod(a.reviewPeriod);
+            if (typeof a.grossMargin === "number") setGrossMargin(a.grossMargin);
+            if (typeof a.holdingRate === "number") setHoldingRate(a.holdingRate);
+            if (typeof a.orderCost === "number") setOrderCost(a.orderCost);
+            if (typeof a.defaultRetailPrice === "number") setDefaultRetailPrice(a.defaultRetailPrice);
+            if (typeof a.lostMarginMultiplier === "number") setLostMarginMultiplier(a.lostMarginMultiplier);
+          }}
+          onResetDefaults={() => {
+            setModelName("");
+            setBudget(250);
+            setMinFillPct("");
+            setTotalCap("");
+            setMaxSkus(25);
+            setInitDos(7);
+            setMoq(0);
+            setCasePack(1);
+            setLeadTime(7);
+            setReviewPeriod(7);
+            setGrossMargin(0.3);
+            setHoldingRate(0.25);
+            setOrderCost(2.0);
+            setDefaultRetailPrice(10.0);
+            setLostMarginMultiplier(1.0);
+          }}
+        />
+
         <div className="row wrap">
           <label className="check-pill" htmlFor="opt-strict-model">
             <input
@@ -874,6 +943,59 @@ export function BudgetOptimizer() {
             </Card>
           )}
 
+          {res.solution_available && (() => {
+            const totalSpend = res.recommendations.reduce(
+              (acc, r) => acc + Number(r.estimated_spend ?? 0),
+              0,
+            );
+            const remaining = Math.max(0, used.budget - totalSpend);
+            const utilPct =
+              used.budget > 0 ? Math.min(100, (totalSpend / used.budget) * 100) : 0;
+            const deferredSkus = res.recommendations.filter(
+              (r) => Number(r.deferred_qty ?? 0) > 0,
+            ).length;
+            const milp = res.optimization.methods.milp_highs as
+              | Record<string, unknown>
+              | undefined;
+            return (
+              <div className="metrics">
+                <Card className="tabular-nums">
+                  <small>Allocated Spend</small>
+                  <div className="kpi">{formatUsd(totalSpend)}</div>
+                  <small>Budget {formatUsd(used.budget)} ({utilPct.toFixed(1)}% used)</small>
+                </Card>
+                <Card className="tabular-nums">
+                  <small>Remaining Budget</small>
+                  <div className="kpi">{formatUsd(remaining)}</div>
+                  <small>{plural(deferredSkus, "SKU")} deferred</small>
+                </Card>
+                <Card className="tabular-nums">
+                  <small>Expected Fill Rate</small>
+                  <div className="kpi">
+                    {milp?.expected_fill_rate != null
+                      ? formatPct(Number(milp.expected_fill_rate) * 100, 2)
+                      : "—"}
+                  </div>
+                  <small>MILP Optimizer (HiGHS)</small>
+                </Card>
+                <Card className="tabular-nums">
+                  <small>Optimality Gap / Time</small>
+                  <div className="kpi">
+                    {milp?.mip_gap != null
+                      ? `${(Number(milp.mip_gap) * 100).toFixed(3)}%`
+                      : "—"}
+                  </div>
+                  <small>
+                    Solve time:{" "}
+                    {milp?.solve_time_sec != null
+                      ? `${Number(milp.solve_time_sec).toFixed(2)}s`
+                      : "—"}
+                  </small>
+                </Card>
+              </div>
+            );
+          })()}
+
           {res.solution_available && (
             <Card className="stack">
               <div className="row spread wrap">
@@ -898,33 +1020,63 @@ export function BudgetOptimizer() {
                     id: "sku",
                     header: "Store · SKU",
                     accessorFn: (r) => `${r.store_id} · ${r.item_id}`,
-                    size: 195,
+                    size: 185,
                   },
-                  { accessorKey: "category", header: "Category", size: 120 },
+                  { accessorKey: "category", header: "Category", size: 96 },
                   {
                     accessorKey: "opening_inventory",
                     header: "Opening",
+                    size: 74,
                     cell: ({ row }) =>
                       formatNum(row.original.opening_inventory, 0),
                   },
                   {
                     accessorKey: "expected_demand_p",
-                    header: "Exp. Demand",
+                    header: "Exp. Dem.",
+                    size: 80,
                     cell: ({ row }) =>
                       formatNum(row.original.expected_demand_p, 1),
                   },
                   {
+                    accessorKey: "unit_cost",
+                    header: "Unit Cost",
+                    size: 78,
+                    cell: ({ row }) =>
+                      row.original.unit_cost != null
+                        ? formatUsd(row.original.unit_cost)
+                        : "—",
+                  },
+                  {
                     accessorKey: "order_qty",
                     header: "Order Qty",
+                    size: 80,
                     cell: ({ row }) => (
                       <strong>{formatNum(row.original.order_qty, 0)}</strong>
                     ),
                   },
                   {
+                    accessorKey: "deferred_qty",
+                    header: "Deferred",
+                    size: 74,
+                    cell: ({ row }) =>
+                      row.original.deferred_qty != null
+                        ? formatNum(row.original.deferred_qty, 1)
+                        : "—",
+                  },
+                  {
                     accessorKey: "estimated_spend",
                     header: "Est. Spend",
+                    size: 88,
                     cell: ({ row }) =>
                       formatUsd(row.original.estimated_spend),
+                  },
+                  {
+                    accessorKey: "allocation_reason",
+                    header: "Reason",
+                    size: 170,
+                    cell: ({ row }) => (
+                      <small>{row.original.allocation_reason ?? "—"}</small>
+                    ),
                   },
                 ]}
               />

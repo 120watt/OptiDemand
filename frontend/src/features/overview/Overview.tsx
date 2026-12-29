@@ -168,12 +168,34 @@ function Dashboard({ data: d }: { data: Eda }) {
   const jobs = "/jobs" + search;
   const exceptions: {
     label: string;
+    detail: string;
     to: string;
     tone: "info" | "warning" | "negative";
   }[] = [];
+  if (
+    d.previous_period_comparison?.total_quantity_delta_pct != null &&
+    Math.abs(d.previous_period_comparison.total_quantity_delta_pct) >= 15
+  ) {
+    const pc = d.previous_period_comparison;
+    const pct = pc.total_quantity_delta_pct!;
+    exceptions.push({
+      label: `Material demand ${pct > 0 ? "increase" : "decrease"} (${pct > 0 ? "+" : ""}${pct}%)`,
+      detail: `Measured vs prior ${pc.period_days}d (${pc.previous_start}..${pc.previous_end}), threshold ±15%. Inspect promotions, assortment, or seasonal shift.`,
+      tone: Math.abs(pct) >= 30 ? "warning" : "info",
+      to: "/forecasting" + search,
+    });
+  }
   if (d.missing_calendar_dates_in_span > 0)
     exceptions.push({
       label: plural(d.missing_calendar_dates_in_span, "missing calendar date"),
+      detail: "Observed gap inside series date spans (separate from recorded zero sales; on-hand stockout labels are unavailable). Review upstream feed completeness.",
+      tone: "warning",
+      to: quality,
+    });
+  if (d.price_summary && d.price_summary.available === false)
+    exceptions.push({
+      label: "No valid price column detected",
+      detail: "Inventory simulations will use the configurable fallback retail price proxy until prices are provided.",
       tone: "warning",
       to: quality,
     });
@@ -189,6 +211,7 @@ function Dashboard({ data: d }: { data: Eda }) {
     if (count > 0)
       exceptions.push({
         label: plural(count, sing, plur) + " across this version",
+        detail: "Non-positive or blank prices fall back to median valid price or default_retail_price during cost calculations.",
         tone: "warning",
         to: quality,
       });
@@ -197,13 +220,27 @@ function Dashboard({ data: d }: { data: Eda }) {
   if (share > 0)
     exceptions.push({
       label: share + "% intermittent series",
+      detail: "Threshold: ≥30% recorded zero-sales days (on-hand stockout labels are unavailable). Consider Seasonal TSB or Croston SBA baselines.",
       tone: "info",
       to: quality,
+    });
+  const shortHistCount = d.top_series.filter(
+    (t) =>
+      typeof (t as { obs_days?: number }).obs_days === "number" &&
+      (t as { obs_days?: number }).obs_days! < 28,
+  ).length;
+  if (shortHistCount > 0)
+    exceptions.push({
+      label: `${plural(shortHistCount, "top series")} under 28 observed days`,
+      detail: "LightGBM Tweedie requires ≥28 pre-validation days; short-history items fall back to simpler baselines.",
+      tone: "info",
+      to: "/forecasting" + search,
     });
   for (const j of history.data?.items ?? [])
     if (["paused", "failed", "waiting_resources"].includes(j.status))
       exceptions.push({
         label: j.job_type.replaceAll("_", " ") + " · " + j.status,
+        detail: "Open Jobs & Experiments to inspect stage logs, resource telemetry, or retry.",
         tone: j.status === "failed" ? "negative" : "warning",
         to: jobs,
       });
@@ -214,10 +251,9 @@ function Dashboard({ data: d }: { data: Eda }) {
   )
     exceptions.push({
       label: "Forecast stops at trained horizon",
+      detail: "Requested horizon exceeded saved trained_horizon_days; tail days were omitted rather than extrapolated.",
       tone: "info",
-      to:
-        "/datasets?" +
-        new URLSearchParams({ ...Object.fromEntries(details), tab: "sales" }),
+      to: "/forecasting" + search,
     });
   else if (
     Object.values(series.data?.future_predictions ?? {}).some(
@@ -226,10 +262,9 @@ function Dashboard({ data: d }: { data: Eda }) {
   )
     exceptions.push({
       label: "Forecast includes extrapolated days",
+      detail: "Tail days repeat recent predictions without calibrated uncertainty intervals.",
       tone: "info",
-      to:
-        "/datasets?" +
-        new URLSearchParams({ ...Object.fromEntries(details), tab: "sales" }),
+      to: "/forecasting" + search,
     });
   return (
     <>
@@ -254,15 +289,18 @@ function Dashboard({ data: d }: { data: Eda }) {
         <Card className="stack">
           <h2>Items Requiring Attention</h2>
           {exceptions.map((item, i) => (
-            <div key={i} className="row">
-              <Badge tone={item.tone}>
-                {item.tone === "negative"
-                  ? "Error"
-                  : item.tone === "warning"
-                    ? "Review"
-                    : "Info"}
-              </Badge>
-              <Link to={item.to}>{item.label}</Link>
+            <div key={i} className="stack" style={{ gap: 2 }}>
+              <div className="row">
+                <Badge tone={item.tone}>
+                  {item.tone === "negative"
+                    ? "Error"
+                    : item.tone === "warning"
+                      ? "Review"
+                      : "Info"}
+                </Badge>
+                <Link to={item.to}>{item.label}</Link>
+              </div>
+              <small style={{ color: "var(--text-muted)" }}>{item.detail}</small>
             </div>
           ))}
           {!exceptions.length && (
@@ -285,7 +323,13 @@ function Dashboard({ data: d }: { data: Eda }) {
                 Latest history and saved predictions for the leading matching
                 SKU.
               </p>
-              <ForecastComparisonChart data={s} />
+              <ForecastComparisonChart
+                data={s}
+                crossLinks={{
+                  inventoryHref: `/inventory?dataset=${encodeURIComponent(dataset)}&version=${d.dataset_version}&store=${encodeURIComponent(s.sku_meta.store_id)}&item=${encodeURIComponent(s.sku_meta.item_id)}`,
+                  riskHref: `/risk?dataset=${encodeURIComponent(dataset)}&version=${d.dataset_version}&store=${encodeURIComponent(s.sku_meta.store_id)}&item=${encodeURIComponent(s.sku_meta.item_id)}`,
+                }}
+              />
             </div>
           ) : (
             <Card className="stack">

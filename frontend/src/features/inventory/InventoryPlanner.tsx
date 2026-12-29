@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import { Download, Play, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
@@ -18,9 +18,11 @@ import {
   Select,
   Tabs,
 } from "../../components/ui";
-import { Facts, Load } from "../../components/feedback/Records";
+import { Facts } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
+import { SkuPicker, type SkuChoice } from "../../components/ui/SkuPicker";
+import { SavedScenarios } from "../../components/ui/SavedScenarios";
 import { saveFile } from "../../lib/csv";
 import {
   formatNum,
@@ -89,13 +91,18 @@ function formatSnapCap(cap: number | null): string {
 
 export function InventoryPlanner() {
   const { dataset, version, density } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMedia("(max-width: 639px)");
   const verNum = version ? Number(version) : undefined;
   const scopeKey = `${dataset}@${version || "latest"}`;
   const [activeTab, setActiveTab] = useState("SKU Planner");
 
+  const urlStore = searchParams.get("store");
+  const urlItem = searchParams.get("item");
+  const urlModel = searchParams.get("model");
+
   // Shared inventory params (units match backend schema explicitly)
-  const [modelName, setModelName] = useState("");
+  const [modelName, setModelName] = useState(urlModel ?? "");
   const [strictModel, setStrictModel] = useState(false);
   const [strictHorizon, setStrictHorizon] = useState(false);
   const [mode, setMode] = useState<"lost_sales" | "backorder">("lost_sales");
@@ -113,7 +120,9 @@ export function InventoryPlanner() {
   const [maxCap, setMaxCap] = useState("");
 
   // SKU planner state
-  const [skuKey, setSkuKey] = useState("");
+  const [skuChoice, setSkuChoice] = useState<SkuChoice | null>(
+    urlStore && urlItem ? { store_id: urlStore, item_id: urlItem } : null,
+  );
   const [onHand, setOnHand] = useState(10);
   const [onOrder, setOnOrder] = useState(0);
 
@@ -122,8 +131,21 @@ export function InventoryPlanner() {
   const [initDos, setInitDos] = useState(14);
 
   useEffect(() => {
-    setSkuKey("");
+    setSkuChoice(null);
   }, [scopeKey]);
+
+  const setSkuAndUrl = (choice: SkuChoice | null) => {
+    setSkuChoice(choice);
+    const next = new URLSearchParams(searchParams);
+    if (choice) {
+      next.set("store", choice.store_id);
+      next.set("item", choice.item_id);
+    } else {
+      next.delete("store");
+      next.delete("item");
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const protectionDays = reviewPeriod + Math.max(leadTime - 1, 0);
   const pInvalid = protectionDays > 28;
@@ -142,21 +164,6 @@ export function InventoryPlanner() {
         .join("|"),
     [modelsQuery.data],
   );
-
-  const seriesQuery = useQuery({
-    queryKey: queryKeys.series(dataset, {
-      version: verNum,
-      history_days: 30,
-      include_val_pred: false,
-    }),
-    queryFn: ({ signal }) =>
-      api.series(
-        dataset,
-        { version: verNum, history_days: 30, include_val_pred: false },
-        signal,
-      ),
-    enabled: !!dataset,
-  });
 
   const sharedParams: SharedParams = useMemo(
     () => ({
@@ -192,8 +199,11 @@ export function InventoryPlanner() {
   );
 
   const chosenSku = useMemo(
-    () => (skuKey ? (JSON.parse(skuKey) as [string, string]) : null),
-    [skuKey],
+    () =>
+      skuChoice
+        ? ([skuChoice.store_id, skuChoice.item_id] as [string, string])
+        : null,
+    [skuChoice],
   );
 
   const recParams: RecSnapParams = useMemo(
@@ -507,28 +517,13 @@ export function InventoryPlanner() {
               </Button>
             </div>
             <div className="form-grid">
-              <Load query={seriesQuery}>
-                {(s) => (
-                  <label htmlFor="inv-sku">
-                    Store–SKU series
-                    <Select
-                      id="inv-sku"
-                      value={skuKey}
-                      onChange={(e) => setSkuKey(e.target.value)}
-                    >
-                      <option value="">Leading SKU by volume</option>
-                      {s.catalog_sample.map((c) => {
-                        const val = JSON.stringify([c.store_id, c.item_id]);
-                        return (
-                          <option key={val} value={val}>
-                            {c.store_id} · {c.item_id} ({c.category})
-                          </option>
-                        );
-                      })}
-                    </Select>
-                  </label>
-                )}
-              </Load>
+              <SkuPicker
+                datasetId={dataset}
+                version={verNum}
+                value={skuChoice}
+                onChange={setSkuAndUrl}
+                idPrefix="inv-sku"
+              />
               <label htmlFor="inv-on-hand">
                 Opening on-hand
                 <span className="param-unit">Physical units</span>
@@ -671,6 +666,67 @@ export function InventoryPlanner() {
                 </Card>
               </div>
               <Card className="stack">
+                {(() => {
+                  const steps = rec.plan.calculation_steps as
+                    | Record<string, unknown>
+                    | undefined;
+                  if (!steps) return null;
+                  const binds = Array.isArray(steps.binding_constraints)
+                    ? (steps.binding_constraints as string[])
+                    : [];
+                  return (
+                    <div className="stack">
+                      <div className="row spread wrap">
+                        <h2>Why this order?</h2>
+                        <div className="row wrap" style={{ gap: 6 }}>
+                          {binds.map((b) => (
+                            <Badge key={b} tone={b === "max_storage_capacity" ? "warning" : "info"}>
+                              {b.replaceAll("_", " ")}
+                            </Badge>
+                          ))}
+                          <Link
+                            className="link"
+                            to={`/risk?dataset=${encodeURIComponent(dataset)}${verNum ? `&version=${verNum}` : ""}&store=${encodeURIComponent(rec.store_id)}&item=${encodeURIComponent(rec.item_id)}`}
+                          >
+                            Stress-test →
+                          </Link>
+                        </div>
+                      </div>
+                      <div className="order-steps-grid tabular-nums">
+                        <div className="order-step">
+                          <small>1. Expected Demand (P={rec.protection_days}d)</small>
+                          <strong>{formatNum(Number(steps.expected_protection_demand ?? 0), 2)}</strong>
+                        </div>
+                        <div className="order-step">
+                          <small>2. + Safety Stock</small>
+                          <strong>{formatNum(Number(steps.safety_stock ?? 0), 2)}</strong>
+                        </div>
+                        <div className="order-step">
+                          <small>3. − Inventory Position</small>
+                          <strong>{formatNum(Number(steps.inventory_position ?? 0), 2)}</strong>
+                        </div>
+                        <div className="order-step">
+                          <small>4. Preliminary Order</small>
+                          <strong>{formatNum(Number(steps.preliminary_order_qty ?? 0), 2)}</strong>
+                        </div>
+                        <div className="order-step">
+                          <small>5. After MOQ → Pack</small>
+                          <strong>
+                            {formatNum(Number(steps.after_moq_qty ?? 0), 0)} →{" "}
+                            {formatNum(Number(steps.after_case_pack_qty ?? 0), 0)}
+                          </strong>
+                        </div>
+                        <div className="order-step order-step-final">
+                          <small>6. Final Recommended Order</small>
+                          <strong>
+                            {formatNum(Number(steps.recommended_order_qty ?? 0), 0)} units (
+                            {formatUsd(Number(steps.estimated_procurement_spend ?? 0))})
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
                 <EChartBox
                   title="Inventory Position Composition"
                   option={compOption}
@@ -892,6 +948,11 @@ export function InventoryPlanner() {
                     cycle_service_level: Number(v.cycle_service_level ?? 0),
                     order_count: Number(v.order_count ?? 0),
                     avg_on_hand: Number(v.avg_on_hand_inventory ?? 0),
+                    cost_per_unit:
+                      Number(v.fulfilled_immediate ?? 0) > 0
+                        ? Number(v.total_relevant_cost ?? 0) /
+                          Number(v.fulfilled_immediate)
+                        : null,
                   }))}
                   columns={[
                     { accessorKey: "policy", header: "Policy", size: 195 },
@@ -938,6 +999,14 @@ export function InventoryPlanner() {
                       accessorKey: "avg_on_hand",
                       header: "Avg On-Hand",
                       cell: ({ row }) => formatNum(row.original.avg_on_hand, 1),
+                    },
+                    {
+                      accessorKey: "cost_per_unit",
+                      header: "Cost/Fulfilled",
+                      cell: ({ row }) =>
+                        row.original.cost_per_unit != null
+                          ? formatUsd(row.original.cost_per_unit)
+                          : "—",
                     },
                   ]}
                 />
@@ -1185,6 +1254,71 @@ export function InventoryPlanner() {
             </label>
           </div>
         </details>
+        <SavedScenarios
+          type="inventory"
+          datasetId={dataset}
+          datasetVersion={verNum ?? null}
+          currentAssumptions={{
+            modelName,
+            mode,
+            leadTime,
+            reviewPeriod,
+            targetSL,
+            targetFR,
+            grossMargin,
+            holdingRate,
+            orderCost,
+            defaultRetailPrice,
+            lostMarginMultiplier,
+            moq,
+            casePack,
+            maxCap,
+            onHand,
+            onOrder,
+            evalDays,
+            initDos,
+          }}
+          onLoad={(a) => {
+            if (typeof a.modelName === "string") setModelName(a.modelName);
+            if (a.mode === "lost_sales" || a.mode === "backorder") setMode(a.mode);
+            if (typeof a.leadTime === "number") setLeadTime(a.leadTime);
+            if (typeof a.reviewPeriod === "number") setReviewPeriod(a.reviewPeriod);
+            if (typeof a.targetSL === "number") setTargetSL(a.targetSL);
+            if (typeof a.targetFR === "number") setTargetFR(a.targetFR);
+            if (typeof a.grossMargin === "number") setGrossMargin(a.grossMargin);
+            if (typeof a.holdingRate === "number") setHoldingRate(a.holdingRate);
+            if (typeof a.orderCost === "number") setOrderCost(a.orderCost);
+            if (typeof a.defaultRetailPrice === "number") setDefaultRetailPrice(a.defaultRetailPrice);
+            if (typeof a.lostMarginMultiplier === "number") setLostMarginMultiplier(a.lostMarginMultiplier);
+            if (typeof a.moq === "number") setMoq(a.moq);
+            if (typeof a.casePack === "number") setCasePack(a.casePack);
+            if (typeof a.maxCap === "string") setMaxCap(a.maxCap);
+            if (typeof a.onHand === "number") setOnHand(a.onHand);
+            if (typeof a.onOrder === "number") setOnOrder(a.onOrder);
+            if (typeof a.evalDays === "number") setEvalDays(a.evalDays);
+            if (typeof a.initDos === "number") setInitDos(a.initDos);
+          }}
+          onResetDefaults={() => {
+            setModelName("");
+            setMode("lost_sales");
+            setLeadTime(7);
+            setReviewPeriod(7);
+            setTargetSL(0.9);
+            setTargetFR(0.95);
+            setGrossMargin(0.3);
+            setHoldingRate(0.25);
+            setOrderCost(2.0);
+            setDefaultRetailPrice(10.0);
+            setLostMarginMultiplier(1.0);
+            setMoq(0);
+            setCasePack(1);
+            setMaxCap("");
+            setOnHand(10);
+            setOnOrder(0);
+            setEvalDays(14);
+            setInitDos(14);
+          }}
+        />
         <div className="row wrap">
           <label className="check-pill" htmlFor="inv-strict-model">
             <input
