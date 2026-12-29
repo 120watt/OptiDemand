@@ -7,14 +7,17 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from optidemand.api.db.base import as_utc
 from optidemand.api.db.models import Dataset, DatasetVersion
 from optidemand.api.errors import APIError
 from optidemand.api.repositories.datasets import DatasetRepository
-from optidemand.api.repositories.experiments import ExperimentRepository
+from optidemand.api.repositories.experiments import (
+    ExperimentRepository,
+    resolve_published_models_dir,
+)
 from optidemand.api.repositories.jobs import JobRepository
 from optidemand.api.schemas.datasets import (
     ColumnMapping,
@@ -25,8 +28,18 @@ from optidemand.api.schemas.datasets import (
     FeatureBuildResponse,
 )
 from optidemand.api.security import resolve_owner, validate_safe_id
-from optidemand.api.services.analytics import build_custom_features, compute_dataset_eda
-from optidemand.api.services.ingestion import ingest_and_validate_file, stream_upload_to_disk
+from optidemand.api.services.analytics import (
+    build_custom_features,
+    compute_dataset_eda,
+    compute_quality_examples,
+    compute_sku_series,
+    export_filtered_dataset_csv,
+)
+from optidemand.api.services.ingestion import (
+    ingest_and_validate_file,
+    preview_upload_file,
+    stream_upload_to_disk,
+)
 
 router = APIRouter(prefix="/datasets", tags=["Datasets"])
 
@@ -85,6 +98,48 @@ def get_dataset_schema(request: Request) -> JSONResponse:
     if not p.exists():
         raise APIError(404, "schema_missing", "Canonical schema JSON not found.")
     return JSONResponse(content=json.loads(p.read_text(encoding="utf-8")))
+
+
+@router.post("/preview")
+async def preview_dataset_upload(
+    request: Request,
+    file: UploadFile = File(...),
+    column_mapping_json: str | None = Form(default=None),
+    _owner_id: str = Depends(resolve_owner),
+) -> dict[str, Any]:
+    """Non-committing pre-import preview returning sample rows, inferred types, mapping & invalid-row examples."""
+    settings = request.app.state.settings
+    storage = request.app.state.storage
+    if column_mapping_json:
+        try:
+            raw_map = json.loads(column_mapping_json)
+            if not isinstance(raw_map, dict):
+                raise ValueError("column_mapping_json must be a JSON object.")
+            mapping = ColumnMapping.model_validate(raw_map)
+            explicit_fields = set(mapping.model_fields_set)
+        except Exception as exc:
+            raise APIError(422, "invalid_column_mapping", f"Invalid column_mapping_json: {exc}") from exc
+    else:
+        mapping = ColumnMapping()
+        explicit_fields = set()
+
+    tmp_dir = storage.base_dir / "_previews"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    raw_tmp = tmp_dir / f"preview_{uuid.uuid4().hex[:12]}"
+    fmt, clean_name, _ = await stream_upload_to_disk(file, raw_tmp, settings.max_upload_bytes)
+    try:
+        return preview_upload_file(
+            raw_tmp,
+            fmt=fmt,
+            original_filename=clean_name,
+            mapping=mapping,
+            explicit_mapping_fields=explicit_fields,
+            max_rows=settings.max_csv_rows,
+            max_columns=settings.max_columns,
+        )
+    finally:
+        if raw_tmp.exists():
+            raw_tmp.unlink(missing_ok=True)
 
 
 @router.post("/upload", response_model=DatasetResponse, status_code=201)
@@ -251,6 +306,11 @@ def get_dataset_eda(
     dataset_id: str,
     request: Request,
     version: int | None = Query(None, ge=1),
+    start_date: str | None = Query(None),
+    end_date: str | None = Query(None),
+    stores: str | None = Query(None, description="Comma-separated store_id filter."),
+    categories: str | None = Query(None, description="Comma-separated category filter."),
+    q: str | None = Query(None, description="Substring match on store_id or item_id."),
     owner_id: str = Depends(resolve_owner),
     db: Session = Depends(_get_db),
 ) -> dict[str, Any]:
@@ -261,10 +321,131 @@ def get_dataset_eda(
     storage = request.app.state.storage
     if not storage.verify_sha256(ver.parquet_relpath, ver.parquet_sha256):
         raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
-    eda = compute_dataset_eda(storage.resolve_safe(ver.parquet_relpath))
+    eda = compute_dataset_eda(
+        storage.resolve_safe(ver.parquet_relpath),
+        start_date=start_date,
+        end_date=end_date,
+        stores=stores,
+        categories=categories,
+        q=q,
+    )
     eda["dataset_id"] = ds_id
     eda["dataset_version"] = ver.version
     return eda
+
+
+@router.get("/{dataset_id}/series")
+def get_dataset_sku_series(
+    dataset_id: str,
+    request: Request,
+    version: int | None = Query(None, ge=1),
+    store_id: str | None = Query(None),
+    item_id: str | None = Query(None),
+    history_days: int = Query(90, ge=7, le=365),
+    include_val_pred: bool = Query(True),
+    horizon_days: int = Query(14, ge=1, le=28),
+    model_name: str | None = Query(None),
+    owner_id: str = Depends(resolve_owner),
+    db: Session = Depends(_get_db),
+) -> dict[str, Any]:
+    """Return date-aligned SKU history (gaps as null!) with optional matching validation & future forecasts."""
+    ds_id = validate_safe_id(dataset_id, "dataset_id")
+    ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
+    if ver is None:
+        raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
+    storage = request.app.state.storage
+    if not storage.verify_sha256(ver.parquet_relpath, ver.parquet_sha256):
+        raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
+    vdir = storage.dataset_version_dir(owner_id, ds_id, ver.version)
+    models_dir = resolve_published_models_dir(
+        storage, ExperimentRepository(db), owner_id, ds_id, ver.version, model_name, vdir / "models"
+    )
+    out = compute_sku_series(
+        storage.resolve_safe(ver.parquet_relpath),
+        models_dir,
+        store_id=store_id,
+        item_id=item_id,
+        history_days=history_days,
+        include_val_pred=include_val_pred,
+        horizon_days=horizon_days,
+    )
+    out["dataset_id"] = ds_id
+    out["dataset_version"] = ver.version
+    return out
+
+
+@router.get("/{dataset_id}/quality-examples")
+def get_dataset_quality_examples(
+    dataset_id: str,
+    request: Request,
+    version: int | None = Query(None, ge=1),
+    compare_version: int | None = Query(None, ge=1),
+    owner_id: str = Depends(resolve_owner),
+    db: Session = Depends(_get_db),
+) -> dict[str, Any]:
+    """Return sample missing-date gaps, zero-sales rows, missing-price rows, and optional version diff."""
+    ds_id = validate_safe_id(dataset_id, "dataset_id")
+    repo = DatasetRepository(db)
+    ver = repo.get_version(owner_id, ds_id, version)
+    if ver is None:
+        raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
+    storage = request.app.state.storage
+    if not storage.verify_sha256(ver.parquet_relpath, ver.parquet_sha256):
+        raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
+    cmp_meta = None
+    if compare_version is not None:
+        cver = repo.get_version(owner_id, ds_id, compare_version)
+        if cver is None:
+            raise APIError(404, "dataset_version_not_found", f"Compare version {compare_version} not found.")
+        cmp_meta = _ver_to_resp(cver).model_dump(mode="json")
+    out = compute_quality_examples(
+        storage.resolve_safe(ver.parquet_relpath),
+        _ver_to_resp(ver).model_dump(mode="json"),
+        cmp_meta,
+    )
+    out["dataset_id"] = ds_id
+    out["dataset_version"] = ver.version
+    return out
+
+
+@router.get("/{dataset_id}/export-filtered")
+def export_filtered_dataset(
+    dataset_id: str,
+    request: Request,
+    version: int | None = Query(None, ge=1),
+    start_date: str | None = Query(None),
+    end_date: str | None = Query(None),
+    stores: str | None = Query(None),
+    categories: str | None = Query(None),
+    q: str | None = Query(None),
+    owner_id: str = Depends(resolve_owner),
+    db: Session = Depends(_get_db),
+) -> Response:
+    """Download filtered canonical dataset slice as formula-neutralized CSV (max 50,000 rows)."""
+    ds_id = validate_safe_id(dataset_id, "dataset_id")
+    ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
+    if ver is None:
+        raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
+    storage = request.app.state.storage
+    if not storage.verify_sha256(ver.parquet_relpath, ver.parquet_sha256):
+        raise APIError(409, "artifact_integrity_error", "Canonical Parquet SHA-256 mismatch.")
+    csv_text, row_count = export_filtered_dataset_csv(
+        storage.resolve_safe(ver.parquet_relpath),
+        start_date=start_date,
+        end_date=end_date,
+        stores=stores,
+        categories=categories,
+        q=q,
+    )
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{ds_id}_v{ver.version}_filtered.csv"',
+            "X-Export-Row-Count": str(row_count),
+            "X-Export-Truncated": "false",
+        },
+    )
 
 
 @router.post("/{dataset_id}/features")

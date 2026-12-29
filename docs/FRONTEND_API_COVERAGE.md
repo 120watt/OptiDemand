@@ -1,0 +1,27 @@
+# Frontend-to-API Coverage Matrix (`/api/v1`)
+
+Maps every Phase 8 / Checkpoint 5A (and planned Checkpoint 5B) frontend capability to its FastAPI endpoint, schema, gap status, owning agent, and verification method. Zero forecasting, inventory cost, or optimization math runs in TypeScript.
+
+| Feature / Workspace | Endpoint | Request / Params | Key Response Fields | Support Status | Implementing Agent | Verification |
+|---|---|---|---|---|---|---|
+| Capabilities & limits bootstrap | `GET /api/v1/capabilities` | — | `upload_limits`, `panel_limits`, `history_requirements`, `defaults`, `auth_mode`, `workers`, `feature_usage_disclosure` | Existing (`eeb09b6`) | — | Pytest + E2E |
+| Health & readiness indicator | `GET /api/v1/health`, `/ready` | — | `status`, `database_ok`, `storage_ok`, `dispatcher_running`, `available_ram_gb`, `disk_free_gb` | Existing | — | Pytest + E2E |
+| Sample CSV & schema download | `GET /api/v1/datasets/sample`, `/schema` | — | CSV bytes / schema JSON w/ `default_column_mapping`, `auto_detect_aliases` | Existing | — | Pytest + E2E |
+| **Pre-import preview & validation** | **`POST /api/v1/datasets/preview`** | Multipart `file` + optional `column_mapping_json` | `preview_rows` (first 10), `source_columns`, `inferred_types`, `mapping_details`, `validation_summary`, `sample_invalid_rows`, `estimated_rows` | **NEW (Phase 8A)** | Gemini | `tests/test_phase8a_api.py` + Import Wizard E2E |
+| Committed upload / new version | `POST /api/v1/datasets/upload` | Multipart `file`, `name`, `description`, `column_mapping_json`, `dataset_id` | `DatasetResponse`, `latest_version.validation_report`, `parquet_sha256` | Existing (`eeb09b6`) | — | Pytest + E2E |
+| Dataset library & versions | `GET /api/v1/datasets`, `/{id}`, `/{id}/versions`, `DELETE /{id}` | `limit`, `offset` | Paginated `items`, immutable `versions[]` | Existing | — | Pytest + E2E |
+| **Filter-aware EDA & Checkpoint 1 patterns** | **`GET /api/v1/datasets/{id}/eda`** | `version`, `start_date`, `end_date`, `stores`, `categories`, `q` | Existing fields **plus** `monthly_seasonality`, `active_assortment_series`, `zero_streak_distribution`, `category_breakdown`, `store_breakdown`, `price_quantity_bins`, `holiday_summary`, `intermittency_matrix`, `previous_period_comparison`, `data_coverage_pct`, `available_filters` | **ENHANCED (Phase 8A)** | Gemini | `tests/test_phase8a_api.py` + Overview/EDA E2E |
+| **SKU-level history & aligned actual vs forecast** | **`GET /api/v1/datasets/{id}/series`** | `version`, `store_id`, `item_id`, `history_days`, `model_name`, `include_val_pred`, `horizon_days` | `dates[]`, `actual[]` (`null` on missing dates!), `val_predictions` per matching model, `future_predictions` + provenance, `available_models`, `sku_meta` | **NEW (Phase 8A)** | Gemini | `tests/test_phase8a_api.py` + Chart tests |
+| **Data quality examples & version diff** | **`GET /api/v1/datasets/{id}/quality-examples`** | `version`, `compare_version` | `sample_missing_date_gaps`, `sample_zero_sales_rows`, `sample_price_issues`, `version_diff` (rows/dates/series/mapping/price delta) | **NEW (Phase 8A)** | Gemini | `tests/test_phase8a_api.py` + Data Quality E2E |
+| **Filtered dataset CSV export** | **`GET /api/v1/datasets/{id}/export-filtered`** | `version`, `start_date`, `end_date`, `stores`, `categories`, `q`, `fmt=csv` | Formula-neutralized CSV respecting active filters (row-capped for safety) | **NEW (Phase 8A)** | Gemini | `tests/test_phase8a_api.py` |
+| Causal feature table build | `POST /api/v1/datasets/{id}/features` | `FeatureBuildRequest` | `feature_table_rows`, `eligible_lag28/56_rows`, `artifact_sha256` | Existing | — | Pytest |
+| Global background jobs & SSE | `POST /api/v1/jobs`, `GET /jobs`, `/{id}`, `/events`, `/logs`, `/result`, `POST /cancel|pause|resume|retry` | Discriminated `JobSubmitRequest` (`6` branches) | `progress_pct`, `stage`, `eta_sec`, `elapsed_sec`, `telemetry`, `result_id` | Existing (`eeb09b6`) | — | Pytest + Reload SSE E2E |
+| Model training & backtest (5B UI) | `POST /datasets/{id}/train`, `/backtest`, `GET /models`, `/forecasts`, `/calibration` | `TrainRequest`, `BacktestRequest`, query params | `model_results`, `ranking_note`, horizon metadata, `p10`/`p90` (`null` on extrapolated tail) | Existing (`eeb09b6`) | — | Checkpoint 5B |
+| Inventory recommend / simulate / MC / optimize / exports (5B UI) | `POST /inventory/recommend|simulate|monte-carlo|optimize`, `GET /exports/{result_id}` | Typed schemas (`extra="forbid"`) | `solution_available`, `fallback_reason`, `prediction_boundary_padded`, `409` infeasible CSV guard | Existing (`eeb09b6`) | — | Checkpoint 5B |
+| Read-only M5 Research Benchmarks (5B UI) | `GET /benchmarks/m5/summary|attribution|calibration|full-scale` | — | Preserved immutable JSON | Existing | — | Checkpoint 5B |
+
+## Server-Side Aggregation Guarantees
+- No raw multi-million-row datasets are transmitted to the browser.
+- `GET /datasets/{id}/series` returns a single `(store_id, item_id)` series (or compact catalog summary when omitted, capped at `limit <= 200`).
+- `GET /datasets/{id}/eda` computes aggregates on the server strictly over the requested filter slice and returns `previous_period_comparison = null` whenever a valid equal-length preceding window does not exist (never fabricated growth percentages).
+- `GET /datasets/{id}/export-filtered` streams capped CSV (`<= 50,000` rows) with spreadsheet formula-injection neutralization.

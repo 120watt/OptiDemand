@@ -487,3 +487,224 @@ def ingest_and_validate_file(
         column_mapping=eff_map,
         validation_report=validation_report,
     )
+
+
+def preview_upload_file(
+    raw_path: Path,
+    *,
+    fmt: str,
+    original_filename: str,
+    mapping: ColumnMapping | None = None,
+    explicit_mapping_fields: set[str] | None = None,
+    max_rows: int = 500_000,
+    max_columns: int = 64,
+    preview_limit: int = 10,
+) -> dict[str, Any]:
+    """Non-committing pre-import preview returning sample rows, inferred types, mapping & invalid-row examples.
+
+    Never writes to the database or creates a dataset version.
+    """
+    _verify_file_signature(raw_path, fmt)
+    file_size_bytes = int(raw_path.stat().st_size)
+
+    if fmt == "parquet":
+        try:
+            with open(raw_path, "rb") as fh:
+                pf = pq.ParquetFile(fh)
+                n_cols = len(pf.schema_arrow.names)
+                n_rows_meta = int(pf.metadata.num_rows)
+                uncompressed_bytes = sum(pf.metadata.row_group(i).total_byte_size for i in range(pf.metadata.num_row_groups))
+        except Exception as exc:
+            raise APIError(400, "invalid_parquet", "Failed to read Parquet file metadata.") from exc
+        if n_cols > max_columns:
+            raise APIError(400, "too_many_columns", f"Dataset has {n_cols} columns (max {max_columns}).")
+        if n_rows_meta > max_rows:
+            raise APIError(413, "too_many_rows", f"Dataset has {n_rows_meta} rows (max {max_rows}).")
+        if uncompressed_bytes > 250 * 1024 * 1024:
+            raise APIError(413, "decompressed_too_large", "Uncompressed Parquet size exceeds 250 MB safety bound.")
+        try:
+            with open(raw_path, "rb") as fh:
+                df_raw = pl.read_parquet(fh)
+        except Exception as exc:
+            raise APIError(400, "invalid_parquet", "Failed to decode Parquet file contents.") from exc
+        estimated_rows = n_rows_meta
+    else:
+        try:
+            df_raw = pl.read_csv(raw_path, n_rows=max_rows + 1, infer_schema_length=2000, ignore_errors=False)
+        except Exception as exc:
+            raise APIError(400, "invalid_csv", "Failed to parse CSV file; verify UTF-8 encoding and delimiter.") from exc
+        if df_raw.width > max_columns:
+            raise APIError(400, "too_many_columns", f"Dataset has {df_raw.width} columns (max {max_columns}).")
+        if df_raw.height > max_rows:
+            raise APIError(413, "too_many_rows", f"Dataset exceeds max row limit ({max_rows}).")
+        estimated_rows = int(df_raw.height)
+
+    if df_raw.height == 0:
+        raise APIError(400, "empty_dataset", "Uploaded dataset contains zero rows.")
+
+    source_columns = list(df_raw.columns)
+    cols_available = set(source_columns)
+    inferred_types = {c: str(df_raw.schema[c]) for c in source_columns}
+
+    pdf = df_raw.to_pandas()
+
+    def _json_safe(v: Any) -> Any:
+        if v is None:
+            return None
+        if isinstance(v, (pd.Timestamp,)):
+            return v.isoformat()
+        if isinstance(v, (bool, np.bool_)):
+            return bool(v)
+        if isinstance(v, (int, np.integer)):
+            return int(v)
+        if isinstance(v, (float, np.floating)):
+            fv = float(v)
+            return fv if np.isfinite(fv) else None
+        try:
+            if pd.isna(v):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return str(v) if not isinstance(v, str) else v
+
+    preview_head = pdf.head(preview_limit)
+    preview_rows = [{str(k): _json_safe(v) for k, v in row.items()} for row in preview_head.to_dict(orient="records")]
+
+    map_obj = mapping or ColumnMapping()
+    exp = set(explicit_mapping_fields or ())
+    req_spec = {
+        "date": map_obj.date,
+        "store_id": map_obj.store_id,
+        "item_id": map_obj.item_id,
+        "quantity": map_obj.quantity,
+    }
+    missing_req = [k for k, v in req_spec.items() if v not in cols_available]
+    eff_opt = {
+        k: (getattr(map_obj, k) if k in exp else next((a for a in aliases if a in cols_available), None))
+        for k, aliases in CANONICAL_OPTIONAL_ALIASES.items()
+    }
+    raw_combined = {**req_spec, **eff_opt}
+    seen_targets: set[str] = set()
+    dup_targets: list[str] = []
+    for uv in raw_combined.values():
+        if uv is not None:
+            if uv in seen_targets and uv not in dup_targets:
+                dup_targets.append(uv)
+            seen_targets.add(uv)
+
+    if missing_req:
+        return {
+            "preview_only": True,
+            "file_format": fmt,
+            "original_filename": original_filename,
+            "file_size_bytes": file_size_bytes,
+            "estimated_rows": estimated_rows,
+            "source_columns": source_columns,
+            "inferred_types": inferred_types,
+            "preview_rows": preview_rows,
+            "effective_mapping": raw_combined,
+            "mapping_ready": False,
+            "missing_required_fields": missing_req,
+            "validation_summary": None,
+            "sample_invalid_rows": [],
+            "duplicate_mapping_targets": dup_targets,
+            "feature_usage_disclosure": FORECAST_FEATURE_USAGE_DISCLOSURE,
+        }
+
+    eff_map, map_diag = resolve_effective_column_mapping(map_obj, cols_available, exp)
+
+    dt_parsed = pd.to_datetime(pdf[map_obj.date], errors="coerce")
+    null_dates = int(pdf[map_obj.date].isna().sum())
+    invalid_dates = int(dt_parsed.isna().sum() - null_dates)
+    qty_raw = pd.to_numeric(pdf[map_obj.quantity], errors="coerce")
+    null_qty = int(pdf[map_obj.quantity].isna().sum())
+    invalid_qty = int(qty_raw.isna().sum() - null_qty)
+    negative_qty = int((qty_raw < 0).sum())
+    store_s = pdf[map_obj.store_id].astype("string").str.strip()
+    item_s = pdf[map_obj.item_id].astype("string").str.strip()
+    null_keys = int((store_s.isna() | item_s.isna() | (store_s == "") | (item_s == "")).sum())
+
+    valid_mask = (
+        dt_parsed.notna()
+        & qty_raw.notna()
+        & (qty_raw >= 0)
+        & np.isfinite(qty_raw.fillna(0.0).to_numpy(dtype=np.float64))
+        & store_s.notna()
+        & item_s.notna()
+        & (store_s != "")
+        & (item_s != "")
+    )
+    bad_idxs = np.flatnonzero(~valid_mask.to_numpy())[:10]
+    sample_invalid: list[dict[str, Any]] = []
+    for bi in bad_idxs:
+        reasons: list[str] = []
+        if pd.isna(dt_parsed.iloc[bi]):
+            reasons.append("invalid_or_null_date")
+        if pd.isna(qty_raw.iloc[bi]):
+            reasons.append("invalid_or_null_quantity")
+        elif float(qty_raw.iloc[bi]) < 0:
+            reasons.append("negative_quantity")
+        elif not np.isfinite(float(qty_raw.iloc[bi])):
+            reasons.append("nonfinite_quantity")
+        if pd.isna(store_s.iloc[bi]) or store_s.iloc[bi] == "" or pd.isna(item_s.iloc[bi]) or item_s.iloc[bi] == "":
+            reasons.append("blank_store_or_item")
+        rec = pdf.iloc[bi].to_dict()
+        sample_invalid.append({"row_number": int(bi) + 2, "reasons": reasons, "values": {str(k): _json_safe(v) for k, v in rec.items()}})
+
+    valid_df = pd.DataFrame({
+        "date": dt_parsed[valid_mask].dt.date,
+        "store_id": store_s[valid_mask].astype(str),
+        "item_id": item_s[valid_mask].astype(str),
+        "quantity": qty_raw[valid_mask].astype(np.float64),
+    })
+    dup_rows = int(valid_df.duplicated(subset=["store_id", "item_id", "date"], keep=False).sum()) if len(valid_df) > 0 else 0
+    zero_rows = 0
+    missing_cal = 0
+    if len(valid_df) > 0:
+        # Match canonical ingestion: aggregate duplicate (store_id, item_id, date) keys before counting zeros/gaps.
+        agg_df = valid_df.groupby(["store_id", "item_id", "date"], as_index=False)["quantity"].sum()
+        zero_rows = int((agg_df["quantity"] == 0.0).sum())
+        spans = agg_df.groupby(["store_id", "item_id"])["date"].agg(["min", "max", "count"])
+        missing_cal = int(sum(max((mx - mn).days + 1 - cnt, 0) for mn, mx, cnt in zip(spans["min"], spans["max"], spans["count"], strict=True)))
+
+    invalid_price_rows = 0
+    null_price_rows = 0
+    if eff_map["price"] is not None and len(valid_df) > 0:
+        rps = pdf.loc[valid_mask, eff_map["price"]]
+        pr = pd.to_numeric(rps, errors="coerce")
+        null_price_rows = int(rps.isna().sum())
+        invalid_price_rows = int(((pr.isna() & rps.notna()) | (pr <= 0) | (~np.isfinite(pr.fillna(1.0)))).sum())
+
+    return {
+        "preview_only": True,
+        "file_format": fmt,
+        "original_filename": original_filename,
+        "file_size_bytes": file_size_bytes,
+        "estimated_rows": estimated_rows,
+        "source_columns": source_columns,
+        "inferred_types": inferred_types,
+        "preview_rows": preview_rows,
+        "effective_mapping": eff_map,
+        **map_diag,
+        "mapping_ready": len(dup_targets) == 0 and int(valid_mask.sum()) > 0,
+        "missing_required_fields": [],
+        "duplicate_mapping_targets": dup_targets,
+        "validation_summary": {
+            "raw_rows": int(len(pdf)),
+            "accepted_rows": int(valid_mask.sum()),
+            "rejected_rows": int((~valid_mask).sum()),
+            "null_dates": null_dates,
+            "invalid_dates": invalid_dates,
+            "null_quantities": null_qty,
+            "invalid_quantities": invalid_qty,
+            "negative_quantities": negative_qty,
+            "null_or_blank_keys": null_keys,
+            "duplicate_key_rows_to_aggregate": dup_rows,
+            "observed_zero_sales_rows": zero_rows,
+            "missing_calendar_dates_in_span": missing_cal,
+            "null_price_rows": null_price_rows,
+            "invalid_or_nonpositive_price_rows": invalid_price_rows,
+        },
+        "sample_invalid_rows": sample_invalid,
+        "feature_usage_disclosure": FORECAST_FEATURE_USAGE_DISCLOSURE,
+    }
