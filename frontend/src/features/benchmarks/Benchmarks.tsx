@@ -34,6 +34,15 @@ const RESEARCH_NAMES: Record<string, string> = {
 const rLabel = (k: string) =>
   Object.hasOwn(RESEARCH_NAMES, k) ? RESEARCH_NAMES[k] : k.replaceAll("_", " ");
 
+export const formatEvalWindow = (raw: unknown, days: unknown) => {
+  const txt = String(raw ?? "").trim();
+  const m = txt.match(/^(\d+)\s*[,–-]\s*(\d+)$/);
+  if (m) {
+    return `d_${m[1]} – d_${m[2]} (${days} days)`;
+  }
+  return txt ? `${txt} (${days} days)` : `${days} days`;
+};
+
 function HoldoutTab() {
   const { density } = useApp();
   const isMobile = useMedia("(max-width: 639px)");
@@ -585,7 +594,7 @@ function FullScaleTab() {
               <Card className="tabular-nums">
                 <small>Evaluation Window</small>
                 <div className="kpi">{String(d.eval_days)} days</div>
-                <small>{String(d.eval_window_d)}</small>
+                <small>{formatEvalWindow(d.eval_window_d, d.eval_days)}</small>
               </Card>
               <Card className="tabular-nums">
                 <small>Evaluated SKU-Days</small>

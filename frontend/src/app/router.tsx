@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { App } from "./App";
 import { Skeleton } from "../components/ui";
+import { Jobs } from "../features/jobs/Jobs";
 
 const Overview = lazy(() =>
   import("../features/overview/Overview").then((m) => ({
@@ -32,9 +33,6 @@ const BudgetOptimizer = lazy(() =>
   import("../features/optimizer/BudgetOptimizer").then((m) => ({
     default: m.BudgetOptimizer,
   })),
-);
-const Jobs = lazy(() =>
-  import("../features/jobs/Jobs").then((m) => ({ default: m.Jobs })),
 );
 const Benchmarks = lazy(() =>
   import("../features/benchmarks/Benchmarks").then((m) => ({

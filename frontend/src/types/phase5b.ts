@@ -78,6 +78,8 @@ export interface ForecastsResponse {
   extrapolated_days: number;
   extension_method: string;
   interval_calibration_applicable: boolean;
+  direct_horizon_intervals_available?: boolean;
+  calibrated_interval_days?: number;
   horizon_days: number;
   intervals_source: string;
   series: {

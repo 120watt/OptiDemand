@@ -6,23 +6,43 @@ import { Button, Select, Card, Badge } from "../ui";
 import { EChartBox } from "./EChartBox";
 import { forecastView, modelName, type Intervals } from "./forecast";
 import { plural } from "../../lib/format";
+
 function fmt(v: number | null, unit = "") {
   return v === null ? "—" : v.toFixed(2) + unit;
 }
+
+export type IntervalStatusInfo = {
+  state: "idle" | "loading" | "ready" | "missing" | "fallback" | "error";
+  message: string;
+};
+
 export function ForecastComparisonChart({
   data,
   intervals,
+  horizon: controlledHorizon,
+  onHorizonChange,
+  intervalStatusByModel,
 }: {
   data: SkuSeries;
   intervals?: Intervals;
+  horizon?: number;
+  onHorizonChange?: (h: number) => void;
+  intervalStatusByModel?: Record<string, IntervalStatusInfo>;
 }) {
   const { theme } = useApp();
-  const [selected, setSelected] = useState("lgbm_tweedie"),
-    [compare, setCompare] = useState(""),
-    [all, setAll] = useState(false);
-  const [history, setHistory] = useState(56),
-    [horizon, setHorizon] = useState(14),
-    [band, setBand] = useState(false);
+  const [selected, setSelected] = useState("lgbm_tweedie");
+  const [compare, setCompare] = useState("");
+  const [all, setAll] = useState(false);
+  const [history, setHistory] = useState(56);
+  const [localHorizon, setLocalHorizon] = useState(14);
+  const [band, setBand] = useState(false);
+
+  const horizon = controlledHorizon ?? localHorizon;
+  const setHorizon = (next: number) => {
+    setLocalHorizon(next);
+    onHorizonChange?.(next);
+  };
+
   const models = useMemo(
     () => [
       ...new Set([
@@ -56,12 +76,27 @@ export function ForecastComparisonChart({
       ),
     [data, shown, history, horizon, theme, band, intervals],
   );
+
+  const pStatus = primary ? intervalStatusByModel?.[primary] : undefined;
+  const bandHint = canBand
+    ? pStatus?.message ||
+      "Direct-horizon P10–P90 residual intervals enabled (extrapolated tail excluded)."
+    : pStatus?.message ||
+      "No valid calibrated direct-horizon intervals for the selected model.";
+
+  const idBase = `fc-${data.sku_meta.store_id}-${data.sku_meta.item_id}`.replace(
+    /[^A-Za-z0-9_-]/g,
+    "_",
+  );
+
   return (
     <Card className="stack">
       <div className="row wrap">
-        <label>
+        <label htmlFor={`${idBase}-primary`}>
           Primary model
           <Select
+            id={`${idBase}-primary`}
+            aria-label="Primary model"
             disabled={!models.length}
             value={primary ?? ""}
             onChange={(e) => {
@@ -78,9 +113,11 @@ export function ForecastComparisonChart({
             ))}
           </Select>
         </label>
-        <label>
+        <label htmlFor={`${idBase}-compare`}>
           Compare with
           <Select
+            id={`${idBase}-compare`}
+            aria-label="Compare with"
             disabled={all || models.length < 2}
             value={compare}
             onChange={(e) => setCompare(e.target.value)}
@@ -102,9 +139,11 @@ export function ForecastComparisonChart({
         >
           Compare all
         </Button>
-        <label>
+        <label htmlFor={`${idBase}-history`}>
           History
           <Select
+            id={`${idBase}-history`}
+            aria-label="History window"
             value={history}
             onChange={(e) => setHistory(Number(e.target.value))}
           >
@@ -115,9 +154,11 @@ export function ForecastComparisonChart({
             ))}
           </Select>
         </label>
-        <label>
+        <label htmlFor={`${idBase}-horizon`}>
           Horizon
           <Select
+            id={`${idBase}-horizon`}
+            aria-label="Forecast horizon"
             value={horizon}
             onChange={(e) => setHorizon(Number(e.target.value))}
           >
@@ -129,21 +170,29 @@ export function ForecastComparisonChart({
           </Select>
         </label>
         <label
-          title={
-            canBand
-              ? "Direct predictions only"
-              : "No valid intervals for this model"
-          }
+          htmlFor={`${idBase}-band`}
+          className={`check-pill${canBand ? "" : " check-pill-disabled"}`}
+          title={bandHint}
         >
           <input
+            id={`${idBase}-band`}
             type="checkbox"
+            aria-label="Show P10–P90 prediction interval"
             disabled={!canBand}
             checked={canBand && band}
             onChange={(e) => setBand(e.target.checked)}
           />
-          P10–P90
+          <span>P10–P90</span>
         </label>
       </div>
+      {primary && pStatus && (
+        <small
+          role={pStatus.state === "error" ? "alert" : undefined}
+          className={pStatus.state === "error" ? "negative" : undefined}
+        >
+          {bandHint}
+        </small>
+      )}
       <EChartBox
         title={data.sku_meta.store_id + " · " + data.sku_meta.item_id}
         option={option}
@@ -152,7 +201,7 @@ export function ForecastComparisonChart({
           <Button
             onClick={() =>
               saveFile(
-                "series.csv",
+                `series_${data.sku_meta.store_id}_${data.sku_meta.item_id}.csv`,
                 new Blob([csv(rows)], { type: "text/csv" }),
               )
             }
@@ -174,7 +223,7 @@ export function ForecastComparisonChart({
                 {rows.slice(1).map((row, i) => (
                   <tr key={i}>
                     {row.map((v, j) => (
-                      <td key={j}>{v ?? "—"}</td>
+                      <td key={j}>{v === null || v === undefined ? "—" : v}</td>
                     ))}
                   </tr>
                 ))}
@@ -207,8 +256,12 @@ export function ForecastComparisonChart({
         ))}
       </div>
       <small>
-        Shading marks future dates. Gaps indicate missing values. Scores use
-        visible validation dates with both observations and predictions. Bias is
+        <strong>Validation vs future forecasts:</strong> Lines left of the
+        dashed vertical forecast-origin line are historical chronological
+        validation predictions; shaded lines right of it are forward future
+        forecasts from a newer origin — the natural break between them is
+        intentional. Missing calendar dates stay gapped (never 0). Scores use
+        visible validation dates with both observations and predictions; Bias is
         mean prediction minus actual.
       </small>
       {metrics.map((m) => (

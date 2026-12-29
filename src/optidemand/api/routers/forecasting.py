@@ -258,7 +258,10 @@ def get_dataset_forecasts(
         intervals_src = "model_validation_residual_quantiles"
 
     meta_out = fc_res.as_meta()
-    meta_out["interval_calibration_applicable"] = bool(fc_res.interval_calibration_applicable and rq and direct_d > 0)
+    has_direct_intervals = bool(rq and direct_d > 0)
+    meta_out["direct_horizon_intervals_available"] = has_direct_intervals
+    meta_out["calibrated_interval_days"] = int(direct_d) if has_direct_intervals else 0
+    meta_out["interval_calibration_applicable"] = bool(fc_res.interval_calibration_applicable and has_direct_intervals)
     return {
         "dataset_scope": "custom_upload",
         "dataset_id": ds_id,

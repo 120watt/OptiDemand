@@ -42,7 +42,11 @@ function loadECharts() {
         renderers.CanvasRenderer,
       ]);
       return core;
-    })();
+    })().catch((err) => {
+      // Allow clean retry on transient dynamic-import failure.
+      chartLibPromise = null;
+      throw err;
+    });
   }
   return chartLibPromise;
 }
@@ -145,7 +149,10 @@ export function EChartBox({
         <div className="row wrap">
           {csv}
           {table && (
-            <Button onClick={() => setShowTable(!showTable)}>
+            <Button
+              aria-pressed={showTable}
+              onClick={() => setShowTable((prev) => !prev)}
+            >
               {showTable ? "View chart" : "View as table"}
             </Button>
           )}
@@ -166,10 +173,14 @@ export function EChartBox({
           )}
         </div>
       </div>
+      {/* Distinct keys prevent React from reusing the ECharts-mutated host div as the table container (which allowed dispose() to wipe the table). */}
       {showTable ? (
-        table
+        <div key="table-view" className="chart-table-wrap">
+          {table}
+        </div>
       ) : (
         <div
+          key="chart-view"
           ref={host}
           role="img"
           aria-label={title}

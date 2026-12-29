@@ -177,6 +177,15 @@ export function forecastView(
     },
     series: lines,
   };
+  const intervalHeaders = canBand
+    ? [`${modelName(primary)} P10`, `${modelName(primary)} P90`]
+    : [];
+  const intervalCols: Points[] = canBand
+    ? [
+        [...dates.map(() => null), ...bounds.map((b) => b?.p10 ?? null)],
+        [...dates.map(() => null), ...bounds.map((b) => b?.p90 ?? null)],
+      ]
+    : [];
   return {
     option,
     metrics,
@@ -187,8 +196,12 @@ export function forecastView(
       dash: style(m)[3],
     })),
     rows: [
-      ["Date", "Actual", ...models.map(modelName)],
-      ...axis.map((date, i) => [date, ...columns.map((c) => c[i] ?? null)]),
+      ["Date", "Actual", ...models.map(modelName), ...intervalHeaders],
+      ...axis.map((date, i) => [
+        date,
+        ...columns.map((c) => c[i] ?? null),
+        ...intervalCols.map((c) => c[i] ?? null),
+      ]),
     ],
   };
 }

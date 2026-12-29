@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
@@ -7,6 +7,7 @@ import { api } from "../../api/endpoints";
 import { queryKeys } from "../../api/queryKeys";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
+import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
 import {
   Badge,
   Button,
@@ -30,6 +31,8 @@ import {
 } from "../../lib/format";
 import type { RecommendResponse, SimulateResponse } from "../../types/phase5b";
 
+const STALE_MSG = "Inputs changed. Recalculate to update these results.";
+
 const MODEL_OPTIONS = [
   "",
   "lgbm_tweedie",
@@ -41,10 +44,53 @@ const MODEL_OPTIONS = [
   "last_value_naive",
 ] as const;
 
+type SharedParams = {
+  mode: "lost_sales" | "backorder";
+  lead_time_days: number;
+  review_period_days: number;
+  target_service_level: number;
+  target_fill_rate: number;
+  assumed_gross_margin: number;
+  annual_holding_rate: number;
+  fixed_ordering_cost: number;
+  lost_margin_multiplier: number;
+  default_retail_price: number;
+  min_order_qty: number;
+  case_pack_size: number;
+  max_storage_capacity: number | null;
+};
+
+type RecSnapParams = {
+  dataset: string;
+  version: number | null;
+  store_id: string | null;
+  item_id: string | null;
+  model_name: string | null;
+  strict_model: boolean;
+  current_inventory: number;
+  outstanding_orders: number;
+  params: SharedParams;
+};
+
+type SimSnapParams = {
+  dataset: string;
+  version: number | null;
+  model_name: string | null;
+  eval_days: number;
+  initial_days_of_supply: number;
+  strict_model: boolean;
+  params: SharedParams;
+};
+
+function formatSnapCap(cap: number | null): string {
+  return cap === null ? "unlimited" : `${cap} units`;
+}
+
 export function InventoryPlanner() {
   const { dataset, version, density } = useApp();
   const isMobile = useMedia("(max-width: 639px)");
   const verNum = version ? Number(version) : undefined;
+  const scopeKey = `${dataset}@${version || "latest"}`;
   const [activeTab, setActiveTab] = useState("SKU Planner");
 
   // Shared inventory params (units match backend schema explicitly)
@@ -58,6 +104,8 @@ export function InventoryPlanner() {
   const [grossMargin, setGrossMargin] = useState(0.3);
   const [holdingRate, setHoldingRate] = useState(0.25);
   const [orderCost, setOrderCost] = useState(2.0);
+  const [defaultRetailPrice, setDefaultRetailPrice] = useState(10.0);
+  const [lostMarginMultiplier, setLostMarginMultiplier] = useState(1.0);
   const [moq, setMoq] = useState(0);
   const [casePack, setCasePack] = useState(1);
   const [maxCap, setMaxCap] = useState("");
@@ -70,6 +118,10 @@ export function InventoryPlanner() {
   // Simulation state
   const [evalDays, setEvalDays] = useState(14);
   const [initDos, setInitDos] = useState(14);
+
+  useEffect(() => {
+    setSkuKey("");
+  }, [scopeKey]);
 
   const protectionDays = reviewPeriod + Math.max(leadTime - 1, 0);
   const pInvalid = protectionDays > 28;
@@ -89,60 +141,152 @@ export function InventoryPlanner() {
     enabled: !!dataset,
   });
 
-  const buildParams = () => ({
-    mode,
-    lead_time_days: leadTime,
-    review_period_days: reviewPeriod,
-    target_service_level: targetSL,
-    target_fill_rate: targetFR,
-    assumed_gross_margin: grossMargin,
-    annual_holding_rate: holdingRate,
-    fixed_ordering_cost: orderCost,
-    lost_margin_multiplier: 1.0,
-    default_retail_price: 10.0,
-    min_order_qty: moq,
-    case_pack_size: Math.max(1, casePack),
-    max_storage_capacity: maxCap.trim() === "" ? null : Number(maxCap),
+  const sharedParams: SharedParams = useMemo(
+    () => ({
+      mode,
+      lead_time_days: leadTime,
+      review_period_days: reviewPeriod,
+      target_service_level: targetSL,
+      target_fill_rate: targetFR,
+      assumed_gross_margin: grossMargin,
+      annual_holding_rate: holdingRate,
+      fixed_ordering_cost: orderCost,
+      lost_margin_multiplier: lostMarginMultiplier,
+      default_retail_price: defaultRetailPrice,
+      min_order_qty: moq,
+      case_pack_size: Math.max(1, casePack),
+      max_storage_capacity: maxCap.trim() === "" ? null : Number(maxCap),
+    }),
+    [
+      mode,
+      leadTime,
+      reviewPeriod,
+      targetSL,
+      targetFR,
+      grossMargin,
+      holdingRate,
+      orderCost,
+      lostMarginMultiplier,
+      defaultRetailPrice,
+      moq,
+      casePack,
+      maxCap,
+    ],
+  );
+
+  const chosenSku = useMemo(
+    () => (skuKey ? (JSON.parse(skuKey) as [string, string]) : null),
+    [skuKey],
+  );
+
+  const recParams: RecSnapParams = useMemo(
+    () => ({
+      dataset,
+      version: verNum ?? null,
+      store_id: chosenSku?.[0] ?? null,
+      item_id: chosenSku?.[1] ?? null,
+      model_name: modelName || null,
+      strict_model: strictModel,
+      current_inventory: onHand,
+      outstanding_orders: onOrder,
+      params: sharedParams,
+    }),
+    [
+      dataset,
+      verNum,
+      chosenSku,
+      modelName,
+      strictModel,
+      onHand,
+      onOrder,
+      sharedParams,
+    ],
+  );
+
+  const runRecommend = useCallback(
+    (p: RecSnapParams, signal: AbortSignal): Promise<RecommendResponse> =>
+      api.recommend(
+        p.dataset,
+        {
+          version: p.version,
+          store_id: p.store_id,
+          item_id: p.item_id,
+          model_name: p.model_name as never,
+          strict_model: p.strict_model,
+          strict_horizon: false,
+          current_inventory: p.current_inventory,
+          outstanding_orders: p.outstanding_orders,
+          params: p.params,
+        },
+        signal,
+      ),
+    [],
+  );
+
+  const recSnap = useCalculationSnapshot<RecSnapParams, RecommendResponse>({
+    scopeKey,
+    currentParams: recParams,
+    runFn: runRecommend,
   });
 
-  const chosenSku = skuKey ? (JSON.parse(skuKey) as [string, string]) : null;
-  const recMut = useMutation({
-    mutationFn: () =>
-      api.recommend(dataset, {
-        version: verNum ?? null,
-        store_id: chosenSku?.[0] ?? null,
-        item_id: chosenSku?.[1] ?? null,
-        model_name: (modelName || null) as never,
-        strict_model: strictModel,
-        strict_horizon: false,
-        current_inventory: onHand,
-        outstanding_orders: onOrder,
-        params: buildParams(),
-      }),
-  });
+  const simParams: SimSnapParams = useMemo(
+    () => ({
+      dataset,
+      version: verNum ?? null,
+      model_name: modelName || null,
+      eval_days: evalDays,
+      initial_days_of_supply: initDos,
+      strict_model: strictModel,
+      params: sharedParams,
+    }),
+    [dataset, verNum, modelName, evalDays, initDos, strictModel, sharedParams],
+  );
 
-  const simMut = useMutation({
-    mutationFn: () =>
-      api.simulate(dataset, {
-        version: verNum ?? null,
-        model_name: (modelName || null) as never,
-        eval_days: evalDays,
-        initial_days_of_supply: initDos,
-        strict_model: strictModel,
-        params: buildParams(),
-      }),
+  const runSimulate = useCallback(
+    (p: SimSnapParams, signal: AbortSignal): Promise<SimulateResponse> =>
+      api.simulate(
+        p.dataset,
+        {
+          version: p.version,
+          model_name: p.model_name as never,
+          eval_days: p.eval_days,
+          initial_days_of_supply: p.initial_days_of_supply,
+          strict_model: p.strict_model,
+          params: p.params,
+        },
+        signal,
+      ),
+    [],
+  );
+
+  const simSnap = useCalculationSnapshot<SimSnapParams, SimulateResponse>({
+    scopeKey,
+    currentParams: simParams,
+    runFn: runSimulate,
   });
 
   const exportMut = useMutation({
-    mutationFn: async ({ rid, fmt }: { rid: string; fmt: "csv" | "json" }) =>
-      saveFile(`inventory_${rid}.${fmt}`, await api.exportResult(rid, fmt)),
+    mutationFn: async ({
+      rid,
+      fmt,
+      stale,
+    }: {
+      rid: string;
+      fmt: "csv" | "json";
+      stale: boolean;
+    }) => {
+      if (stale) throw new Error(STALE_MSG);
+      saveFile(`inventory_${rid}.${fmt}`, await api.exportResult(rid, fmt));
+    },
   });
 
-  const rec: RecommendResponse | undefined = recMut.data;
-  const sim: SimulateResponse | undefined = simMut.data;
+  const rec: RecommendResponse | undefined = recSnap.data;
+  const recUsed = recSnap.snapshot;
+  const sim: SimulateResponse | undefined = simSnap.data;
+  const simUsed = simSnap.snapshot;
 
   const compOption: EChartsCoreOption = useMemo(() => {
-    if (!rec) return {};
+    if (!rec || !recUsed) return {};
     const expD = Number(
       rec.plan.expected_protection_demand ??
         rec.plan.expected_demand ??
@@ -184,14 +328,14 @@ export function InventoryPlanner() {
           name: "On-Hand",
           type: "bar",
           stack: "pos",
-          data: [0, round2(onHand)],
+          data: [0, round2(recUsed.current_inventory)],
           color: "#475569",
         },
         {
           name: "In-Transit",
           type: "bar",
           stack: "pos",
-          data: [0, round2(onOrder)],
+          data: [0, round2(recUsed.outstanding_orders)],
           color: "#B45309",
         },
         {
@@ -203,7 +347,7 @@ export function InventoryPlanner() {
         },
       ],
     };
-  }, [rec, onHand, onOrder, isMobile]);
+  }, [rec, recUsed, isMobile]);
 
   const simCostOption: EChartsCoreOption = useMemo(() => {
     if (!sim) return {};
@@ -325,26 +469,29 @@ export function InventoryPlanner() {
                 <h2>Single-SKU replenishment calculator</h2>
                 <small>
                   Computes protection period{" "}
-                  <strong>P = R + max(L − 1, 0) = {plural(protectionDays, "day")}</strong>{" "}
+                  <strong>
+                    P = R + max(L − 1, 0) = {plural(protectionDays, "day")}
+                  </strong>{" "}
                   using current inventory position and MOQ / case-pack / capacity
                   constraints.
                 </small>
               </div>
               <Button
                 variant="primary"
-                disabled={recMut.isPending || pInvalid}
-                onClick={() => recMut.mutate()}
+                disabled={recSnap.isPending || pInvalid}
+                onClick={() => void recSnap.execute()}
               >
                 <Play />
-                {recMut.isPending ? "Calculating…" : "Calculate Order"}
+                {recSnap.isPending ? "Calculating…" : "Calculate Order"}
               </Button>
             </div>
             <div className="form-grid">
               <Load query={seriesQuery}>
                 {(s) => (
-                  <label>
+                  <label htmlFor="inv-sku">
                     Store–SKU series
                     <Select
+                      id="inv-sku"
                       value={skuKey}
                       onChange={(e) => setSkuKey(e.target.value)}
                     >
@@ -361,20 +508,22 @@ export function InventoryPlanner() {
                   </label>
                 )}
               </Load>
-              <label>
+              <label htmlFor="inv-on-hand">
                 Opening on-hand
                 <span className="param-unit">Physical units</span>
                 <Input
+                  id="inv-on-hand"
                   type="number"
                   min={0}
                   value={onHand}
                   onChange={(e) => setOnHand(Math.max(0, Number(e.target.value)))}
                 />
               </label>
-              <label>
+              <label htmlFor="inv-on-order">
                 Outstanding POs
                 <span className="param-unit">In-transit units</span>
                 <Input
+                  id="inv-on-order"
                   type="number"
                   min={0}
                   value={onOrder}
@@ -384,16 +533,23 @@ export function InventoryPlanner() {
                 />
               </label>
             </div>
-            {recMut.error && (
+            {recSnap.error && (
               <ErrorState
-                error={recMut.error}
-                retry={() => recMut.mutate()}
+                error={recSnap.error}
+                retry={() => void recSnap.execute()}
               />
             )}
           </Card>
 
-          {rec && (
-            <>
+          {rec && recUsed && (
+            <div className={`stack${recSnap.isStale ? " result-stale" : ""}`}>
+              {recSnap.isStale && (
+                <div className="callout-warn row wrap" role="status">
+                  <AlertTriangle size={16} />
+                  <strong>{STALE_MSG}</strong>
+                  <Badge tone="warning">Outdated</Badge>
+                </div>
+              )}
               {rec.fallback_used && (
                 <div className="callout-warn row wrap">
                   <AlertTriangle size={16} />
@@ -420,9 +576,27 @@ export function InventoryPlanner() {
                   after respecting storage limits.
                 </div>
               )}
+              <small>
+                <strong>Calculated for snapshot:</strong> {rec.store_id} ·{" "}
+                {rec.item_id} · model {friendlyModelName(rec.model_used)} · L=
+                {recUsed.params.lead_time_days}d, R=
+                {recUsed.params.review_period_days}d (P={rec.protection_days}d) ·
+                on-hand {recUsed.current_inventory}, on-order{" "}
+                {recUsed.outstanding_orders} · cap{" "}
+                {formatSnapCap(recUsed.params.max_storage_capacity)} · MOQ{" "}
+                {recUsed.params.min_order_qty}, pack{" "}
+                {recUsed.params.case_pack_size} · margin{" "}
+                {Math.round(recUsed.params.assumed_gross_margin * 100)}% ·
+                fallback price{" "}
+                {formatUsd(recUsed.params.default_retail_price)} · lost-margin{" "}
+                {recUsed.params.lost_margin_multiplier}×
+              </small>
               <div className="metrics">
                 <Card className="tabular-nums">
-                  <small>Recommended Order Quantity</small>
+                  <small>
+                    Recommended Order Quantity
+                    {recSnap.isStale ? " (Outdated)" : ""}
+                  </small>
                   <div className="kpi">
                     {formatNum(rec.plan.recommended_order_qty, 0)} units
                   </div>
@@ -462,8 +636,12 @@ export function InventoryPlanner() {
                   <small>Retail Price Proxy</small>
                   <div className="kpi">{formatUsd(rec.retail_price_used)}</div>
                   <small>
-                    Est. unit cost (margin {Math.round(grossMargin * 100)}%):{" "}
-                    {formatUsd(rec.retail_price_used * (1 - grossMargin))}
+                    Est. unit cost (margin{" "}
+                    {Math.round(recUsed.params.assumed_gross_margin * 100)}%):{" "}
+                    {formatUsd(
+                      rec.retail_price_used *
+                        (1 - recUsed.params.assumed_gross_margin),
+                    )}
                   </small>
                 </Card>
               </div>
@@ -477,15 +655,27 @@ export function InventoryPlanner() {
                   <small>{rec.assumptions_disclosure}</small>
                   <div className="row wrap">
                     <Button
+                      disabled={recSnap.isStale || exportMut.isPending}
+                      title={recSnap.isStale ? STALE_MSG : undefined}
                       onClick={() =>
-                        exportMut.mutate({ rid: rec.result_id, fmt: "csv" })
+                        exportMut.mutate({
+                          rid: rec.result_id,
+                          fmt: "csv",
+                          stale: recSnap.isStale,
+                        })
                       }
                     >
                       <Download /> CSV
                     </Button>
                     <Button
+                      disabled={recSnap.isStale || exportMut.isPending}
+                      title={recSnap.isStale ? STALE_MSG : undefined}
                       onClick={() =>
-                        exportMut.mutate({ rid: rec.result_id, fmt: "json" })
+                        exportMut.mutate({
+                          rid: rec.result_id,
+                          fmt: "json",
+                          stale: recSnap.isStale,
+                        })
                       }
                     >
                       JSON
@@ -497,7 +687,7 @@ export function InventoryPlanner() {
                   <Facts data={rec.plan} />
                 </details>
               </Card>
-            </>
+            </div>
           )}
         </div>
       ),
@@ -517,18 +707,19 @@ export function InventoryPlanner() {
               </div>
               <Button
                 variant="primary"
-                disabled={simMut.isPending || pInvalid}
-                onClick={() => simMut.mutate()}
+                disabled={simSnap.isPending || pInvalid}
+                onClick={() => void simSnap.execute()}
               >
                 <Play />
-                {simMut.isPending ? "Simulating…" : "Run Simulation"}
+                {simSnap.isPending ? "Simulating…" : "Run Simulation"}
               </Button>
             </div>
             <div className="form-grid">
-              <label>
+              <label htmlFor="sim-eval-days">
                 Evaluation window
                 <span className="param-unit">Days (7–112)</span>
                 <Input
+                  id="sim-eval-days"
                   type="number"
                   min={7}
                   max={112}
@@ -538,10 +729,11 @@ export function InventoryPlanner() {
                   }
                 />
               </label>
-              <label>
+              <label htmlFor="sim-init-dos">
                 Initial days of supply
                 <span className="param-unit">Opening stock multiplier</span>
                 <Input
+                  id="sim-init-dos"
                   type="number"
                   min={0}
                   max={90}
@@ -552,16 +744,23 @@ export function InventoryPlanner() {
                 />
               </label>
             </div>
-            {simMut.error && (
+            {simSnap.error && (
               <ErrorState
-                error={simMut.error}
-                retry={() => simMut.mutate()}
+                error={simSnap.error}
+                retry={() => void simSnap.execute()}
               />
             )}
           </Card>
 
-          {sim && (
-            <>
+          {sim && simUsed && (
+            <div className={`stack${simSnap.isStale ? " result-stale" : ""}`}>
+              {simSnap.isStale && (
+                <div className="callout-warn row wrap" role="status">
+                  <AlertTriangle size={16} />
+                  <strong>{STALE_MSG}</strong>
+                  <Badge tone="warning">Outdated</Badge>
+                </div>
+              )}
               {sim.fallback_used && (
                 <div className="callout-warn stack">
                   <div className="row wrap">
@@ -584,6 +783,16 @@ export function InventoryPlanner() {
                   {sim.prediction_boundary_note}
                 </div>
               )}
+              <small>
+                <strong>Simulated snapshot:</strong> {simUsed.eval_days}d window
+                · initial DOS {simUsed.initial_days_of_supply} · model{" "}
+                {friendlyModelName(sim.model_used)} · L=
+                {simUsed.params.lead_time_days}d, R=
+                {simUsed.params.review_period_days}d · cap{" "}
+                {formatSnapCap(simUsed.params.max_storage_capacity)} · fallback
+                price {formatUsd(simUsed.params.default_retail_price)} ·
+                lost-margin {simUsed.params.lost_margin_multiplier}×
+              </small>
               <div className="metrics-grid-2">
                 <Card>
                   <EChartBox
@@ -601,7 +810,10 @@ export function InventoryPlanner() {
               <Card className="stack">
                 <div className="row spread wrap">
                   <div>
-                    <h2>Policy comparison</h2>
+                    <h2>
+                      Policy comparison
+                      {simSnap.isStale ? " (Outdated)" : ""}
+                    </h2>
                     <small>
                       Window: {sim.eval_start_date} – {sim.eval_end_date} (
                       {plural(sim.eval_days, "day")} ·{" "}
@@ -611,15 +823,27 @@ export function InventoryPlanner() {
                   </div>
                   <div className="row wrap">
                     <Button
+                      disabled={simSnap.isStale || exportMut.isPending}
+                      title={simSnap.isStale ? STALE_MSG : undefined}
                       onClick={() =>
-                        exportMut.mutate({ rid: sim.result_id, fmt: "csv" })
+                        exportMut.mutate({
+                          rid: sim.result_id,
+                          fmt: "csv",
+                          stale: simSnap.isStale,
+                        })
                       }
                     >
                       <Download /> CSV
                     </Button>
                     <Button
+                      disabled={simSnap.isStale || exportMut.isPending}
+                      title={simSnap.isStale ? STALE_MSG : undefined}
                       onClick={() =>
-                        exportMut.mutate({ rid: sim.result_id, fmt: "json" })
+                        exportMut.mutate({
+                          rid: sim.result_id,
+                          fmt: "json",
+                          stale: simSnap.isStale,
+                        })
                       }
                     >
                       JSON
@@ -629,6 +853,8 @@ export function InventoryPlanner() {
                 <DataTable
                   id="inventory-sim"
                   density={density}
+                  exportDisabled={simSnap.isStale}
+                  exportDisabledReason={STALE_MSG}
                   data={Object.entries(sim.policies).map(([k, v]) => ({
                     policy: friendlyModelName(k),
                     total_relevant_cost: Number(v.total_relevant_cost ?? 0),
@@ -681,7 +907,7 @@ export function InventoryPlanner() {
                       accessorKey: "order_count",
                       header: "Orders",
                       cell: ({ row }) =>
-                        row.original.order_count.toLocaleString(),
+                        row.original.order_count.toLocaleString("en-US"),
                     },
                     {
                       accessorKey: "avg_on_hand",
@@ -706,7 +932,7 @@ export function InventoryPlanner() {
                   </details>
                 )}
               </Card>
-            </>
+            </div>
           )}
         </div>
       ),
@@ -736,10 +962,11 @@ export function InventoryPlanner() {
           </div>
         )}
         <div className="form-grid">
-          <label>
+          <label htmlFor="inv-model">
             Forecast model
             <span className="param-unit">Empty = auto/causal baseline</span>
             <Select
+              id="inv-model"
               value={modelName}
               onChange={(e) => setModelName(e.target.value)}
             >
@@ -751,10 +978,11 @@ export function InventoryPlanner() {
               ))}
             </Select>
           </label>
-          <label>
+          <label htmlFor="inv-mode">
             Shortage regime
             <span className="param-unit">Accounting mode</span>
             <Select
+              id="inv-mode"
               value={mode}
               onChange={(e) =>
                 setMode(e.target.value as "lost_sales" | "backorder")
@@ -764,10 +992,11 @@ export function InventoryPlanner() {
               <option value="backorder">Backorder</option>
             </Select>
           </label>
-          <label>
+          <label htmlFor="inv-lead-time">
             Lead time (L)
             <span className="param-unit">Days (0–21)</span>
             <Input
+              id="inv-lead-time"
               type="number"
               min={0}
               max={21}
@@ -777,10 +1006,11 @@ export function InventoryPlanner() {
               }
             />
           </label>
-          <label>
+          <label htmlFor="inv-review-period">
             Review period (R)
             <span className="param-unit">Days (1–14)</span>
             <Input
+              id="inv-review-period"
               type="number"
               min={1}
               max={14}
@@ -792,10 +1022,11 @@ export function InventoryPlanner() {
               }
             />
           </label>
-          <label>
+          <label htmlFor="inv-target-sl">
             Target cycle SL
             <span className="param-unit">Decimal (0.05–0.999)</span>
             <Input
+              id="inv-target-sl"
               type="number"
               step={0.01}
               min={0.06}
@@ -804,10 +1035,11 @@ export function InventoryPlanner() {
               onChange={(e) => setTargetSL(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="inv-target-fr">
             Target fill rate
             <span className="param-unit">Decimal (0.05–0.999)</span>
             <Input
+              id="inv-target-fr"
               type="number"
               step={0.01}
               min={0.06}
@@ -816,10 +1048,11 @@ export function InventoryPlanner() {
               onChange={(e) => setTargetFR(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="inv-gross-margin">
             Gross margin proxy
             <span className="param-unit">Fraction (0.05–0.89)</span>
             <Input
+              id="inv-gross-margin"
               type="number"
               step={0.05}
               min={0.05}
@@ -828,10 +1061,11 @@ export function InventoryPlanner() {
               onChange={(e) => setGrossMargin(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="inv-holding-rate">
             Annual holding rate
             <span className="param-unit">Fraction of unit cost</span>
             <Input
+              id="inv-holding-rate"
               type="number"
               step={0.05}
               min={0}
@@ -840,10 +1074,11 @@ export function InventoryPlanner() {
               onChange={(e) => setHoldingRate(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="inv-order-cost">
             Fixed order fee
             <span className="param-unit">USD per SKU PO</span>
             <Input
+              id="inv-order-cost"
               type="number"
               min={0}
               step={0.5}
@@ -851,30 +1086,33 @@ export function InventoryPlanner() {
               onChange={(e) => setOrderCost(Math.max(0, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="inv-moq">
             MOQ
             <span className="param-unit">Units (0 = none)</span>
             <Input
+              id="inv-moq"
               type="number"
               min={0}
               value={moq}
               onChange={(e) => setMoq(Math.max(0, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="inv-case-pack">
             Case pack
             <span className="param-unit">Multiple (≥ 1)</span>
             <Input
+              id="inv-case-pack"
               type="number"
               min={1}
               value={casePack}
               onChange={(e) => setCasePack(Math.max(1, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="inv-max-cap">
             Max storage cap
             <span className="param-unit">Optional units/SKU</span>
             <Input
+              id="inv-max-cap"
               type="number"
               min={0}
               placeholder="Unlimited"
@@ -883,6 +1121,45 @@ export function InventoryPlanner() {
             />
           </label>
         </div>
+        <details className="advanced-params">
+          <summary>Advanced cost assumptions</summary>
+          <div className="form-grid">
+            <label htmlFor="inv-default-price">
+              Fallback retail price
+              <span className="param-unit">USD (&gt; 0, used if missing)</span>
+              <Input
+                id="inv-default-price"
+                type="number"
+                min={0.01}
+                max={100000}
+                step={0.5}
+                value={defaultRetailPrice}
+                onChange={(e) =>
+                  setDefaultRetailPrice(
+                    Math.min(100000, Math.max(0.01, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+            <label htmlFor="inv-lost-mult">
+              Lost-margin multiplier
+              <span className="param-unit">Penalty factor (0–10×)</span>
+              <Input
+                id="inv-lost-mult"
+                type="number"
+                min={0}
+                max={10}
+                step={0.1}
+                value={lostMarginMultiplier}
+                onChange={(e) =>
+                  setLostMarginMultiplier(
+                    Math.min(10, Math.max(0, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+          </div>
+        </details>
         <label className="check-pill">
           <input
             type="checkbox"
@@ -894,6 +1171,11 @@ export function InventoryPlanner() {
             or window is unavailable)
           </span>
         </label>
+        {exportMut.error && (
+          <p role="alert" className="negative">
+            {exportMut.error.message}
+          </p>
+        )}
       </Card>
       <Tabs items={tabs} value={activeTab} onValueChange={setActiveTab} />
     </div>

@@ -1,11 +1,18 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
-import { Download, Play, AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import {
+  Download,
+  Play,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+} from "lucide-react";
 import { api } from "../../api/endpoints";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
+import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
 import {
   Badge,
   Button,
@@ -28,20 +35,99 @@ import {
 } from "../../lib/format";
 import type { OptimizeResponse } from "../../types/phase5b";
 
+const STALE_MSG = "Inputs changed. Recalculate to update these results.";
+
 const PRESETS = [
-  { label: "Zero Procurement", budget: 0, fill: "", cap: "", dos: 7, moq: 0, pack: 1 },
-  { label: "Restrictive ($25)", budget: 25, fill: "", cap: "", dos: 7, moq: 2, pack: 2 },
-  { label: "Moderate ($250)", budget: 250, fill: "", cap: "", dos: 7, moq: 0, pack: 1 },
-  { label: "Generous ($1,500)", budget: 1500, fill: "", cap: "", dos: 7, moq: 2, pack: 2 },
-  { label: "High Service (95%)", budget: 1500, fill: "95", cap: "", dos: 7, moq: 0, pack: 1 },
-  { label: "Infeasible ($25 / 95%)", budget: 25, fill: "95", cap: "", dos: 0, moq: 2, pack: 2 },
-  { label: "Zero Capacity", budget: 250, fill: "", cap: "0", dos: 7, moq: 0, pack: 1 },
+  {
+    label: "Zero Procurement",
+    budget: 0,
+    fill: "",
+    cap: "",
+    dos: 7,
+    moq: 0,
+    pack: 1,
+  },
+  {
+    label: "Restrictive ($25)",
+    budget: 25,
+    fill: "",
+    cap: "",
+    dos: 7,
+    moq: 2,
+    pack: 2,
+  },
+  {
+    label: "Moderate ($250)",
+    budget: 250,
+    fill: "",
+    cap: "",
+    dos: 7,
+    moq: 0,
+    pack: 1,
+  },
+  {
+    label: "Generous ($1,500)",
+    budget: 1500,
+    fill: "",
+    cap: "",
+    dos: 7,
+    moq: 2,
+    pack: 2,
+  },
+  {
+    label: "High Service (95%)",
+    budget: 1500,
+    fill: "95",
+    cap: "",
+    dos: 7,
+    moq: 0,
+    pack: 1,
+  },
+  {
+    label: "Infeasible ($25 / 95%)",
+    budget: 25,
+    fill: "95",
+    cap: "",
+    dos: 0,
+    moq: 2,
+    pack: 2,
+  },
+  {
+    label: "Zero Capacity",
+    budget: 250,
+    fill: "",
+    cap: "0",
+    dos: 7,
+    moq: 0,
+    pack: 1,
+  },
 ];
+
+type OptSnapParams = {
+  dataset: string;
+  version: number | null;
+  model_name: string | null;
+  budget: number;
+  min_fill_rate_pct: number | null;
+  total_capacity: number | null;
+  max_skus: number;
+  initial_days_of_supply: number;
+  lead_time_days: number;
+  review_period_days: number;
+  assumed_gross_margin: number;
+  annual_holding_rate: number;
+  fixed_ordering_cost: number;
+  default_retail_price: number;
+  lost_margin_multiplier: number;
+  min_order_qty: number;
+  case_pack_size: number;
+};
 
 export function BudgetOptimizer() {
   const { dataset, version, density } = useApp();
   const isMobile = useMedia("(max-width: 639px)");
   const verNum = version ? Number(version) : undefined;
+  const scopeKey = `${dataset}@${version || "latest"}`;
 
   const [modelName, setModelName] = useState("");
   const [budget, setBudget] = useState(250);
@@ -51,52 +137,95 @@ export function BudgetOptimizer() {
   const [initDos, setInitDos] = useState(7);
   const [moq, setMoq] = useState(0);
   const [casePack, setCasePack] = useState(1);
-  const [lastSig, setLastSig] = useState("");
+  const [leadTime, setLeadTime] = useState(7);
+  const [reviewPeriod, setReviewPeriod] = useState(7);
+  const [grossMargin, setGrossMargin] = useState(0.3);
+  const [holdingRate, setHoldingRate] = useState(0.25);
+  const [orderCost, setOrderCost] = useState(2.0);
+  const [defaultRetailPrice, setDefaultRetailPrice] = useState(10.0);
+  const [lostMarginMultiplier, setLostMarginMultiplier] = useState(1.0);
 
-  const curSig = JSON.stringify({
-    dataset,
-    verNum,
-    modelName,
-    budget,
-    minFillPct,
-    totalCap,
-    maxSkus,
-    initDos,
-    moq,
-    casePack,
-  });
+  const optParams: OptSnapParams = useMemo(
+    () => ({
+      dataset,
+      version: verNum ?? null,
+      model_name: modelName || null,
+      budget,
+      min_fill_rate_pct: minFillPct.trim() === "" ? null : Number(minFillPct),
+      total_capacity: totalCap.trim() === "" ? null : Number(totalCap),
+      max_skus: maxSkus,
+      initial_days_of_supply: initDos,
+      lead_time_days: leadTime,
+      review_period_days: reviewPeriod,
+      assumed_gross_margin: grossMargin,
+      annual_holding_rate: holdingRate,
+      fixed_ordering_cost: orderCost,
+      default_retail_price: defaultRetailPrice,
+      lost_margin_multiplier: lostMarginMultiplier,
+      min_order_qty: moq,
+      case_pack_size: Math.max(1, casePack),
+    }),
+    [
+      dataset,
+      verNum,
+      modelName,
+      budget,
+      minFillPct,
+      totalCap,
+      maxSkus,
+      initDos,
+      leadTime,
+      reviewPeriod,
+      grossMargin,
+      holdingRate,
+      orderCost,
+      defaultRetailPrice,
+      lostMarginMultiplier,
+      moq,
+      casePack,
+    ],
+  );
 
-  const optMut = useMutation({
-    mutationFn: () =>
-      api.optimize(dataset, {
-        version: verNum ?? null,
-        model_name: (modelName || null) as never,
-        budget,
-        min_fill_rate_pct:
-          minFillPct.trim() === "" ? null : Number(minFillPct),
-        total_capacity: totalCap.trim() === "" ? null : Number(totalCap),
-        max_skus: maxSkus,
-        initial_days_of_supply: initDos,
-        time_limit_sec: 10.0,
-        mip_rel_gap: 0.005,
-        strict_model: false,
-        strict_horizon: false,
-        params: {
-          mode: "lost_sales" as const,
-          lead_time_days: 7,
-          review_period_days: 7,
-          target_service_level: 0.9,
-          target_fill_rate: 0.95,
-          assumed_gross_margin: 0.3,
-          annual_holding_rate: 0.25,
-          fixed_ordering_cost: 2.0,
-          lost_margin_multiplier: 1.0,
-          default_retail_price: 10.0,
-          min_order_qty: moq,
-          case_pack_size: Math.max(1, casePack),
+  const runOptimize = useCallback(
+    (p: OptSnapParams, signal: AbortSignal): Promise<OptimizeResponse> =>
+      api.optimize(
+        p.dataset,
+        {
+          version: p.version,
+          model_name: p.model_name as never,
+          budget: p.budget,
+          min_fill_rate_pct: p.min_fill_rate_pct,
+          total_capacity: p.total_capacity,
+          max_skus: p.max_skus,
+          initial_days_of_supply: p.initial_days_of_supply,
+          time_limit_sec: 10.0,
+          mip_rel_gap: 0.005,
+          strict_model: false,
+          strict_horizon: false,
+          params: {
+            mode: "lost_sales" as const,
+            lead_time_days: p.lead_time_days,
+            review_period_days: p.review_period_days,
+            target_service_level: 0.9,
+            target_fill_rate: 0.95,
+            assumed_gross_margin: p.assumed_gross_margin,
+            annual_holding_rate: p.annual_holding_rate,
+            fixed_ordering_cost: p.fixed_ordering_cost,
+            lost_margin_multiplier: p.lost_margin_multiplier,
+            default_retail_price: p.default_retail_price,
+            min_order_qty: p.min_order_qty,
+            case_pack_size: p.case_pack_size,
+          },
         },
-      }),
-    onSuccess: () => setLastSig(curSig),
+        signal,
+      ),
+    [],
+  );
+
+  const optSnap = useCalculationSnapshot<OptSnapParams, OptimizeResponse>({
+    scopeKey,
+    currentParams: optParams,
+    runFn: runOptimize,
   });
 
   const exportMut = useMutation({
@@ -104,19 +233,24 @@ export function BudgetOptimizer() {
       rid,
       fmt,
       mode,
+      stale,
     }: {
       rid: string;
       fmt: "csv" | "json";
       mode: "actionable" | "diagnostic";
-    }) =>
+      stale: boolean;
+    }) => {
+      if (stale) throw new Error(STALE_MSG);
       saveFile(
         `${mode === "diagnostic" ? "DIAGNOSTIC_" : ""}optimize_${rid}.${fmt}`,
         await api.exportResult(rid, fmt, mode),
-      ),
+      );
+    },
   });
 
-  const res: OptimizeResponse | undefined = optMut.data;
-  const stale = !!res && lastSig !== curSig;
+  const res: OptimizeResponse | undefined = optSnap.data;
+  const used = optSnap.snapshot;
+  const stale = optSnap.isStale;
 
   const constrainedEntries = useMemo(() => {
     if (!res) return [];
@@ -244,11 +378,11 @@ export function BudgetOptimizer() {
           </div>
           <Button
             variant="primary"
-            disabled={optMut.isPending}
-            onClick={() => optMut.mutate()}
+            disabled={optSnap.isPending}
+            onClick={() => void optSnap.execute()}
           >
             <Play />
-            {optMut.isPending ? "Solving…" : "Run Optimization"}
+            {optSnap.isPending ? "Solving…" : "Run Optimization"}
           </Button>
         </div>
 
@@ -271,10 +405,11 @@ export function BudgetOptimizer() {
         </div>
 
         <div className="form-grid">
-          <label>
+          <label htmlFor="opt-budget">
             Budget ($)
             <span className="param-unit">Procurement cap ≥ $0</span>
             <Input
+              id="opt-budget"
               type="number"
               min={0}
               step={25}
@@ -282,10 +417,11 @@ export function BudgetOptimizer() {
               onChange={(e) => setBudget(Math.max(0, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="opt-min-fill">
             Min fill rate (%)
             <span className="param-unit">Percentage 0–100 (NOT 0.95)</span>
             <Input
+              id="opt-min-fill"
               type="number"
               min={0}
               max={100}
@@ -295,10 +431,11 @@ export function BudgetOptimizer() {
               onChange={(e) => setMinFillPct(e.target.value)}
             />
           </label>
-          <label>
+          <label htmlFor="opt-total-cap">
             Total capacity
             <span className="param-unit">Optional units cap</span>
             <Input
+              id="opt-total-cap"
               type="number"
               min={0}
               placeholder="Unlimited"
@@ -306,10 +443,11 @@ export function BudgetOptimizer() {
               onChange={(e) => setTotalCap(e.target.value)}
             />
           </label>
-          <label>
+          <label htmlFor="opt-max-skus">
             Max SKUs
             <span className="param-unit">1–1,000 SKUs</span>
             <Input
+              id="opt-max-skus"
               type="number"
               min={1}
               max={1000}
@@ -319,10 +457,11 @@ export function BudgetOptimizer() {
               }
             />
           </label>
-          <label>
+          <label htmlFor="opt-init-dos">
             Initial days of supply
             <span className="param-unit">Opening stock days</span>
             <Input
+              id="opt-init-dos"
               type="number"
               min={0}
               max={90}
@@ -330,30 +469,33 @@ export function BudgetOptimizer() {
               onChange={(e) => setInitDos(Math.max(0, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="opt-moq">
             MOQ
             <span className="param-unit">Units (0 = none)</span>
             <Input
+              id="opt-moq"
               type="number"
               min={0}
               value={moq}
               onChange={(e) => setMoq(Math.max(0, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="opt-case-pack">
             Case pack
             <span className="param-unit">Multiple ≥ 1</span>
             <Input
+              id="opt-case-pack"
               type="number"
               min={1}
               value={casePack}
               onChange={(e) => setCasePack(Math.max(1, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="opt-model">
             Forecast model
             <span className="param-unit">Optional override</span>
             <Select
+              id="opt-model"
               value={modelName}
               onChange={(e) => setModelName(e.target.value)}
             >
@@ -366,22 +508,148 @@ export function BudgetOptimizer() {
           </label>
         </div>
 
-        {optMut.error && (
-          <ErrorState error={optMut.error} retry={() => optMut.mutate()} />
+        <details className="advanced-params">
+          <summary>Advanced cost assumptions</summary>
+          <div className="form-grid">
+            <label htmlFor="opt-default-price">
+              Fallback retail price
+              <span className="param-unit">USD (&gt; 0, used if missing)</span>
+              <Input
+                id="opt-default-price"
+                type="number"
+                min={0.01}
+                max={100000}
+                step={0.5}
+                value={defaultRetailPrice}
+                onChange={(e) =>
+                  setDefaultRetailPrice(
+                    Math.min(100000, Math.max(0.01, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+            <label htmlFor="opt-lost-mult">
+              Lost-margin multiplier
+              <span className="param-unit">Penalty factor (0–10×)</span>
+              <Input
+                id="opt-lost-mult"
+                type="number"
+                min={0}
+                max={10}
+                step={0.1}
+                value={lostMarginMultiplier}
+                onChange={(e) =>
+                  setLostMarginMultiplier(
+                    Math.min(10, Math.max(0, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+            <label htmlFor="opt-gross-margin">
+              Gross margin proxy
+              <span className="param-unit">Fraction (0.05–0.89)</span>
+              <Input
+                id="opt-gross-margin"
+                type="number"
+                min={0.05}
+                max={0.89}
+                step={0.05}
+                value={grossMargin}
+                onChange={(e) => setGrossMargin(Number(e.target.value))}
+              />
+            </label>
+            <label htmlFor="opt-holding-rate">
+              Annual holding rate
+              <span className="param-unit">Fraction of unit cost</span>
+              <Input
+                id="opt-holding-rate"
+                type="number"
+                min={0}
+                max={2}
+                step={0.05}
+                value={holdingRate}
+                onChange={(e) => setHoldingRate(Number(e.target.value))}
+              />
+            </label>
+            <label htmlFor="opt-order-cost">
+              Fixed order fee
+              <span className="param-unit">USD per SKU PO</span>
+              <Input
+                id="opt-order-cost"
+                type="number"
+                min={0}
+                step={0.5}
+                value={orderCost}
+                onChange={(e) =>
+                  setOrderCost(Math.max(0, Number(e.target.value)))
+                }
+              />
+            </label>
+            <label htmlFor="opt-lead-time">
+              Lead time (L)
+              <span className="param-unit">Days (0–21)</span>
+              <Input
+                id="opt-lead-time"
+                type="number"
+                min={0}
+                max={21}
+                value={leadTime}
+                onChange={(e) =>
+                  setLeadTime(Math.min(21, Math.max(0, Number(e.target.value))))
+                }
+              />
+            </label>
+            <label htmlFor="opt-review-period">
+              Review period (R)
+              <span className="param-unit">Days (1–14)</span>
+              <Input
+                id="opt-review-period"
+                type="number"
+                min={1}
+                max={14}
+                value={reviewPeriod}
+                onChange={(e) =>
+                  setReviewPeriod(
+                    Math.min(14, Math.max(1, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+          </div>
+        </details>
+
+        {optSnap.error && (
+          <ErrorState
+            error={optSnap.error}
+            retry={() => void optSnap.execute()}
+          />
         )}
       </Card>
 
-      {res && (
-        <div className="stack" style={stale ? { opacity: 0.65 } : undefined}>
+      {res && used && (
+        <div className={`stack${stale ? " result-stale" : ""}`}>
           {stale && (
-            <div className="callout-warn row wrap">
+            <div className="callout-warn row wrap" role="status">
               <AlertTriangle size={16} />
-              <span>
-                Inputs changed since the last solve. Re-run optimization to
-                refresh recommendations.
-              </span>
+              <strong>{STALE_MSG}</strong>
+              <Badge tone="warning">Outdated</Badge>
             </div>
           )}
+
+          <small>
+            <strong>Solved snapshot:</strong> budget {formatUsd(used.budget)} ·
+            min fill{" "}
+            {used.min_fill_rate_pct !== null
+              ? `${used.min_fill_rate_pct}%`
+              : "none"}{" "}
+            · capacity{" "}
+            {used.total_capacity !== null ? used.total_capacity : "unlimited"} ·
+            max SKUs {used.max_skus} · init DOS {used.initial_days_of_supply} ·
+            MOQ {used.min_order_qty}, pack {used.case_pack_size} · model{" "}
+            {friendlyModelName(res.model_used)} · fallback price{" "}
+            {formatUsd(used.default_retail_price)} · lost-margin{" "}
+            {used.lost_margin_multiplier}×
+          </small>
 
           {res.solution_available ? (
             <div className="callout-ok row spread wrap">
@@ -389,7 +657,9 @@ export function BudgetOptimizer() {
                 <CheckCircle2 size={18} />
                 <div>
                   <strong>
-                    Feasible plan verified ({res.feasibility_status.replaceAll("_", " ")})
+                    Feasible plan verified (
+                    {res.feasibility_status.replaceAll("_", " ")})
+                    {stale ? " — outdated" : ""}
                   </strong>
                   {res.is_zero_order_plan && (
                     <small style={{ display: "block" }}>
@@ -403,23 +673,27 @@ export function BudgetOptimizer() {
               <div className="row wrap">
                 <Button
                   disabled={exportMut.isPending || stale}
+                  title={stale ? STALE_MSG : undefined}
                   onClick={() =>
                     exportMut.mutate({
                       rid: res.result_id,
                       fmt: "csv",
                       mode: "actionable",
+                      stale,
                     })
                   }
                 >
                   <Download /> Export Order CSV
                 </Button>
                 <Button
-                  disabled={exportMut.isPending}
+                  disabled={exportMut.isPending || stale}
+                  title={stale ? STALE_MSG : undefined}
                   onClick={() =>
                     exportMut.mutate({
                       rid: res.result_id,
                       fmt: "json",
                       mode: "actionable",
+                      stale,
                     })
                   }
                 >
@@ -438,11 +712,14 @@ export function BudgetOptimizer() {
                   </strong>
                 </div>
                 <Button
+                  disabled={exportMut.isPending || stale}
+                  title={stale ? STALE_MSG : undefined}
                   onClick={() =>
                     exportMut.mutate({
                       rid: res.result_id,
                       fmt: "csv",
                       mode: "diagnostic",
+                      stale,
                     })
                   }
                 >
@@ -491,21 +768,32 @@ export function BudgetOptimizer() {
           {unconstRef && (
             <Card className="stack">
               <div className="row spread wrap">
-                <h2>Unconstrained reference (separate from constrained methods)</h2>
+                <h2>
+                  Unconstrained reference (separate from constrained methods)
+                </h2>
                 <Badge tone="info">Relaxed budget &amp; capacity</Badge>
               </div>
               <Facts
                 data={{
                   "Expected relevant cost": formatUsd(
-                    Number((unconstRef as Record<string, unknown>).expected_relevant_cost ?? 0),
+                    Number(
+                      (unconstRef as Record<string, unknown>)
+                        .expected_relevant_cost ?? 0,
+                    ),
                   ),
                   "Procurement spend": formatUsd(
-                    Number((unconstRef as Record<string, unknown>).total_spend ?? 0),
+                    Number(
+                      (unconstRef as Record<string, unknown>).total_spend ?? 0,
+                    ),
                   ),
                   "Expected fill rate":
-                    (unconstRef as Record<string, unknown>).expected_fill_rate != null
+                    (unconstRef as Record<string, unknown>).expected_fill_rate !=
+                    null
                       ? formatPct(
-                          Number((unconstRef as Record<string, unknown>).expected_fill_rate) * 100,
+                          Number(
+                            (unconstRef as Record<string, unknown>)
+                              .expected_fill_rate,
+                          ) * 100,
                           2,
                         )
                       : "—",
@@ -543,7 +831,10 @@ export function BudgetOptimizer() {
           {res.solution_available && (
             <Card className="stack">
               <div className="row spread wrap">
-                <h2>Recommended order allocations</h2>
+                <h2>
+                  Recommended order allocations
+                  {stale ? " (Outdated — recalculate before ordering)" : ""}
+                </h2>
                 <small>
                   {plural(res.recommendations.length, "SKU")} ·{" "}
                   {plural(res.protection_days, "day")} protection period · Model:{" "}
@@ -553,6 +844,8 @@ export function BudgetOptimizer() {
               <DataTable
                 id="optimizer-recs"
                 density={density}
+                exportDisabled={stale}
+                exportDisabledReason={STALE_MSG}
                 data={res.recommendations}
                 columns={[
                   {
@@ -606,7 +899,11 @@ export function BudgetOptimizer() {
                   "Model used": friendlyModelName(res.model_used),
                 }}
               />
-              {exportMut.error && <p role="alert">{exportMut.error.message}</p>}
+              {exportMut.error && (
+                <p role="alert" className="negative">
+                  {exportMut.error.message}
+                </p>
+              )}
             </details>
           </Card>
         </div>

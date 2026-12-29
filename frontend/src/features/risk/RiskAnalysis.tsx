@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
@@ -7,6 +7,7 @@ import { api } from "../../api/endpoints";
 import { queryKeys } from "../../api/queryKeys";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
+import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
 import {
   Badge,
   Button,
@@ -20,16 +21,34 @@ import { Facts, Load } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
 import { saveFile } from "../../lib/csv";
-import {
-  formatPct,
-  formatUsd,
-  friendlyModelName,
-} from "../../lib/format";
+import { formatPct, formatUsd, friendlyModelName } from "../../lib/format";
+import type { MonteCarloResponse } from "../../types/phase5b";
+
+const STALE_MSG = "Inputs changed. Recalculate to update these results.";
+
+type RiskSnapParams = {
+  dataset: string;
+  version: number | null;
+  store_id: string | null;
+  item_id: string | null;
+  model_name: string | null;
+  current_inventory: number;
+  demand_multiplier: number;
+  lead_time_delta_days: number;
+  variable_delay: boolean;
+  holding_cost_multiplier: number;
+  shortage_penalty_multiplier: number;
+  n_paths: number;
+  seed: number;
+  default_retail_price: number;
+  lost_margin_multiplier: number;
+};
 
 export function RiskAnalysis() {
   const { dataset, version, density } = useApp();
   const isMobile = useMedia("(max-width: 639px)");
   const verNum = version ? Number(version) : undefined;
+  const scopeKey = `${dataset}@${version || "latest"}`;
 
   const [skuKey, setSkuKey] = useState("");
   const [modelName, setModelName] = useState("");
@@ -41,6 +60,12 @@ export function RiskAnalysis() {
   const [shortMult, setShortMult] = useState(1.0);
   const [nPaths, setNPaths] = useState(200);
   const [seed, setSeed] = useState(42);
+  const [defaultRetailPrice, setDefaultRetailPrice] = useState(10.0);
+  const [lostMarginMultiplier, setLostMarginMultiplier] = useState(1.0);
+
+  useEffect(() => {
+    setSkuKey("");
+  }, [scopeKey]);
 
   const seriesQuery = useQuery({
     queryKey: queryKeys.series(dataset, {
@@ -57,38 +82,106 @@ export function RiskAnalysis() {
     enabled: !!dataset,
   });
 
-  const chosenSku = skuKey ? (JSON.parse(skuKey) as [string, string]) : null;
-  const mcMut = useMutation({
-    mutationFn: () =>
-      api.monteCarlo(dataset, {
-        version: verNum ?? null,
-        store_id: chosenSku?.[0] ?? null,
-        item_id: chosenSku?.[1] ?? null,
-        model_name: (modelName || null) as never,
-        strict_model: false,
-        strict_horizon: false,
-        current_inventory: onHand,
-        demand_multiplier: demandMult,
-        lead_time_delta_days: ltDelta,
-        variable_delay: variableDelay,
-        holding_cost_multiplier: holdMult,
-        shortage_penalty_multiplier: shortMult,
-        n_paths: nPaths,
-        seed,
-      }),
+  const chosenSku = useMemo(
+    () => (skuKey ? (JSON.parse(skuKey) as [string, string]) : null),
+    [skuKey],
+  );
+
+  const mcParams: RiskSnapParams = useMemo(
+    () => ({
+      dataset,
+      version: verNum ?? null,
+      store_id: chosenSku?.[0] ?? null,
+      item_id: chosenSku?.[1] ?? null,
+      model_name: modelName || null,
+      current_inventory: onHand,
+      demand_multiplier: demandMult,
+      lead_time_delta_days: ltDelta,
+      variable_delay: variableDelay,
+      holding_cost_multiplier: holdMult,
+      shortage_penalty_multiplier: shortMult,
+      n_paths: nPaths,
+      seed,
+      default_retail_price: defaultRetailPrice,
+      lost_margin_multiplier: lostMarginMultiplier,
+    }),
+    [
+      dataset,
+      verNum,
+      chosenSku,
+      modelName,
+      onHand,
+      demandMult,
+      ltDelta,
+      variableDelay,
+      holdMult,
+      shortMult,
+      nPaths,
+      seed,
+      defaultRetailPrice,
+      lostMarginMultiplier,
+    ],
+  );
+
+  const runMc = useCallback(
+    (p: RiskSnapParams, signal: AbortSignal): Promise<MonteCarloResponse> =>
+      api.monteCarlo(
+        p.dataset,
+        {
+          version: p.version,
+          store_id: p.store_id,
+          item_id: p.item_id,
+          model_name: p.model_name as never,
+          strict_model: false,
+          strict_horizon: false,
+          current_inventory: p.current_inventory,
+          demand_multiplier: p.demand_multiplier,
+          lead_time_delta_days: p.lead_time_delta_days,
+          variable_delay: p.variable_delay,
+          holding_cost_multiplier: p.holding_cost_multiplier,
+          shortage_penalty_multiplier: p.shortage_penalty_multiplier,
+          n_paths: p.n_paths,
+          seed: p.seed,
+          params: {
+            mode: "lost_sales",
+            lead_time_days: 7,
+            review_period_days: 7,
+            target_service_level: 0.9,
+            target_fill_rate: 0.95,
+            assumed_gross_margin: 0.3,
+            annual_holding_rate: 0.25,
+            fixed_ordering_cost: 2.0,
+            lost_margin_multiplier: p.lost_margin_multiplier,
+            default_retail_price: p.default_retail_price,
+            min_order_qty: 0,
+            case_pack_size: 1,
+          },
+        },
+        signal,
+      ),
+    [],
+  );
+
+  const mcSnap = useCalculationSnapshot<RiskSnapParams, MonteCarloResponse>({
+    scopeKey,
+    currentParams: mcParams,
+    runFn: runMc,
   });
 
   const exportMut = useMutation({
     mutationFn: async (fmt: "csv" | "json") => {
-      if (!mcMut.data?.result_id) return;
+      if (!mcSnap.data?.result_id || mcSnap.isStale) {
+        throw new Error(STALE_MSG);
+      }
       saveFile(
-        `risk_mc_${mcMut.data.result_id}.${fmt}`,
-        await api.exportResult(mcMut.data.result_id, fmt),
+        `risk_mc_${mcSnap.data.result_id}.${fmt}`,
+        await api.exportResult(mcSnap.data.result_id, fmt),
       );
     },
   });
 
-  const mcRaw = mcMut.data?.monte_carlo as Record<string, unknown> | undefined;
+  const mcRaw = mcSnap.data?.monte_carlo as Record<string, unknown> | undefined;
+  const mcUsed = mcSnap.snapshot;
   const policyStats = useMemo(() => {
     const raw = (mcRaw?.policy_summaries ?? mcRaw?.policies) as
       | Record<string, Record<string, unknown>>
@@ -174,11 +267,11 @@ export function RiskAnalysis() {
           </div>
           <Button
             variant="primary"
-            disabled={mcMut.isPending}
-            onClick={() => mcMut.mutate()}
+            disabled={mcSnap.isPending}
+            onClick={() => void mcSnap.execute()}
           >
             <Play />
-            {mcMut.isPending ? "Simulating…" : "Run Monte Carlo"}
+            {mcSnap.isPending ? "Simulating…" : "Run Monte Carlo"}
           </Button>
         </div>
 
@@ -199,6 +292,8 @@ export function RiskAnalysis() {
               setDemandMult(1.25);
               setLtDelta(0);
               setVariableDelay(false);
+              setHoldMult(1.0);
+              setShortMult(1.0);
             }}
           >
             Demand +25%
@@ -208,6 +303,8 @@ export function RiskAnalysis() {
               setDemandMult(1.0);
               setLtDelta(4);
               setVariableDelay(true);
+              setHoldMult(1.0);
+              setShortMult(1.0);
             }}
           >
             Supplier Delay (+4d variable)
@@ -215,6 +312,8 @@ export function RiskAnalysis() {
           <Button
             onClick={() => {
               setDemandMult(1.2);
+              setLtDelta(0);
+              setVariableDelay(false);
               setShortMult(2.5);
               setHoldMult(1.5);
             }}
@@ -226,9 +325,10 @@ export function RiskAnalysis() {
         <div className="form-grid">
           <Load query={seriesQuery}>
             {(s) => (
-              <label>
+              <label htmlFor="risk-sku">
                 Store–SKU series
                 <Select
+                  id="risk-sku"
                   value={skuKey}
                   onChange={(e) => setSkuKey(e.target.value)}
                 >
@@ -245,10 +345,11 @@ export function RiskAnalysis() {
               </label>
             )}
           </Load>
-          <label>
+          <label htmlFor="risk-model">
             Model
             <span className="param-unit">Optional override</span>
             <Select
+              id="risk-model"
               value={modelName}
               onChange={(e) => setModelName(e.target.value)}
             >
@@ -259,20 +360,22 @@ export function RiskAnalysis() {
               <option value="seasonal_tsb_7">Seasonal TSB (7d)</option>
             </Select>
           </label>
-          <label>
+          <label htmlFor="risk-on-hand">
             Opening stock
             <span className="param-unit">Units</span>
             <Input
+              id="risk-on-hand"
               type="number"
               min={0}
               value={onHand}
               onChange={(e) => setOnHand(Math.max(0, Number(e.target.value)))}
             />
           </label>
-          <label>
+          <label htmlFor="risk-demand-mult">
             Demand multiplier
             <span className="param-unit">0.2–3.0×</span>
             <Input
+              id="risk-demand-mult"
               type="number"
               step={0.1}
               min={0.2}
@@ -281,10 +384,11 @@ export function RiskAnalysis() {
               onChange={(e) => setDemandMult(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="risk-lt-delta">
             Lead-time shift
             <span className="param-unit">Days (−5 to +10)</span>
             <Input
+              id="risk-lt-delta"
               type="number"
               min={-5}
               max={10}
@@ -292,10 +396,11 @@ export function RiskAnalysis() {
               onChange={(e) => setLtDelta(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="risk-n-paths">
             Paths (CRN)
             <span className="param-unit">20–1,000</span>
             <Input
+              id="risk-n-paths"
               type="number"
               min={20}
               max={1000}
@@ -306,10 +411,11 @@ export function RiskAnalysis() {
               }
             />
           </label>
-          <label>
+          <label htmlFor="risk-hold-mult">
             Holding mult.
             <span className="param-unit">0.1–5.0×</span>
             <Input
+              id="risk-hold-mult"
               type="number"
               step={0.1}
               min={0.1}
@@ -318,10 +424,11 @@ export function RiskAnalysis() {
               onChange={(e) => setHoldMult(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="risk-short-mult">
             Shortage mult.
             <span className="param-unit">0.1–5.0×</span>
             <Input
+              id="risk-short-mult"
               type="number"
               step={0.1}
               min={0.1}
@@ -330,10 +437,11 @@ export function RiskAnalysis() {
               onChange={(e) => setShortMult(Number(e.target.value))}
             />
           </label>
-          <label>
+          <label htmlFor="risk-seed">
             Seed
             <span className="param-unit">Reproducible RNG</span>
             <Input
+              id="risk-seed"
               type="number"
               min={0}
               value={seed}
@@ -341,6 +449,46 @@ export function RiskAnalysis() {
             />
           </label>
         </div>
+
+        <details className="advanced-params">
+          <summary>Advanced cost assumptions</summary>
+          <div className="form-grid">
+            <label htmlFor="risk-default-price">
+              Fallback retail price
+              <span className="param-unit">USD (&gt; 0, used if missing)</span>
+              <Input
+                id="risk-default-price"
+                type="number"
+                min={0.01}
+                max={100000}
+                step={0.5}
+                value={defaultRetailPrice}
+                onChange={(e) =>
+                  setDefaultRetailPrice(
+                    Math.min(100000, Math.max(0.01, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+            <label htmlFor="risk-lost-mult">
+              Lost-margin multiplier
+              <span className="param-unit">Penalty factor (0–10×)</span>
+              <Input
+                id="risk-lost-mult"
+                type="number"
+                min={0}
+                max={10}
+                step={0.1}
+                value={lostMarginMultiplier}
+                onChange={(e) =>
+                  setLostMarginMultiplier(
+                    Math.min(10, Math.max(0, Number(e.target.value))),
+                  )
+                }
+              />
+            </label>
+          </div>
+        </details>
 
         <label className="check-pill">
           <input
@@ -354,19 +502,34 @@ export function RiskAnalysis() {
           </span>
         </label>
 
-        {mcMut.error && (
-          <ErrorState error={mcMut.error} retry={() => mcMut.mutate()} />
+        {mcSnap.error && (
+          <ErrorState
+            error={mcSnap.error}
+            retry={() => void mcSnap.execute()}
+          />
+        )}
+        {exportMut.error && (
+          <p role="alert" className="negative">
+            {exportMut.error.message}
+          </p>
         )}
       </Card>
 
-      {mcMut.data && (
-        <>
-          {mcMut.data.fallback_used && (
+      {mcSnap.data && mcUsed && (
+        <div className={`stack${mcSnap.isStale ? " result-stale" : ""}`}>
+          {mcSnap.isStale && (
+            <div className="callout-warn row wrap" role="status">
+              <AlertTriangle size={16} />
+              <strong>{STALE_MSG}</strong>
+              <Badge tone="warning">Outdated</Badge>
+            </div>
+          )}
+          {mcSnap.data.fallback_used && (
             <div className="callout-warn row wrap">
               <AlertTriangle size={16} />
               <span>
                 <strong>Model fallback used:</strong>{" "}
-                {friendlyModelName(mcMut.data.model_used)}.
+                {friendlyModelName(mcSnap.data.model_used)}.
               </span>
             </div>
           )}
@@ -374,18 +537,42 @@ export function RiskAnalysis() {
             <div className="row spread wrap">
               <div className="row wrap">
                 <h2>
-                  Risk distribution · {mcMut.data.store_id} ·{" "}
-                  {mcMut.data.item_id}
+                  Risk distribution · {mcSnap.data.store_id} ·{" "}
+                  {mcSnap.data.item_id}
+                  {mcSnap.isStale ? " (Outdated)" : ""}
                 </h2>
-                <Badge tone="info">{nPaths} paths</Badge>
+                <Badge tone="info">{mcUsed.n_paths} paths</Badge>
               </div>
               <div className="row wrap">
-                <Button onClick={() => exportMut.mutate("csv")}>
+                <Button
+                  disabled={mcSnap.isStale || exportMut.isPending}
+                  title={mcSnap.isStale ? STALE_MSG : undefined}
+                  onClick={() => exportMut.mutate("csv")}
+                >
                   <Download /> CSV
                 </Button>
-                <Button onClick={() => exportMut.mutate("json")}>JSON</Button>
+                <Button
+                  disabled={mcSnap.isStale || exportMut.isPending}
+                  title={mcSnap.isStale ? STALE_MSG : undefined}
+                  onClick={() => exportMut.mutate("json")}
+                >
+                  JSON
+                </Button>
               </div>
             </div>
+            <small>
+              <strong>Simulated scenario snapshot:</strong> model{" "}
+              {friendlyModelName(mcSnap.data.model_used)} · demand{" "}
+              {mcUsed.demand_multiplier}× · LT shift{" "}
+              {mcUsed.lead_time_delta_days >= 0 ? "+" : ""}
+              {mcUsed.lead_time_delta_days}d · variable delay{" "}
+              {mcUsed.variable_delay ? "on" : "off"} · holding{" "}
+              {mcUsed.holding_cost_multiplier}× · shortage{" "}
+              {mcUsed.shortage_penalty_multiplier}× · stock{" "}
+              {mcUsed.current_inventory} · seed {mcUsed.seed} · fallback price{" "}
+              {formatUsd(mcUsed.default_retail_price)} · lost-margin{" "}
+              {mcUsed.lost_margin_multiplier}×
+            </small>
             {policyStats.length > 0 && (
               <>
                 <EChartBox
@@ -395,6 +582,8 @@ export function RiskAnalysis() {
                 <DataTable
                   id="risk-mc-summary"
                   density={density}
+                  exportDisabled={mcSnap.isStale}
+                  exportDisabledReason={STALE_MSG}
                   data={policyStats}
                   columns={[
                     { accessorKey: "policy", header: "Policy", size: 200 },
@@ -433,17 +622,17 @@ export function RiskAnalysis() {
                 />
               </>
             )}
-            <small>{mcMut.data.assumptions_disclosure}</small>
+            <small>{mcSnap.data.assumptions_disclosure}</small>
             <details>
               <summary>Technical Details</summary>
               <Facts data={mcRaw ?? {}} />
               <details>
                 <summary>Raw Monte Carlo JSON</summary>
-                <pre>{JSON.stringify(mcMut.data.monte_carlo, null, 2)}</pre>
+                <pre>{JSON.stringify(mcSnap.data.monte_carlo, null, 2)}</pre>
               </details>
             </details>
           </Card>
-        </>
+        </div>
       )}
     </div>
   );

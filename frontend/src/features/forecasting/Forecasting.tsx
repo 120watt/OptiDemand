@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
-import { Download, Play, FlaskConical } from "lucide-react";
+import { Download, Play, FlaskConical, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
 import { queryKeys } from "../../api/queryKeys";
 import { useApp } from "../../app/AppContext";
 import { useMedia } from "../../hooks/useMedia";
+import { useCalculationSnapshot } from "../../hooks/useCalculationSnapshot";
 import {
   Badge,
   Button,
@@ -20,11 +21,20 @@ import {
 import { Facts, Load } from "../../components/feedback/Records";
 import { DataTable } from "../../components/tables/DataTable";
 import { EChartBox } from "../../components/charts/EChartBox";
-import { ForecastComparisonChart } from "../../components/charts/ForecastComparisonChart";
+import {
+  ForecastComparisonChart,
+  type IntervalStatusInfo,
+} from "../../components/charts/ForecastComparisonChart";
 import type { Intervals } from "../../components/charts/forecast";
 import { saveFile } from "../../lib/csv";
 import { formatNum, formatPct, friendlyModelName, plural } from "../../lib/format";
-import type { ModelArtifactItem, TrainResponse } from "../../types/phase5b";
+import type {
+  BacktestResponse,
+  ModelArtifactItem,
+  TrainResponse,
+} from "../../types/phase5b";
+
+const STALE_MSG = "Inputs changed. Recalculate to update these results.";
 
 const ALL_MODELS = [
   "last_value_naive",
@@ -43,6 +53,12 @@ const DEFAULT_SELECTED: ModelKey[] = [
   "seasonal_tsb_7",
   "lgbm_tweedie",
 ];
+
+function isAsyncJob(
+  res: TrainResponse | { job_id: string; status: string },
+): res is { job_id: string; status: string } {
+  return "job_id" in res && typeof res.job_id === "string";
+}
 
 function MetricBarChart({
   title,
@@ -135,10 +151,29 @@ function latestByModel(items: ModelArtifactItem[]): ModelArtifactItem[] {
   );
 }
 
+type BacktestSnapParams = {
+  dataset: string;
+  version: number | null;
+  models: ModelKey[];
+  horizon_days: number;
+  n_folds: number;
+};
+
+type TrainSnapParams = {
+  dataset: string;
+  version: number | null;
+  models: ModelKey[];
+  horizon_days: number;
+  validation_days: number;
+  seed: number;
+  num_boost_round: number;
+};
+
 export function Forecasting() {
   const { dataset, version, density, openJob } = useApp();
   const client = useQueryClient();
   const verNum = version ? Number(version) : undefined;
+  const scopeKey = `${dataset}@${version || "latest"}`;
 
   const [selected, setSelected] = useState<ModelKey[]>(DEFAULT_SELECTED);
   const [horizonDays, setHorizonDays] = useState(14);
@@ -147,8 +182,14 @@ export function Forecasting() {
   const [seed, setSeed] = useState(42);
   const [nFolds, setNFolds] = useState(2);
   const [skuKey, setSkuKey] = useState("");
-  const [lastTrain, setLastTrain] = useState<TrainResponse | null>(null);
+  const [chartHorizon, setChartHorizon] = useState(14);
   const [activeTab, setActiveTab] = useState("Compare Models");
+  const [exportErr, setExportErr] = useState<string | null>(null);
+  const [asyncPending, setAsyncPending] = useState(false);
+
+  useEffect(() => {
+    setSkuKey("");
+  }, [scopeKey]);
 
   const modelsQuery = useQuery({
     queryKey: queryKeys.models(dataset, verNum),
@@ -198,102 +239,242 @@ export function Forecasting() {
     [latestModels],
   );
 
-  // Pull strictly model-specific non-extrapolated intervals for the active SKU
+  // Part 2: Align interval request to the active chart horizon, keep valid direct-day intervals even when tail is extrapolated, and report exact status per model.
   const forecastIntervalQuery = useQuery({
     queryKey: queryKeys.forecasts(dataset, {
       version: verNum,
       store_id: targetSku?.store_id,
       item_id: targetSku?.item_id,
-      horizon_days: horizonDays,
+      horizon_days: chartHorizon,
       models: trainedModelNames.join(","),
     }),
     queryFn: async ({ signal }) => {
-      if (!targetSku || !trainedModelNames.length) return {} as Intervals;
-      const out: Intervals = {};
+      const intervals: Intervals = {};
+      const status: Record<string, IntervalStatusInfo> = {};
+      if (!targetSku || !trainedModelNames.length) {
+        return { intervals, status };
+      }
       await Promise.all(
         trainedModelNames.map(async (mname) => {
-          const res = await api.forecasts(
-            dataset,
-            {
-              version: verNum,
-              model_name: mname,
-              horizon_days: 28,
-              store_id: targetSku.store_id,
-              item_id: targetSku.item_id,
-              limit: 1,
-            },
-            signal,
-          );
-          const s0 = res.series[0];
-          if (!res.interval_calibration_applicable || !s0?.p10 || !s0?.p90) {
-            return;
-          }
-          const byDate: Record<
-            string,
-            { p10: number | null; p90: number | null; extrapolated: boolean }
-          > = {};
-          const futDates =
-            seriesQuery.data?.future_predictions?.[mname]?.dates ?? [];
-          futDates.forEach((dt, i) => {
-            byDate[dt] = {
-              p10: s0.p10?.[i] ?? null,
-              p90: s0.p90?.[i] ?? null,
-              extrapolated: i >= res.directly_predicted_days,
+          try {
+            const res = await api.forecasts(
+              dataset,
+              {
+                version: verNum,
+                model_name: mname,
+                horizon_days: chartHorizon,
+                store_id: targetSku.store_id,
+                item_id: targetSku.item_id,
+                limit: 1,
+              },
+              signal,
+            );
+            if (res.model_used !== mname) {
+              status[mname] = {
+                state: "fallback",
+                message: `Forecast endpoint fell back to ${friendlyModelName(res.model_used)}; intervals withheld to avoid misattribution.`,
+              };
+              return;
+            }
+            const s0 = res.series[0];
+            const directDays = res.directly_predicted_days;
+            const futDates =
+              seriesQuery.data?.future_predictions?.[mname]?.dates ?? [];
+            const hasDirect =
+              res.direct_horizon_intervals_available ??
+              Boolean(
+                s0?.p10 &&
+                  s0?.p90 &&
+                  s0.p10
+                    .slice(0, directDays)
+                    .some((v, idx) => v != null && s0.p90?.[idx] != null),
+              );
+            if (!hasDirect || !s0?.p10 || !s0?.p90 || directDays <= 0) {
+              status[mname] = {
+                state: "missing",
+                message: `No calibrated residual intervals saved for ${friendlyModelName(mname)}.`,
+              };
+              return;
+            }
+            const byDate: Record<
+              string,
+              { p10: number | null; p90: number | null; extrapolated: boolean }
+            > = {};
+            let validCount = 0;
+            futDates.slice(0, chartHorizon).forEach((dt, i) => {
+              const isExtrap = i >= directDays;
+              const lo = s0.p10?.[i] ?? null;
+              const hi = s0.p90?.[i] ?? null;
+              if (!isExtrap && lo != null && hi != null) validCount += 1;
+              byDate[dt] = {
+                p10: isExtrap ? null : lo,
+                p90: isExtrap ? null : hi,
+                extrapolated: isExtrap,
+              };
+            });
+            if (validCount === 0) {
+              status[mname] = {
+                state: "missing",
+                message: `No date-aligned direct-horizon intervals available for ${friendlyModelName(mname)}.`,
+              };
+              return;
+            }
+            intervals[mname] = byDate;
+            status[mname] = {
+              state: "ready",
+              message:
+                res.extrapolated_days > 0
+                  ? `P10–P90 bands available for direct days 1–${res.directly_predicted_days} (${plural(res.extrapolated_days, "extrapolated tail day")} excluded).`
+                  : `P10–P90 residual bands available for days 1–${validCount} (in-sample validation residuals).`,
             };
-          });
-          out[mname] = byDate;
+          } catch (err) {
+            status[mname] = {
+              state: "error",
+              message: `Failed to load intervals for ${friendlyModelName(mname)}: ${err instanceof Error ? err.message : String(err)}`,
+            };
+          }
         }),
       );
-      return out;
+      return { intervals, status };
     },
     enabled: !!dataset && !!targetSku && trainedModelNames.length > 0,
   });
 
-  const trainMut = useMutation({
-    mutationFn: (runAsync: boolean) =>
-      api.trainModels(dataset, {
+  const intervalStatusMap = useMemo(() => {
+    const out: Record<string, IntervalStatusInfo> = {};
+    if (forecastIntervalQuery.isLoading) {
+      for (const m of trainedModelNames) {
+        out[m] = {
+          state: "loading",
+          message: `Loading P10–P90 intervals for ${chartHorizon}d horizon…`,
+        };
+      }
+      return out;
+    }
+    return forecastIntervalQuery.data?.status ?? out;
+  }, [
+    forecastIntervalQuery.isLoading,
+    forecastIntervalQuery.data,
+    trainedModelNames,
+    chartHorizon,
+  ]);
+
+  const trainParams: TrainSnapParams = useMemo(
+    () => ({
+      dataset,
+      version: verNum ?? null,
+      models: [...selected].sort(),
+      horizon_days: horizonDays,
+      validation_days: validationDays,
+      seed,
+      num_boost_round: boostRounds,
+    }),
+    [dataset, verNum, selected, horizonDays, validationDays, seed, boostRounds],
+  );
+
+  const runTrainSync = useCallback(
+    async (p: TrainSnapParams, signal: AbortSignal) => {
+      const res = await api.trainModels(
+        p.dataset,
+        {
+          version: p.version,
+          models: p.models,
+          horizon_days: p.horizon_days,
+          validation_days: p.validation_days,
+          seed: p.seed,
+          num_boost_round: p.num_boost_round,
+          run_async: false,
+          idempotency_key: null,
+        },
+        signal,
+      );
+      void client.invalidateQueries({ queryKey: ["datasets", p.dataset] });
+      return res;
+    },
+    [client],
+  );
+
+  const trainSnap = useCalculationSnapshot<TrainSnapParams, TrainResponse>({
+    scopeKey,
+    currentParams: trainParams,
+    runFn: runTrainSync,
+  });
+
+  const backtestParams: BacktestSnapParams = useMemo(() => {
+    const btModels = selected.filter((m) => m !== "lgbm_tweedie");
+    return {
+      dataset,
+      version: verNum ?? null,
+      models: (btModels.length
+        ? btModels
+        : ["seasonal_naive_7", "moving_average_28"]
+      ).slice().sort() as ModelKey[],
+      horizon_days: horizonDays,
+      n_folds: nFolds,
+    };
+  }, [dataset, verNum, selected, horizonDays, nFolds]);
+
+  const runBacktest = useCallback(
+    (p: BacktestSnapParams, signal: AbortSignal): Promise<BacktestResponse> =>
+      api.backtest(
+        p.dataset,
+        {
+          version: p.version,
+          models: p.models,
+          horizon_days: p.horizon_days,
+          n_folds: p.n_folds,
+        },
+        signal,
+      ),
+    [],
+  );
+
+  const backtestSnap = useCalculationSnapshot<
+    BacktestSnapParams,
+    BacktestResponse
+  >({
+    scopeKey,
+    currentParams: backtestParams,
+    runFn: runBacktest,
+  });
+
+  const runTrainAsync = async () => {
+    setAsyncPending(true);
+    setExportErr(null);
+    try {
+      const res = await api.trainModels(dataset, {
         version: verNum ?? null,
         models: selected,
         horizon_days: horizonDays,
         validation_days: validationDays,
         seed,
         num_boost_round: boostRounds,
-        run_async: runAsync,
-        idempotency_key: runAsync ? crypto.randomUUID() : null,
-      }),
-    onSuccess: (res, runAsync) => {
-      if (runAsync && "job_id" in (res as unknown as Record<string, unknown>)) {
-        const jid = String((res as unknown as Record<string, unknown>).job_id);
-        void client.invalidateQueries({ queryKey: ["jobs"] });
-        openJob(jid);
-        return;
-      }
-      setLastTrain(res);
-      void client.invalidateQueries({ queryKey: ["datasets", dataset] });
-    },
-  });
-
-  const backtestMut = useMutation({
-    mutationFn: () => {
-      const btModels = selected.filter((m) => m !== "lgbm_tweedie");
-      return api.backtest(dataset, {
-        version: verNum ?? null,
-        models: btModels.length ? btModels : ["seasonal_naive_7", "moving_average_28"],
-        horizon_days: horizonDays,
-        n_folds: nFolds,
+        run_async: true,
+        idempotency_key: crypto.randomUUID(),
       });
-    },
-  });
+      if (isAsyncJob(res)) {
+        void client.invalidateQueries({ queryKey: ["jobs"] });
+        openJob(res.job_id);
+      }
+    } catch (err) {
+      setExportErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAsyncPending(false);
+    }
+  };
 
-  const exportMut = useMutation({
-    mutationFn: async (fmt: "csv" | "json") => {
-      if (!lastTrain?.result_id) return;
+  const handleExportTrain = async (fmt: "csv" | "json") => {
+    if (!trainSnap.data?.result_id || trainSnap.isStale) return;
+    setExportErr(null);
+    try {
       saveFile(
-        `forecast_${lastTrain.result_id}.${fmt}`,
-        await api.exportResult(lastTrain.result_id, fmt),
+        `forecast_${trainSnap.data.result_id}.${fmt}`,
+        await api.exportResult(trainSnap.data.result_id, fmt),
       );
-    },
-  });
+    } catch (err) {
+      setExportErr(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   if (!dataset) {
     return (
@@ -319,6 +500,7 @@ export function Forecasting() {
 
   const chartLabels = latestModels.map((m) => friendlyModelName(m.model_name));
   const bestRmseName = latestModels[0]?.model_name ?? null;
+  const lastTrain = trainSnap.data;
 
   const leaderboardRows = latestModels.map((m) => ({
     model_name: m.model_name,
@@ -345,11 +527,20 @@ export function Forecasting() {
               {lastTrain.validation_days_note}
             </div>
           )}
-          {lastTrain && (
-            <Card className="stack">
+          {lastTrain && trainSnap.snapshot && (
+            <Card
+              className={`stack${trainSnap.isStale ? " result-stale" : ""}`}
+            >
+              {trainSnap.isStale && (
+                <div className="callout-warn row wrap" role="status">
+                  <AlertTriangle size={16} />
+                  <strong>{STALE_MSG}</strong>
+                </div>
+              )}
               <div className="row spread wrap">
                 <div className="row wrap">
                   <h2>Latest training run</h2>
+                  {trainSnap.isStale && <Badge tone="warning">Outdated</Badge>}
                   {lastTrain.best_model_by_rmse && (
                     <Badge tone="positive">
                       Best RMSE:{" "}
@@ -359,19 +550,27 @@ export function Forecasting() {
                 </div>
                 <div className="row wrap">
                   <Button
-                    disabled={exportMut.isPending}
-                    onClick={() => exportMut.mutate("csv")}
+                    disabled={trainSnap.isStale}
+                    title={trainSnap.isStale ? STALE_MSG : undefined}
+                    onClick={() => void handleExportTrain("csv")}
                   >
                     <Download /> Export CSV
                   </Button>
                   <Button
-                    disabled={exportMut.isPending}
-                    onClick={() => exportMut.mutate("json")}
+                    disabled={trainSnap.isStale}
+                    title={trainSnap.isStale ? STALE_MSG : undefined}
+                    onClick={() => void handleExportTrain("json")}
                   >
                     Export JSON
                   </Button>
                 </div>
               </div>
+              <small>
+                Submitted run: {trainSnap.snapshot.horizon_days}d horizon ·{" "}
+                {trainSnap.snapshot.validation_days}d validation ·{" "}
+                {trainSnap.snapshot.num_boost_round} trees · seed{" "}
+                {trainSnap.snapshot.seed}
+              </small>
               <p>{lastTrain.ranking_note}</p>
               {lastTrain.model_results.some((r) => r.status !== "trained") && (
                 <div className="callout-warn stack">
@@ -462,7 +661,7 @@ export function Forecasting() {
                       size: 92,
                       cell: ({ row }) => (
                         <span className="tabular-nums">
-                          {row.original.train_rows.toLocaleString()}
+                          {row.original.train_rows.toLocaleString("en-US")}
                         </span>
                       ),
                     },
@@ -561,9 +760,10 @@ export function Forecasting() {
             return (
               <div className="stack">
                 <div className="row wrap spread">
-                  <label style={{ minWidth: 240 }}>
+                  <label htmlFor="fc-sku-select" style={{ minWidth: 240 }}>
                     Select Store–SKU series
                     <Select
+                      id="fc-sku-select"
                       value={currentVal}
                       onChange={(e) => setSkuKey(e.target.value)}
                     >
@@ -593,7 +793,10 @@ export function Forecasting() {
                 </div>
                 <ForecastComparisonChart
                   data={s}
-                  intervals={forecastIntervalQuery.data}
+                  intervals={forecastIntervalQuery.data?.intervals}
+                  horizon={chartHorizon}
+                  onHorizonChange={setChartHorizon}
+                  intervalStatusByModel={intervalStatusMap}
                 />
               </div>
             );
@@ -605,7 +808,15 @@ export function Forecasting() {
       label: "Backtest & Calibration",
       content: (
         <div className="stack">
-          <Card className="stack">
+          <Card
+            className={`stack${backtestSnap.isStale ? " result-stale" : ""}`}
+          >
+            {backtestSnap.isStale && (
+              <div className="callout-warn row wrap" role="status">
+                <AlertTriangle size={16} />
+                <strong>{STALE_MSG}</strong>
+              </div>
+            )}
             <div className="row spread wrap">
               <div>
                 <h2>Rolling-origin baseline backtest</h2>
@@ -616,9 +827,10 @@ export function Forecasting() {
                 </small>
               </div>
               <div className="row wrap">
-                <label>
+                <label htmlFor="bt-folds">
                   Folds
                   <Select
+                    id="bt-folds"
                     value={nFolds}
                     onChange={(e) => setNFolds(Number(e.target.value))}
                   >
@@ -630,27 +842,39 @@ export function Forecasting() {
                   </Select>
                 </label>
                 <Button
-                  disabled={backtestMut.isPending}
-                  onClick={() => backtestMut.mutate()}
+                  disabled={backtestSnap.isPending}
+                  onClick={() => void backtestSnap.execute()}
                 >
                   <FlaskConical />
-                  {backtestMut.isPending ? "Running…" : "Run Backtest"}
+                  {backtestSnap.isPending ? "Running…" : "Run Backtest"}
                 </Button>
               </div>
             </div>
-            {backtestMut.error && (
+            {backtestSnap.error && (
               <ErrorState
-                error={backtestMut.error}
-                retry={() => backtestMut.mutate()}
+                error={backtestSnap.error}
+                retry={() => void backtestSnap.execute()}
               />
             )}
-            {backtestMut.data && (
-              <Facts
-                data={
-                  (backtestMut.data.summary ??
-                    backtestMut.data) as Record<string, unknown>
-                }
-              />
+            {backtestSnap.data && backtestSnap.snapshot && (
+              <div className="stack">
+                <div className="row wrap">
+                  <Badge tone={backtestSnap.isStale ? "warning" : "info"}>
+                    {backtestSnap.isStale ? "Outdated snapshot" : "Current snapshot"}
+                  </Badge>
+                  <small>
+                    Executed with {plural(backtestSnap.snapshot.n_folds, "fold")}{" "}
+                    · {backtestSnap.snapshot.horizon_days}d horizon ·{" "}
+                    {backtestSnap.snapshot.models.map(friendlyModelName).join(", ")}
+                  </small>
+                </div>
+                <Facts
+                  data={
+                    (backtestSnap.data.summary ??
+                      backtestSnap.data) as Record<string, unknown>
+                  }
+                />
+              </div>
             )}
           </Card>
           <Card className="stack">
@@ -745,15 +969,15 @@ export function Forecasting() {
           <div className="row wrap">
             <Button
               variant="primary"
-              disabled={trainMut.isPending}
-              onClick={() => trainMut.mutate(false)}
+              disabled={trainSnap.isPending || asyncPending}
+              onClick={() => void trainSnap.execute()}
             >
               <Play />
-              {trainMut.isPending ? "Training…" : "Train & Evaluate"}
+              {trainSnap.isPending ? "Training…" : "Train & Evaluate"}
             </Button>
             <Button
-              disabled={trainMut.isPending}
-              onClick={() => trainMut.mutate(true)}
+              disabled={trainSnap.isPending || asyncPending}
+              onClick={() => void runTrainAsync()}
             >
               Run in Background
             </Button>
@@ -829,12 +1053,13 @@ export function Forecasting() {
           </label>
         </div>
 
-        {trainMut.error && (
+        {trainSnap.error && (
           <ErrorState
-            error={trainMut.error}
-            retry={() => trainMut.mutate(false)}
+            error={trainSnap.error}
+            retry={() => void trainSnap.execute()}
           />
         )}
+        {exportErr && <p role="alert">{exportErr}</p>}
       </Card>
 
       <Tabs items={tabs} value={activeTab} onValueChange={setActiveTab} />

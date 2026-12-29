@@ -29,6 +29,8 @@ type Props<T> = {
   onRowClick?: (item: T) => void;
   density?: Density;
   pageSize?: number;
+  exportDisabled?: boolean;
+  exportDisabledReason?: string;
 };
 function title<T>(c: Column<T>) {
   return typeof c.columnDef.header === "string" ? c.columnDef.header : c.id;
@@ -50,6 +52,8 @@ export function DataTable<T>({
   onRowClick,
   density,
   pageSize = 10,
+  exportDisabled = false,
+  exportDisabledReason,
 }: Props<T>) {
   const key = "optidemand.views." + id;
   const [views, setViews] = useState(() => presets(key));
@@ -242,7 +246,10 @@ export function DataTable<T>({
         </Button>
         <Button
           onClick={exportCSV}
-          disabled={!table.getFilteredRowModel().rows.length}
+          title={exportDisabled ? exportDisabledReason : undefined}
+          disabled={
+            exportDisabled || !table.getFilteredRowModel().rows.length
+          }
         >
           <Download />
           Export CSV
