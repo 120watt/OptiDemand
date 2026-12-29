@@ -51,3 +51,5 @@ Thumbs.db
 *.log
 *.tmp
 docs/openapi_v1.json
+
+samples/Showcase_*

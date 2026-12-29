@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
 import { Download, Play, FlaskConical, AlertTriangle } from "lucide-react";
 import { api } from "../../api/endpoints";
@@ -196,6 +196,7 @@ export function Forecasting() {
   const [chartHorizon, setChartHorizon] = useState(14);
   const [includeExtension, setIncludeExtension] = useState(false);
   const [baselineModel, setBaselineModel] = useState("seasonal_naive_7");
+  const [search] = useSearchParams();
   const [activeTab, setActiveTab] = useState("SKU Forecast");
   const [exportErr, setExportErr] = useState<string | null>(null);
   const [asyncPending, setAsyncPending] = useState(false);
@@ -472,6 +473,7 @@ export function Forecasting() {
     ?? boosters.find(m => m.model_name === "xgb_tweedie") ?? boosters[0];
   const explainId = explanation?.model_artifact_id ?? explanation?.id;
   const chooseModel = (model: string) => setChoice({scope: scopeKey, model});
+  const showShap = !userChoseTab && search.get("tab") === "shap";
   const explainQuery = useQuery({
     queryKey: queryKeys.explain(dataset, {
       model_artifact_id: explainId,
@@ -495,7 +497,7 @@ export function Forecasting() {
     enabled:
       !!dataset &&
       !!explainId && !!targetSku &&
-      activeTab === "Explainability",
+      (showShap || (userChoseTab && activeTab === "SHAP Explainability")),
   });
 
   const bestWmapeModel = useMemo(() => {
@@ -534,6 +536,7 @@ export function Forecasting() {
   const bestRmseName = latestModels[0]?.model_name ?? null;
   const effectiveTab = userChoseTab
     ? activeTab
+    : showShap ? "SHAP Explainability"
     : modelsQuery.isSuccess && latestModels.length === 0
       ? "Training & Configuration"
       : "SKU Forecast";
@@ -1182,7 +1185,7 @@ export function Forecasting() {
       ),
     },
     {
-      label: "Explainability",
+      label: "SHAP Explainability",
       content: !(
         trainedModelNames.includes("xgb_tweedie") ||
         trainedModelNames.includes("lgbm_tweedie")
@@ -1392,6 +1395,14 @@ export function Forecasting() {
               >
                 <Play size={14} /> Train / Retrain
               </Button>
+              {explainId && (
+                <Button onClick={() => {
+                  setUserChoseTab(true);
+                  setActiveTab("SHAP Explainability");
+                }}>
+                  View SHAP
+                </Button>
+              )}
             </div>
           </Card>
         </div>

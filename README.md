@@ -4,7 +4,17 @@
 
 On Windows, run `Start-Docker.cmd` with Docker Desktop running. This starts LightGBM and XGBoost together and opens the browser after checking readiness at http://127.0.0.1:8080/ (default port). `Stop-Docker.cmd` stops the optidemand project without removing its containers or named volumes. For the default XGBoost and statistical build, use `docker compose up -d --build --wait`. Native users can install `python -m pip install -e ".[app,local-boost]"`.
 
-Use only trusted local storage and datasets. Read [the LightGBM disclosure](docs/SECURITY_AND_DEPLOYMENT.md) before importing data. Select one or more models in Training & Configuration. Compare runs on the same validation window, then choose a trained booster under Explainability.
+Use only trusted local storage and datasets. Read [the LightGBM disclosure](docs/SECURITY_AND_DEPLOYMENT.md) before importing data. Select one or more models in Training & Configuration. Compare runs on the same validation window, then choose a trained booster under SHAP Explainability.
+
+### Local dataset showcase
+
+Run `python scripts/prepare_showcase.py` from the repository root with the app installed. Supply the original M5 sales_train_evaluation.csv in data/raw/m5 and store_item_demand_train.csv, online_retail_uci.csv and superstore_sales.csv in data/external_test. Generated CSVs stay in samples/ on the host, excluded from Git and images. With the default Docker mount, open **Datasets → Local & downloaded datasets → Re-check paths → Import into workspace** for each Showcase entry.
+
+- M5 uses the benchmark sample of 108 series over 504 days. The historical full M5 summary stays in Research.
+- Store Item covers the first two stores and last 504 days.
+- Online Retail uses 60 frequent UK stock codes with positive sales and prices. Superstore uses region and subcategory as the series key. Both aggregate by day, choose series by active days in the first half, and treat absent transactions as zero sales. This assumption can include closures and unavailable products.
+
+Train LightGBM and XGBoost under **Forecasting → Training & Configuration**, then choose **View SHAP**. Switch boosters with **Explain model** and scroll past global gain importance for signed TreeSHAP contributions. Append `&tab=shap` to a forecasting URL containing the dataset ID to open this tab directly.
 
 The [108-series benchmark](docs/mini_benchmark.md) is separate from the historical M5 results below. Seasonal TSB led model selection. XGBoost led the final accuracy check.
 
