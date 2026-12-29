@@ -214,3 +214,35 @@ def test_masked_production_cleanup_attempts_every_project(tmp_path, failure):
         assert f"{project} {file} {port} {length} down -v --remove-orphans" in result.stdout
         for query in ("ps -aq", "volume ls -q", "network ls -q"):
             assert f"{query} --filter label=com.docker.compose.project={project}" in result.stderr
+
+
+@pytest.mark.parametrize("failure", ["none", "leftovers", "dev_down"])
+def test_empty_prod_key_skips_prod_down_but_checks_resources(tmp_path, failure):
+    job = workflow("release")["jobs"]["build-and-verify"]
+    cleanup = job["steps"][-1]
+    double = """
+    docker() {
+      if [[ "$1" == compose ]]; then
+        echo "$3 $5 $OPTIDEMAND_WEB_PORT ${#OPTIDEMAND_API_KEY} ${*:6}"
+        if [[ "$3" == optidemand_verify_a && "$FAILURE" == dev_down ]]; then return 1; fi
+      else
+        echo "$*" >&2
+        if [[ "$FAILURE" == leftovers && "$*" == *"optidemand_verify_prod"* && "$1" == volume ]]; then
+          echo residual-prod-vol
+        fi
+      fi
+    }
+    """
+    bash = "bash"
+    if os.name == "nt":
+        bash = str(Path(shutil.which("git")).parents[1] / "bin/bash.exe")
+    result = subprocess.run(
+        [bash, "-ec", double + cleanup["run"]], cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, **job["env"], "PROD_KEY": "", "FAILURE": failure}, check=False,
+    )
+    assert result.returncode == (0 if failure == "none" else 1), result.stderr
+    assert "optidemand_verify_prod compose.prod.yaml" not in result.stdout
+    if failure == "leftovers":
+        assert "::error::optidemand_verify_prod still has resources" in result.stdout
+    for query in ("ps -aq", "volume ls -q", "network ls -q"):
+        assert f"{query} --filter label=com.docker.compose.project=optidemand_verify_prod" in result.stderr

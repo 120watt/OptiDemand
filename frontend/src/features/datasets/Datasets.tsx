@@ -131,6 +131,14 @@ function Library({ items }: { items: Dataset[] }) {
               accessorKey: "latest_version.original_filename",
               header: "Source File",
               size: 112,
+              cell: ({ row }) => {
+                const file = row.original.latest_version?.original_filename ?? "—";
+                return (
+                  <span className="truncate" title={file}>
+                    {file}
+                  </span>
+                );
+              },
             },
             {
               accessorKey: "latest_version.row_count",
@@ -151,7 +159,15 @@ function Library({ items }: { items: Dataset[] }) {
                     )
                   : "—",
               header: "Date Range",
-              size: 168,
+              size: 176,
+              cell: ({ getValue }) => {
+                const range = String(getValue() ?? "—");
+                return (
+                  <span className="truncate" title={range}>
+                    {range}
+                  </span>
+                );
+              },
             },
             {
               accessorKey: "updated_at",

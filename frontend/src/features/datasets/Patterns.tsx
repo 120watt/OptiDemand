@@ -33,10 +33,9 @@ function Plot({
       ...(horizontal
         ? { width: labelW, overflow: "truncate" as const, hideOverlap: false }
         : {
-            interval: points.length <= 4 ? 0 : ("auto" as const),
-            width: points.length <= 4 ? 86 : undefined,
+            width: isMobile ? 64 : isNarrow ? 76 : 110,
             overflow: "truncate" as const,
-            hideOverlap: points.length > 4,
+            hideOverlap: true,
           }),
       fontSize: isMobile ? 10 : 12,
     },
