@@ -1,6 +1,8 @@
 export type Fields = Record<string, unknown>;
 
 export interface ModelMetrics {
+  training_seconds?: number;
+  artifact_bytes?: number;
   rmse: number;
   mae: number;
   wmape: number | null;

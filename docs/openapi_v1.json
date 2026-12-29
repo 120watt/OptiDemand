@@ -3,7 +3,7 @@
   "info": {
     "title": "OptiDemand API",
     "description": "Production-oriented REST API for retail demand forecasting, probabilistic uncertainty, inventory optimization, and persistent background job orchestration. Customer-uploaded datasets are isolated strictly from official read-only M5 benchmarks.",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "paths": {
     "/api/v1/health": {

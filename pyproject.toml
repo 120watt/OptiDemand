@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "optidemand"
-version = "1.0.0"
+version = "1.1.0"
 description = "Reproducible retail demand forecasting, probabilistic uncertainty, hierarchical reconciliation, and inventory optimization platform built on official M5 data."
 requires-python = ">=3.12,<3.13"
 license = { text = "MIT" }
@@ -21,6 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+local-boost = ["lightgbm==4.7.0"]
 app = [
     "xgboost-cpu>=3.2,<4.0",
     "fastapi>=0.115",

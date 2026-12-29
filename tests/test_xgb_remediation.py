@@ -41,7 +41,9 @@ def test_app_extra_excludes_lightgbm_and_uses_xgboost_cpu() -> None:
     assert not any(d.startswith("lightgbm") for d in app_deps), "lightgbm must not be in .[app]"
     assert any(d.startswith("xgboost-cpu") for d in app_deps), "xgboost-cpu must be in .[app]"
     assert any(d.startswith("xgboost-cpu") for d in ml_deps), "ml extra must match xgboost-cpu"
-    assert not any(d.startswith("xgboost>=") for d in ml_deps), "avoid xgboost vs xgboost-cpu collision"
+    assert not any(d.startswith("xgboost>=") for d in ml_deps), (
+        "avoid xgboost vs xgboost-cpu collision"
+    )
     assert any(d.startswith("lightgbm") for d in ml_deps), "keep lightgbm optional in .[ml]"
 
 
@@ -67,7 +69,16 @@ def test_seasonal_tsb_and_missing_lightgbm_guard(monkeypatch: pytest.MonkeyPatch
     assert "CVE-2026-92786" in exc_info.value.message
 
 
-def test_xgb_tweedie_train_forecast_treeshap_inventory_and_tamper_guard(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "name,fmt,method",
+    [
+        ("xgb_tweedie", "xgb_json", "xgboost_native_gain_and_pred_contribs"),
+        ("lgbm_tweedie", "lgb_txt", "lightgbm_native_gain_and_pred_contrib"),
+    ],
+)
+def test_native_model_workflow(tmp_path: Path, name: str, fmt: str, method: str) -> None:
+    if name == "lgbm_tweedie":
+        pytest.importorskip("lightgbm")
     s = _settings(tmp_path)
     with TestClient(create_app(s)) as client:
         up = client.post(
@@ -81,7 +92,7 @@ def test_xgb_tweedie_train_forecast_treeshap_inventory_and_tamper_guard(tmp_path
         tr = client.post(
             f"/api/v1/datasets/{ds_id}/train",
             json={
-                "models": ["seasonal_naive_7", "xgb_tweedie"],
+                "models": ["seasonal_naive_7", name],
                 "horizon_days": 14,
                 "validation_days": 14,
                 "num_boost_round": 40,
@@ -89,51 +100,69 @@ def test_xgb_tweedie_train_forecast_treeshap_inventory_and_tamper_guard(tmp_path
         )
         assert tr.status_code == 200
         tj = tr.json()
-        xgb_res = next(m for m in tj["model_results"] if m["model_name"] == "xgb_tweedie")
+        xgb_res = next(m for m in tj["model_results"] if m["model_name"] == name)
         assert xgb_res["status"] == "trained"
-        assert xgb_res["artifact_format"] == "xgb_json"
+        assert xgb_res["artifact_format"] == fmt
         assert math.isfinite(xgb_res["metrics"]["rmse"])
-        assert "xgb_tweedie_features_used" in tj["feature_usage_disclosure"]
+        assert f"{name}_features_used" in tj["feature_usage_disclosure"]
 
-        fc = client.get(f"/api/v1/datasets/{ds_id}/forecasts", params={"model_name": "xgb_tweedie", "horizon_days": 14})
+        fc = client.get(
+            f"/api/v1/datasets/{ds_id}/forecasts", params={"model_name": name, "horizon_days": 14}
+        )
         assert fc.status_code == 200
         fj = fc.json()
-        assert fj["model_used"] == "xgb_tweedie"
+        assert fj["model_used"] == name
         assert fj["direct_horizon_intervals_available"] is True
         lead = fj["series"][0]
 
         ex = client.get(
             f"/api/v1/datasets/{ds_id}/explain",
-            params={"store_id": lead["store_id"], "item_id": lead["item_id"], "horizon_step": 1},
+            params={
+                "model_name": name,
+                "store_id": lead["store_id"],
+                "item_id": lead["item_id"],
+                "horizon_step": 1,
+            },
         )
         assert ex.status_code == 200
         ej = ex.json()
         assert ej["available"] is True
-        assert ej["model_name"] == "xgb_tweedie"
-        assert ej["method"] == "xgboost_native_gain_and_pred_contribs"
+        assert ej["model_name"] == name
+        assert ej["method"] == method
         sc = ej["sku_contributions"]
-        contrib_sum = sc["base_raw_margin"] + sum(c["contribution_margin"] for c in sc["contributions"])
+        contrib_sum = sc["base_raw_margin"] + sum(
+            c["contribution_margin"] for c in sc["contributions"]
+        )
         assert math.isclose(contrib_sum, sc["predicted_raw_margin"], rel_tol=1e-5, abs_tol=1e-5)
-        assert math.isclose(math.exp(sc["predicted_raw_margin"]), sc["saved_forecast_units"], rel_tol=1e-5, abs_tol=1e-5)
+        assert math.isclose(
+            math.exp(sc["predicted_raw_margin"]),
+            sc["saved_forecast_units"],
+            rel_tol=1e-5,
+            abs_tol=1e-5,
+        )
 
         sim = client.post(
             f"/api/v1/datasets/{ds_id}/inventory/simulate",
-            json={"model_name": "xgb_tweedie", "eval_days": 14},
+            json={"model_name": name, "eval_days": 14},
         )
         assert sim.status_code == 200
-        assert sim.json()["model_used"] == "xgb_tweedie_oof_val"
+        assert sim.json()["model_used"] == f"{name}_oof_val"
         assert sim.json()["fallback_used"] is False
 
-        # Malformed crafted booster JSON is rejected fail-closed with HTTP 409
-        bad_json = tmp_path / "crafted.xgb.json"
-        bad_json.write_text(
-            json.dumps({"learner": {"gradient_booster": {"model": {"trees": [{"left_children": [-9999999]}]}}}}),
-            encoding="utf-8",
-        )
-        with pytest.raises(APIError) as exc_info:
-            explain_custom_xgb(tmp_path / "unused.parquet", bad_json)
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "artifact_integrity_error"
+
+def test_invalid_xgb_json(tmp_path: Path) -> None:
+    # Malformed crafted booster JSON is rejected fail-closed with HTTP 409
+    bad_json = tmp_path / "crafted.xgb.json"
+    bad_json.write_text(
+        json.dumps(
+            {"learner": {"gradient_booster": {"model": {"trees": [{"left_children": [-9999999]}]}}}}
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(APIError) as exc_info:
+        explain_custom_xgb(tmp_path / "unused.parquet", bad_json)
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "artifact_integrity_error"
 
 
 def test_workflows_use_node24_actions_and_block_lightgbm_in_container() -> None:

@@ -464,8 +464,16 @@ export function Forecasting() {
     }
   };
 
+  const [choice, setChoice] = useState({scope: "", model: ""});
+  const preferred = choice.scope === scopeKey ? choice.model : urlModel;
+  const boosters = latestModels.filter(m => ["xgb_tweedie", "lgbm_tweedie"].includes(m.model_name));
+  const explanation = boosters.find(m => m.model_name === preferred)
+    ?? boosters.find(m => m.model_name === "xgb_tweedie") ?? boosters[0];
+  const explainId = explanation?.model_artifact_id ?? explanation?.id;
+  const chooseModel = (model: string) => setChoice({scope: scopeKey, model});
   const explainQuery = useQuery({
     queryKey: queryKeys.explain(dataset, {
+      model_artifact_id: explainId,
       version: verNum,
       store_id: targetSku?.store_id,
       item_id: targetSku?.item_id,
@@ -475,6 +483,7 @@ export function Forecasting() {
       api.explain(
         dataset,
         {
+          model_artifact_id: explainId,
           version: verNum,
           store_id: targetSku?.store_id,
           item_id: targetSku?.item_id,
@@ -484,8 +493,7 @@ export function Forecasting() {
       ),
     enabled:
       !!dataset &&
-      (trainedModelNames.includes("xgb_tweedie") ||
-        trainedModelNames.includes("lgbm_tweedie")) &&
+      !!explainId && !!targetSku &&
       activeTab === "Explainability",
   });
 
@@ -585,6 +593,7 @@ export function Forecasting() {
       </div>
 
       <div className="row wrap">
+        <Button onClick={() => setSelected([...ALL_MODELS])}>Select all (requires local LightGBM)</Button>
         {ALL_MODELS.map((m) => (
           <label key={m} className="check-pill">
             <input
@@ -720,6 +729,8 @@ export function Forecasting() {
                 ) : null}
                 <ForecastComparisonChart
                   key={urlModel ? `${scopeKey}:${urlModel}` : scopeKey}
+                  initialModel={preferred}
+                  onModelChange={chooseModel}
                   data={s}
                   intervals={forecastIntervalQuery.data?.intervals}
                   horizon={chartHorizon}
@@ -829,6 +840,18 @@ export function Forecasting() {
                     production policy.
                   </div>
                 )}
+              <Card className="stack">
+                {bestWmapeModel && latestModels.length > 1 && (
+                  new Set(latestModels.map(m => m.experiment_id)).size === 1
+                    ? <strong>Recommended by validation WMAPE · {friendlyModelName(bestWmapeModel.model_name)} has the lowest absolute error relative to sales.</strong>
+                    : <small>Results span different runs. Train the models together for a comparable recommendation.</small>
+                )}
+                <small>Training and validation time · model file size</small>
+                {latestModels.map(m => <div className="row spread wrap" key={m.id}>
+                  <strong>{friendlyModelName(m.model_name)}</strong>
+                  <span>{m.metrics?.training_seconds?.toFixed(3) ?? "—"} s · {m.metrics?.artifact_bytes == null ? "—" : (m.metrics.artifact_bytes / 1024).toFixed(1)} KiB</span>
+                </div>)}
+              </Card>
               <div className="metrics-grid-2">
                 <MetricBarChart
                   title="WMAPE"
@@ -1163,7 +1186,7 @@ export function Forecasting() {
         trainedModelNames.includes("xgb_tweedie") ||
         trainedModelNames.includes("lgbm_tweedie")
       ) ? (
-        <EmptyState title="XGBoost Tweedie not trained for this dataset version">
+        <EmptyState title="No boosting model trained for this dataset version">
           <p>
             Feature importance and per-SKU TreeSHAP log-link contributions come
             directly from this dataset&apos;s own native XGBoost (or optional
@@ -1172,6 +1195,12 @@ export function Forecasting() {
           </p>
         </EmptyState>
       ) : (
+        <div className="stack">
+        <label>Explain model
+          <Select value={explanation?.model_name ?? ""} onChange={e => chooseModel(e.target.value)}>
+            {boosters.map(m => <option key={m.id} value={m.model_name}>{friendlyModelName(m.model_name)}</option>)}
+          </Select>
+        </label>
         <Load query={explainQuery}>
           {(ex) =>
             !ex.available ? (
@@ -1289,6 +1318,7 @@ export function Forecasting() {
             )
           }
         </Load>
+        </div>
       ),
     },
     {

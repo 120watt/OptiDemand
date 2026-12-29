@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -282,7 +283,7 @@ def _load_optional_lightgbm():
         raise APIError(
             422,
             "optional_dependency_missing",
-            "lgbm_tweedie is not installed in this hardened production runtime (LightGBM <= 4.7.0 is affected by unpatched CVE-2026-92786). Use xgb_tweedie (XGBoost Tweedie p=1.2) instead, or install the optional `ml` extra locally.",
+            "lgbm_tweedie is not installed in this hardened production runtime (LightGBM <= 4.7.0 is affected by unpatched CVE-2026-92786). Use xgb_tweedie (XGBoost Tweedie p=1.2) instead, or install the optional `local-boost` extra locally.",
         ) from exc
 
 
@@ -659,6 +660,7 @@ def _train_staged(
     artifacts_to_register: list[dict[str, Any]] = []
 
     for mname in requested_models:
+        started = perf_counter()
         m_eval = panel.active_wide[:, origin_t:t_len].copy()
         is_xgb = mname == "xgb_tweedie"
         is_lgb = mname == "lgbm_tweedie"
@@ -927,6 +929,8 @@ def _train_staged(
         )
         metrics_full = {
             **pts,
+            "training_seconds": perf_counter() - started,
+            "artifact_bytes": art_path.stat().st_size,
             **run_info,
             "manifest_sha256": sha256_file(manifest_path),
             "calibration": calibration,

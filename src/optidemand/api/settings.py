@@ -45,7 +45,7 @@ class APISettings(BaseSettings):
     )
 
     app_name: str = "OptiDemand API"
-    app_version: str = "1.0.0"
+    app_version: str = "1.1.0"
     environment: str = "development"  # development | staging | production | test
     debug: bool = False
 

@@ -18,6 +18,8 @@ export type IntervalStatusInfo = {
 };
 
 export function ForecastComparisonChart({
+  initialModel,
+  onModelChange,
   data,
   intervals,
   horizon: controlledHorizon,
@@ -28,6 +30,8 @@ export function ForecastComparisonChart({
   crossLinks,
   buildCrossLinks,
 }: {
+  initialModel?: string | null;
+  onModelChange?: (model: string) => void;
   data: SkuSeries;
   intervals?: Intervals;
   horizon?: number;
@@ -42,7 +46,7 @@ export function ForecastComparisonChart({
   };
 }) {
   const { theme } = useApp();
-  const [selected, setSelected] = useState("xgb_tweedie");
+  const [selected, setSelected] = useState(initialModel || "xgb_tweedie");
   const [compare, setCompare] = useState("");
   const [all, setAll] = useState(false);
   const [history, setHistory] = useState(56);
@@ -117,6 +121,7 @@ export function ForecastComparisonChart({
             value={primary ?? ""}
             onChange={(e) => {
               setSelected(e.target.value);
+              onModelChange?.(e.target.value);
               setCompare("");
               setBand(false);
             }}
