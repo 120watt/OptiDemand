@@ -721,6 +721,23 @@ export function InventoryPlanner() {
                           <small>2. + Safety Stock</small>
                           <strong>{formatNum(Number(steps.safety_stock ?? 0), 2)}</strong>
                         </div>
+                        {steps.signed_target_adjustment != null && (
+                          <div className="order-step">
+                            <small>
+                              2b. Target Adj. (
+                              {steps.selected_target_source === "fill_rate"
+                                ? "fill rate"
+                                : steps.selected_target_source === "cycle_service_level"
+                                  ? "cycle SL"
+                                  : "tied"}
+                              )
+                            </small>
+                            <strong>
+                              {Number(steps.signed_target_adjustment) >= 0 ? "+" : ""}
+                              {formatNum(Number(steps.signed_target_adjustment), 4)}
+                            </strong>
+                          </div>
+                        )}
                         <div className="order-step">
                           <small>3. − Inventory Position</small>
                           <strong>{formatNum(Number(steps.inventory_position ?? 0), 2)}</strong>
@@ -744,6 +761,21 @@ export function InventoryPlanner() {
                           </strong>
                         </div>
                       </div>
+                      {steps.order_up_to_cycle_sl != null && (
+                        <small>
+                          Target basis:{" "}
+                          {steps.selected_target_source === "fill_rate"
+                            ? "Fill-rate target"
+                            : steps.selected_target_source === "cycle_service_level"
+                              ? "Cycle service level target"
+                              : "Cycle SL and fill-rate targets tied"}{" "}
+                          (cycle SL S={formatNum(Number(steps.order_up_to_cycle_sl), 4)}
+                          {steps.order_up_to_fill_rate != null
+                            ? `, fill-rate S=${formatNum(Number(steps.order_up_to_fill_rate), 4)}`
+                            : ""}
+                          , selected S={formatNum(Number(steps.target_order_up_to ?? 0), 4)}).
+                        </small>
+                      )}
                     </div>
                   );
                 })()}

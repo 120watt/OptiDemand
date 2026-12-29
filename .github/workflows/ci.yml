@@ -21,11 +21,11 @@ jobs:
           pip install -e ".[ml,api,dev]"
       - name: Lint (Ruff)
         run: ruff check src tests scripts alembic
-      - name: Deterministic unit & API integration tests (no Kaggle data required)
+      - name: Deterministic unit & API integration tests (no Kaggle/M5 data required)
         env:
           OPTIDEMAND_ENVIRONMENT: test
           OPTIDEMAND_ENABLE_DISPATCHER: "false"
-        run: pytest -m "not slow" -q
+        run: pytest -m "not slow and not requires_m5_artifacts" -q
 
   frontend:
     name: Frontend (Typecheck + Lint + Vitest + Build)

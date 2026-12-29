@@ -235,6 +235,71 @@ export interface MonteCarloResponse {
   result_id: string;
 }
 
+export interface PairedStat {
+  n_pairs: number;
+  baseline_mean: number | null;
+  stress_mean: number | null;
+  mean_delta: number | null;
+  sd_delta: number | null;
+  mc_se_delta: number | null;
+  ci95_low_mc: number | null;
+  ci95_high_mc: number | null;
+}
+
+export type PolicyId =
+  | "seasonal_naive_7"
+  | "lgbm_forecast_driven"
+  | "ss_policy";
+
+export interface PolicyComparison {
+  policy_id: PolicyId;
+  forecast_model_used: string;
+  relevant_cost: PairedStat;
+  fill_rate: PairedStat;
+  cycle_service_level: PairedStat;
+  units_short: PairedStat;
+  stockout_probability: PairedStat;
+  baseline_p95_cost: number;
+  stress_p95_cost: number;
+  p95_cost_delta: number;
+  probability_stress_cost_higher: number;
+  probability_cost_tie: number;
+  zero_demand_paths_baseline: number;
+  zero_demand_paths_stress: number;
+}
+
+export interface MonteCarloCompareResponse {
+  dataset_id: string;
+  dataset_version: number;
+  model_name: string;
+  model_artifact_id?: string | null;
+  experiment_id?: string | null;
+  artifact_sha256?: string | null;
+  manifest_sha256?: string | null;
+  forecast_origin_date?: string | null;
+  trained_horizon_days?: number | null;
+  validation_days?: number | null;
+  result_id: string;
+  store_id: string;
+  item_id: string;
+  seed: number;
+  n_paths: number;
+  horizon_days: number;
+  crn_scheme: "path_indexed_v1";
+  delta_direction: "stress_minus_baseline";
+  paired: true;
+  effective_config: Fields;
+  baseline_scenario: Fields;
+  stress_scenario: Fields;
+  policies: Partial<Record<PolicyId, PolicyComparison>>;
+}
+
+export type AllocationStatus =
+  | "funded"
+  | "partial"
+  | "deferred"
+  | "no_order_needed";
+
 export interface OptimizeRecommendation {
   store_id: string;
   item_id: string;
@@ -243,8 +308,10 @@ export interface OptimizeRecommendation {
   expected_demand_p: number;
   unit_cost?: number;
   order_qty: number;
+  standalone_order_qty?: number;
   deferred_qty?: number;
   estimated_spend: number;
+  allocation_status?: AllocationStatus;
   allocation_reason?: string;
 }
 

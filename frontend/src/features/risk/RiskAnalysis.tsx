@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { EChartsCoreOption } from "echarts/core";
@@ -25,9 +25,39 @@ import { SkuPicker } from "../../components/ui/SkuPicker";
 import { SavedScenarios } from "../../components/ui/SavedScenarios";
 import { saveFile } from "../../lib/csv";
 import { formatPct, formatUsd, friendlyModelName } from "../../lib/format";
-import type { MonteCarloResponse } from "../../types/phase5b";
+import type {
+  MonteCarloCompareResponse,
+  MonteCarloResponse,
+  PolicyComparison,
+  PolicyId,
+} from "../../types/phase5b";
 
 const STALE_MSG = "Inputs changed. Recalculate to update these results.";
+const ALL_POLICY_IDS: PolicyId[] = [
+  "seasonal_naive_7",
+  "lgbm_forecast_driven",
+  "ss_policy",
+];
+
+function fmtSignedUsd(val: number | null | undefined): string {
+  if (val == null || !Number.isFinite(val)) return "—";
+  const sign = val > 0 ? "+" : val < 0 ? "−" : "";
+  return `${sign}${formatUsd(Math.abs(val))}`;
+}
+
+function fmtSignedPp(val: number | null | undefined): string {
+  if (val == null || !Number.isFinite(val)) return "—";
+  const pp = val * 100;
+  const sign = pp > 0 ? "+" : pp < 0 ? "−" : "";
+  return `${sign}${Math.abs(pp).toFixed(2)} pp`;
+}
+
+function fmtFillNullable(val: number | null | undefined, zeroPaths: number): string {
+  if (val == null || !Number.isFinite(val)) {
+    return zeroPaths > 0 ? "N/A (0 demand)" : "—";
+  }
+  return formatPct(val * 100, 1);
+}
 
 type RiskSnapParams = {
   dataset: string;
@@ -76,20 +106,7 @@ export function RiskAnalysis() {
   const [seed, setSeed] = useState(42);
   const [defaultRetailPrice, setDefaultRetailPrice] = useState(10.0);
   const [lostMarginMultiplier, setLostMarginMultiplier] = useState(1.0);
-  const [baselineRef, setBaselineRef] = useState<{
-    seed: number;
-    storeId: string;
-    itemId: string;
-    nPaths: number;
-    meanCost: number;
-    p95Cost: number;
-    fillRate: number;
-  } | null>(null);
-  const [basePending, setBasePending] = useState(false);
-
-  useEffect(() => {
-    setBaselineRef(null);
-  }, [scopeKey]);
+  const [selectedPolicyId, setSelectedPolicyId] = useState<PolicyId>("ss_policy");
 
   const setSkuAndUrl = setSkuInUrl;
   const handleModelChange = (nextModel: string) => {
@@ -194,6 +211,8 @@ export function RiskAnalysis() {
           shortage_penalty_multiplier: p.shortage_penalty_multiplier,
           n_paths: p.n_paths,
           seed: p.seed,
+          horizon_days: 14,
+          batch_size: 50,
           params: {
             mode: "lost_sales",
             lead_time_days: 7,
@@ -221,6 +240,63 @@ export function RiskAnalysis() {
     runFn: runMc,
   });
 
+  const runMcCompare = useCallback(
+    (
+      p: RiskSnapParams,
+      signal: AbortSignal,
+    ): Promise<MonteCarloCompareResponse> =>
+      api.monteCarloCompare(
+        p.dataset,
+        {
+          version: p.version,
+          store_id: p.store_id,
+          item_id: p.item_id,
+          model_name: p.model_name as never,
+          strict_model: p.strict_model,
+          strict_horizon: p.strict_horizon,
+          current_inventory: p.current_inventory,
+          n_paths: p.n_paths,
+          seed: p.seed,
+          horizon_days: 14,
+          batch_size: 50,
+          policy_ids: ALL_POLICY_IDS,
+          stress: {
+            demand_multiplier: p.demand_multiplier,
+            lead_time_delta_days: p.lead_time_delta_days,
+            variable_delay: p.variable_delay,
+            holding_cost_multiplier: p.holding_cost_multiplier,
+            shortage_penalty_multiplier: p.shortage_penalty_multiplier,
+          },
+          params: {
+            mode: "lost_sales",
+            lead_time_days: 7,
+            review_period_days: 7,
+            target_service_level: 0.9,
+            target_fill_rate: 0.95,
+            assumed_gross_margin: 0.3,
+            annual_holding_rate: 0.25,
+            fixed_ordering_cost: 2.0,
+            lost_margin_multiplier: p.lost_margin_multiplier,
+            default_retail_price: p.default_retail_price,
+            min_order_qty: 0,
+            case_pack_size: 1,
+          },
+        },
+        signal,
+      ),
+    [],
+  );
+
+  const cmpSnap = useCalculationSnapshot<
+    RiskSnapParams,
+    MonteCarloCompareResponse
+  >({
+    scopeKey,
+    artifactKey,
+    currentParams: mcParams,
+    runFn: runMcCompare,
+  });
+
   const exportMut = useMutation({
     mutationFn: async (fmt: "csv" | "json") => {
       if (!mcSnap.data?.result_id || mcSnap.isStale) {
@@ -229,6 +305,18 @@ export function RiskAnalysis() {
       saveFile(
         `risk_mc_${mcSnap.data.result_id}.${fmt}`,
         await api.exportResult(mcSnap.data.result_id, fmt),
+      );
+    },
+  });
+
+  const cmpExportMut = useMutation({
+    mutationFn: async (fmt: "csv" | "json") => {
+      if (!cmpSnap.data?.result_id || cmpSnap.isStale) {
+        throw new Error(STALE_MSG);
+      }
+      saveFile(
+        `risk_mc_compare_${cmpSnap.data.result_id}.${fmt}`,
+        await api.exportResult(cmpSnap.data.result_id, fmt),
       );
     },
   });
@@ -328,62 +416,12 @@ export function RiskAnalysis() {
               {mcSnap.isPending ? "Simulating…" : "Run Monte Carlo"}
             </Button>
             <Button
-              disabled={mcSnap.isPending || basePending}
-              onClick={async () => {
-                setBasePending(true);
-                try {
-                  const res = await api.monteCarlo(dataset, {
-                    version: verNum ?? null,
-                    store_id: chosenSku?.[0] ?? null,
-                    item_id: chosenSku?.[1] ?? null,
-                    model_name: (modelName || null) as never,
-                    strict_model: strictModel,
-                    strict_horizon: strictHorizon,
-                    current_inventory: onHand,
-                    demand_multiplier: 1.0,
-                    lead_time_delta_days: 0,
-                    variable_delay: false,
-                    holding_cost_multiplier: 1.0,
-                    shortage_penalty_multiplier: 1.0,
-                    n_paths: nPaths,
-                    seed,
-                    params: {
-                      mode: "lost_sales",
-                      lead_time_days: 7,
-                      review_period_days: 7,
-                      target_service_level: 0.9,
-                      target_fill_rate: 0.95,
-                      assumed_gross_margin: 0.3,
-                      annual_holding_rate: 0.25,
-                      fixed_ordering_cost: 2.0,
-                      lost_margin_multiplier: lostMarginMultiplier,
-                      default_retail_price: defaultRetailPrice,
-                      min_order_qty: 0,
-                      case_pack_size: 1,
-                    },
-                  });
-                  const mcB = res.monte_carlo as Record<string, unknown>;
-                  const sum = (mcB?.policy_summaries ?? mcB?.policies) as
-                    | Record<string, Record<string, unknown>>
-                    | undefined;
-                  const ref = sum?.ss_policy ?? (sum ? Object.values(sum)[0] : undefined);
-                  if (ref) {
-                    setBaselineRef({
-                      seed,
-                      storeId: res.store_id,
-                      itemId: res.item_id,
-                      nPaths,
-                      meanCost: Number(ref.mean_relevant_cost ?? 0),
-                      p95Cost: Number(ref.p95_cost ?? 0),
-                      fillRate: Number(ref.mean_fill_rate ?? 0),
-                    });
-                  }
-                } finally {
-                  setBasePending(false);
-                }
-              }}
+              disabled={cmpSnap.isPending}
+              onClick={() => void cmpSnap.execute()}
             >
-              {basePending ? "Running baseline…" : "Compare vs Baseline (same seed)"}
+              {cmpSnap.isPending
+                ? "Comparing…"
+                : "Compare Baseline vs Stress (CRN)"}
             </Button>
           </div>
         </div>
@@ -639,7 +677,6 @@ export function RiskAnalysis() {
             setSeed(42);
             setDefaultRetailPrice(10.0);
             setLostMarginMultiplier(1.0);
-            setBaselineRef(null);
           }}
         />
 
@@ -681,12 +718,239 @@ export function RiskAnalysis() {
             retry={() => void mcSnap.execute()}
           />
         )}
-        {exportMut.error && (
+        {cmpSnap.error && (
+          <ErrorState
+            error={cmpSnap.error}
+            retry={() => void cmpSnap.execute()}
+          />
+        )}
+        {(exportMut.error || cmpExportMut.error) && (
           <p role="alert" className="negative">
-            {exportMut.error.message}
+            {(exportMut.error ?? cmpExportMut.error)?.message}
           </p>
         )}
       </Card>
+
+      {cmpSnap.data && cmpSnap.snapshot && (() => {
+        const cmp = cmpSnap.data;
+        const cmpUsed = cmpSnap.snapshot;
+        const cmpPolicies = ALL_POLICY_IDS.map((pid) => cmp.policies[pid]).filter(
+          (p): p is PolicyComparison => Boolean(p),
+        );
+        const activePol =
+          cmp.policies[selectedPolicyId] ?? cmpPolicies[0] ?? null;
+        const isNeutralStress =
+          cmpUsed.demand_multiplier === 1.0 &&
+          cmpUsed.lead_time_delta_days === 0 &&
+          !cmpUsed.variable_delay &&
+          cmpUsed.holding_cost_multiplier === 1.0 &&
+          cmpUsed.shortage_penalty_multiplier === 1.0;
+        const baseMeanCost = activePol?.relevant_cost.baseline_mean ?? null;
+        const costDeltaPct =
+          baseMeanCost != null &&
+          baseMeanCost > 0 &&
+          activePol?.relevant_cost.mean_delta != null
+            ? (activePol.relevant_cost.mean_delta / baseMeanCost) * 100
+            : null;
+        return (
+          <div className={`stack${cmpSnap.isStale ? " result-stale" : ""}`}>
+            {cmpSnap.isStale && (
+              <div className="callout-warn row wrap" role="status">
+                <AlertTriangle size={16} />
+                <strong>{STALE_MSG}</strong>
+                <Badge tone="warning">Outdated</Badge>
+              </div>
+            )}
+            <Card className="stack">
+              <div className="row spread wrap">
+                <div className="row wrap">
+                  <h2>
+                    Paired Baseline vs Stress · {cmp.store_id} · {cmp.item_id}
+                    {cmpSnap.isStale ? " (Outdated)" : ""}
+                  </h2>
+                  <Badge tone="info">CRN {cmp.crn_scheme}</Badge>
+                  <Badge tone="neutral">{cmp.n_paths} paired paths</Badge>
+                  <Badge tone="neutral">seed {cmp.seed}</Badge>
+                </div>
+                <div className="row wrap">
+                  <Select
+                    aria-label="Comparison policy"
+                    value={activePol?.policy_id ?? selectedPolicyId}
+                    onChange={(e) =>
+                      setSelectedPolicyId(e.target.value as PolicyId)
+                    }
+                  >
+                    {cmpPolicies.map((p) => (
+                      <option key={p.policy_id} value={p.policy_id}>
+                        {friendlyModelName(p.policy_id)}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button
+                    disabled={cmpSnap.isStale || cmpExportMut.isPending}
+                    title={cmpSnap.isStale ? STALE_MSG : undefined}
+                    onClick={() => cmpExportMut.mutate("csv")}
+                  >
+                    <Download /> CSV
+                  </Button>
+                  <Button
+                    disabled={cmpSnap.isStale || cmpExportMut.isPending}
+                    title={cmpSnap.isStale ? STALE_MSG : undefined}
+                    onClick={() => cmpExportMut.mutate("json")}
+                  >
+                    JSON
+                  </Button>
+                </div>
+              </div>
+              <small>
+                <strong>Delta direction:</strong> stress minus baseline ·
+                model {friendlyModelName(cmp.model_name)} · demand{" "}
+                {cmpUsed.demand_multiplier}× · LT shift{" "}
+                {cmpUsed.lead_time_delta_days >= 0 ? "+" : ""}
+                {cmpUsed.lead_time_delta_days}d · variable delay{" "}
+                {cmpUsed.variable_delay ? "on" : "off"} · holding{" "}
+                {cmpUsed.holding_cost_multiplier}× · shortage{" "}
+                {cmpUsed.shortage_penalty_multiplier}× · stock{" "}
+                {cmpUsed.current_inventory}
+                {isNeutralStress
+                  ? " · Scenario matches baseline (expected zero delta)."
+                  : ""}
+              </small>
+              {activePol && (
+                <div className="metrics">
+                  <Card className="tabular-nums">
+                    <small>Mean Cost Delta (paired)</small>
+                    <div className="kpi">
+                      {fmtSignedUsd(activePol.relevant_cost.mean_delta)}
+                    </div>
+                    <small>
+                      {formatUsd(activePol.relevant_cost.baseline_mean)} →{" "}
+                      {formatUsd(activePol.relevant_cost.stress_mean)}
+                      {costDeltaPct != null
+                        ? ` (${costDeltaPct >= 0 ? "+" : ""}${costDeltaPct.toFixed(1)}%)`
+                        : ""}
+                    </small>
+                  </Card>
+                  <Card className="tabular-nums">
+                    <small>Paired 95% MC CI (cost Δ)</small>
+                    <div className="kpi" style={{ fontSize: "1.1rem" }}>
+                      {fmtSignedUsd(activePol.relevant_cost.ci95_low_mc)} to{" "}
+                      {fmtSignedUsd(activePol.relevant_cost.ci95_high_mc)}
+                    </div>
+                    <small>
+                      SE {formatUsd(activePol.relevant_cost.mc_se_delta)} · n=
+                      {activePol.relevant_cost.n_pairs} pairs
+                    </small>
+                  </Card>
+                  <Card className="tabular-nums">
+                    <small>Fill Rate Δ (valid pairs)</small>
+                    <div className="kpi">
+                      {activePol.fill_rate.mean_delta != null
+                        ? fmtSignedPp(activePol.fill_rate.mean_delta)
+                        : "N/A (0 demand)"}
+                    </div>
+                    <small>
+                      {fmtFillNullable(
+                        activePol.fill_rate.baseline_mean,
+                        activePol.zero_demand_paths_baseline,
+                      )}{" "}
+                      →{" "}
+                      {fmtFillNullable(
+                        activePol.fill_rate.stress_mean,
+                        activePol.zero_demand_paths_stress,
+                      )}{" "}
+                      · n={activePol.fill_rate.n_pairs}
+                    </small>
+                  </Card>
+                  <Card className="tabular-nums">
+                    <small>Marginal P95 Cost Δ</small>
+                    <div className="kpi">
+                      {fmtSignedUsd(activePol.p95_cost_delta)}
+                    </div>
+                    <small>
+                      {formatUsd(activePol.baseline_p95_cost)} →{" "}
+                      {formatUsd(activePol.stress_p95_cost)} · P(higher){" "}
+                      {formatPct(
+                        activePol.probability_stress_cost_higher * 100,
+                        1,
+                      )}{" "}
+                      · tie {formatPct(activePol.probability_cost_tie * 100, 1)}
+                    </small>
+                  </Card>
+                </div>
+              )}
+              <DataTable
+                id="risk-mc-compare"
+                density={density}
+                exportDisabled={cmpSnap.isStale}
+                exportDisabledReason={STALE_MSG}
+                data={cmpPolicies}
+                columns={[
+                  {
+                    id: "policy",
+                    header: "Policy",
+                    size: 185,
+                    accessorFn: (p) => friendlyModelName(p.policy_id),
+                  },
+                  {
+                    id: "base_cost",
+                    header: "Base Cost",
+                    cell: ({ row }) =>
+                      formatUsd(row.original.relevant_cost.baseline_mean),
+                  },
+                  {
+                    id: "stress_cost",
+                    header: "Stress Cost",
+                    cell: ({ row }) =>
+                      formatUsd(row.original.relevant_cost.stress_mean),
+                  },
+                  {
+                    id: "cost_delta",
+                    header: "Δ Cost",
+                    cell: ({ row }) =>
+                      fmtSignedUsd(row.original.relevant_cost.mean_delta),
+                  },
+                  {
+                    id: "mc_se",
+                    header: "Paired SE",
+                    cell: ({ row }) =>
+                      formatUsd(row.original.relevant_cost.mc_se_delta),
+                  },
+                  {
+                    id: "fill_delta",
+                    header: "Δ Fill",
+                    cell: ({ row }) =>
+                      row.original.fill_rate.mean_delta != null
+                        ? fmtSignedPp(row.original.fill_rate.mean_delta)
+                        : "N/A",
+                  },
+                  {
+                    id: "short_delta",
+                    header: "Δ Shortage",
+                    cell: ({ row }) => {
+                      const d = row.original.units_short.mean_delta;
+                      return d == null ? "—" : `${d >= 0 ? "+" : ""}${d.toFixed(2)}`;
+                    },
+                  },
+                  {
+                    id: "p95_delta",
+                    header: "Δ P95 (marginal)",
+                    cell: ({ row }) =>
+                      fmtSignedUsd(row.original.p95_cost_delta),
+                  },
+                ]}
+              />
+              <small>
+                Synthetic stress scenario — not an observed disruption. Fill
+                rate excludes zero-demand paths (0-demand paths: baseline{" "}
+                {activePol?.zero_demand_paths_baseline ?? 0}, stress{" "}
+                {activePol?.zero_demand_paths_stress ?? 0}). P95 delta compares
+                marginal P95 quantiles rather than paired path differences.
+              </small>
+            </Card>
+          </div>
+        );
+      })()}
 
       {mcSnap.data && mcUsed && (
         <div className={`stack${mcSnap.isStale ? " result-stale" : ""}`}>
@@ -760,30 +1024,6 @@ export function RiskAnalysis() {
               {formatUsd(mcUsed.default_retail_price)} · lost-margin{" "}
               {mcUsed.lost_margin_multiplier}×
             </small>
-            {baselineRef &&
-              policyStats.length > 0 &&
-              baselineRef.seed === mcUsed.seed &&
-              baselineRef.storeId === mcSnap.data.store_id &&
-              baselineRef.itemId === mcSnap.data.item_id && (
-                <div className="callout-info">
-                  <strong>Baseline vs Stress Delta (matched seed {baselineRef.seed}, {baselineRef.nPaths} paths):</strong>{" "}
-                  Baseline mean {formatUsd(baselineRef.meanCost)} (P95{" "}
-                  {formatUsd(baselineRef.p95Cost)}, fill{" "}
-                  {formatPct(baselineRef.fillRate * 100, 1)}) → Stress mean{" "}
-                  {formatUsd(policyStats[policyStats.length - 1].mean_cost)} (Δ{" "}
-                  {formatUsd(
-                    policyStats[policyStats.length - 1].mean_cost -
-                      baselineRef.meanCost,
-                  )}
-                  , fill Δ{" "}
-                  {(
-                    (policyStats[policyStats.length - 1].mean_fill -
-                      baselineRef.fillRate) *
-                    100
-                  ).toFixed(1)}{" "}
-                  pp). Synthetic stress scenario — not an observed disruption.
-                </div>
-              )}
             {policyStats.length > 0 && (
               <>
                 <EChartBox

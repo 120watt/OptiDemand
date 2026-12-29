@@ -6,11 +6,13 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from optidemand.inventory.lab_server import app
 
 
+@pytest.mark.requires_m5_artifacts
 def test_shapley_efficiency_and_baseline_reconciliation():
     p = Path("artifacts/benchmarks/phase6d_policy_attribution.json")
     assert p.exists()
@@ -26,6 +28,7 @@ def test_shapley_efficiency_and_baseline_reconciliation():
     assert br["phase6d_reduction_pct"] == -44.52
 
 
+@pytest.mark.requires_m5_artifacts
 def test_fold4_calibration_isolation_and_phase6b_exact_match():
     p = Path("artifacts/benchmarks/phase6e_ltd_calibration.json")
     assert p.exists()
@@ -40,6 +43,7 @@ def test_fold4_calibration_isolation_and_phase6b_exact_match():
     assert v["width_diff"] == 0.0
 
 
+@pytest.mark.requires_m5_artifacts
 def test_phase6e_api_endpoints_and_no_default_raw_json_pre_blocks():
     client = TestClient(app)
 
@@ -143,6 +147,7 @@ def test_shapley_synthetic_symmetry_null_and_efficiency():
     assert res["shapley_sum_dollars"] == 25.0
 
 
+@pytest.mark.requires_m5_artifacts
 def test_capacity_adjusted_expected_shortage_matches_without_order():
     client = TestClient(app)
     sp_cap = client.post("/api/sku-plan", json={

@@ -670,11 +670,17 @@ function FullScaleTab() {
               <small>
                 Phase 6D.6 10-store replication (3,414,880 SKU-days). Matched EOQ
                 policy results do NOT prove LightGBM outperforms Seasonal Naive
-                (LGBM costs +$12,707.39 / +2.54%, 95% CI [−$7,201.03, +$31,023.56])
+                (frozen: LGBM +$12,707.39 / +2.54%, 95% CI [−$7,201.03, +$31,023.56])
                 under the $2.00 fixed ordering fee.{" "}
-                <strong>Timing qualification (RC2-C34):</strong> frozen Phase 6 M5
-                scripts indexed weekly forecasts 7 days early; preserved unaltered
-                until a separately versioned rerun. Full CSV export includes all columns.
+                <strong>Timing correction (RC2-C34 recomputed):</strong> frozen Phase 6
+                scripts indexed weekly forecasts 7 days early (preserved unaltered above).
+                In the separately versioned corrected 10-store rerun (
+                <code>rc2_c34_full30k_112d.json</code>, exact EOD{" "}
+                <code>(t+1)//7</code> slicing, conserved), all policies improved:
+                SN7 (R,S) $854,902.55 (−10.90%), SN7 (R,s,S)+EOQ $457,680.69 (−8.37%),
+                STSB7 (R,s,S)+EOQ $477,866.82 (−7.05%), LGBM (R,S) $1,048,976.60 (−6.23%),
+                and LGBM (R,s,S)+EOQ $484,673.72 (−5.37%; +$26,993.02 / +5.90% vs SN7,
+                95% CI [+$13,587.69, +$35,607.35]). Full CSV export includes all columns.
               </small>
               <DataTable
                 id={`m5-fullscale-${viewMode === "Cost" ? "cost" : "ops"}`}

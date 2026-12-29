@@ -25,6 +25,7 @@ import type {
   ForecastsResponse,
   M5BenchmarkEnvelope,
   ModelArtifactItem,
+  MonteCarloCompareResponse,
   MonteCarloResponse,
   OptimizeResponse,
   RecommendResponse,
@@ -285,6 +286,19 @@ export const api = {
       body,
       signal,
     }),
+  monteCarloCompare: (
+    id: string,
+    body: S["ComparisonRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<MonteCarloCompareResponse>(
+      datasetPath(id) + "/inventory/monte-carlo/compare",
+      {
+        method: "POST",
+        body,
+        signal,
+      },
+    ),
   optimize: (
     id: string,
     body: S["CustomOptimizeRequest"],

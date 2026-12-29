@@ -963,17 +963,26 @@ export function BudgetOptimizer() {
             const remaining = Math.max(0, used.budget - totalSpend);
             const utilPct =
               used.budget > 0 ? Math.min(100, (totalSpend / used.budget) * 100) : 0;
+            const statusOf = (r: (typeof res.recommendations)[number]) => {
+              if (r.allocation_status) return r.allocation_status;
+              const q = Number(r.order_qty ?? 0);
+              const d = Number(r.deferred_qty ?? 0);
+              if (q > 0 && d <= 1e-6) return "funded";
+              if (q > 0 && d > 1e-6) return "partial";
+              if (q <= 0 && d > 1e-6) return "deferred";
+              return "no_order_needed";
+            };
             const fullyFunded = res.recommendations.filter(
-              (r) => Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) <= 1e-6,
+              (r) => statusOf(r) === "funded",
             ).length;
             const partialSkus = res.recommendations.filter(
-              (r) => Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) > 1e-6,
+              (r) => statusOf(r) === "partial",
             ).length;
             const fullyDeferred = res.recommendations.filter(
-              (r) => Number(r.order_qty ?? 0) <= 0 && Number(r.deferred_qty ?? 0) > 1e-6,
+              (r) => statusOf(r) === "deferred",
             ).length;
             const noOrderNeeded = res.recommendations.filter(
-              (r) => Number(r.order_qty ?? 0) <= 0 && Number(r.deferred_qty ?? 0) <= 1e-6,
+              (r) => statusOf(r) === "no_order_needed",
             ).length;
             const milp = res.optimization.methods.milp_highs as
               | Record<string, unknown>
@@ -1075,21 +1084,36 @@ export function BudgetOptimizer() {
                     header: "Status",
                     size: 112,
                     accessorFn: (r) => {
-                      const q = Number(r.order_qty ?? 0);
-                      const d = Number(r.deferred_qty ?? 0);
-                      if (q > 0 && d <= 1e-6) return "Fully funded";
-                      if (q > 0 && d > 1e-6) return "Partially funded";
-                      if (q <= 0 && d > 1e-6) return "Fully deferred";
+                      const st =
+                        r.allocation_status ??
+                        (Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) <= 1e-6
+                          ? "funded"
+                          : Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) > 1e-6
+                            ? "partial"
+                            : Number(r.order_qty ?? 0) <= 0 && Number(r.deferred_qty ?? 0) > 1e-6
+                              ? "deferred"
+                              : "no_order_needed");
+                      if (st === "funded") return "Fully funded";
+                      if (st === "partial") return "Partially funded";
+                      if (st === "deferred") return "Fully deferred";
                       return "No order needed";
                     },
                     cell: ({ row }) => {
-                      const q = Number(row.original.order_qty ?? 0);
-                      const d = Number(row.original.deferred_qty ?? 0);
-                      if (q > 0 && d <= 1e-6)
+                      const r = row.original;
+                      const st =
+                        r.allocation_status ??
+                        (Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) <= 1e-6
+                          ? "funded"
+                          : Number(r.order_qty ?? 0) > 0 && Number(r.deferred_qty ?? 0) > 1e-6
+                            ? "partial"
+                            : Number(r.order_qty ?? 0) <= 0 && Number(r.deferred_qty ?? 0) > 1e-6
+                              ? "deferred"
+                              : "no_order_needed");
+                      if (st === "funded")
                         return <Badge tone="positive">Funded</Badge>;
-                      if (q > 0 && d > 1e-6)
+                      if (st === "partial")
                         return <Badge tone="warning">Partial</Badge>;
-                      if (q <= 0 && d > 1e-6)
+                      if (st === "deferred")
                         return <Badge tone="negative">Deferred</Badge>;
                       return <Badge tone="info">No order</Badge>;
                     },

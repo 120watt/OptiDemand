@@ -149,6 +149,7 @@ def test_zero_demand_and_zero_budget_optimizer_and_unconstrained_separation():
     assert "budget" in unc["relaxed_constraints"]
 
 
+@pytest.mark.requires_m5_artifacts
 def test_verified_live_chrome_optimizer_fixtures_and_api_diagnostics():
     client = TestClient(app)
 
