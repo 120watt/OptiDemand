@@ -1,0 +1,87 @@
+# OptiDemand local Docker Compose stack (isolated from native ports 5173/8000/8768)
+# Usage: docker compose up --build
+# UI:    http://127.0.0.1:8080/  (API proxied internally via /api/v1 — never exposed publicly)
+
+name: optidemand
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: optidemand-api:local
+    restart: unless-stopped
+    init: true
+    environment:
+      OPTIDEMAND_ENVIRONMENT: ${OPTIDEMAND_ENVIRONMENT:-development}
+      OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL: ${OPTIDEMAND_ALLOW_UNAUTHENTICATED_LOCAL:-true}
+      OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV: ${OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV:-false}
+      OPTIDEMAND_API_KEY: ${OPTIDEMAND_API_KEY:-}
+      OPTIDEMAND_DATABASE_URL: sqlite:////app/data/db/optidemand.db
+      OPTIDEMAND_STORAGE_DIR: /app/data/storage
+      OPTIDEMAND_LOCAL_DATASETS_DIR: /imports
+      OPTIDEMAND_CONTAINER_MODE: "true"
+      OPTIDEMAND_ALLOW_ARBITRARY_LOCAL_PATHS: "false"
+      OPTIDEMAND_IMPORT_DIR_HINT: /imports
+      OPTIDEMAND_CORS_ORIGINS: '["http://127.0.0.1:${OPTIDEMAND_WEB_PORT:-8080}","http://localhost:${OPTIDEMAND_WEB_PORT:-8080}"]'
+      OPTIDEMAND_MAX_CONCURRENT_JOBS: ${OPTIDEMAND_MAX_CONCURRENT_JOBS:-1}
+      OPTIDEMAND_JOB_OS_HEADROOM_GB: ${OPTIDEMAND_JOB_OS_HEADROOM_GB:-1.0}
+      OPTIDEMAND_FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - optidemand_db:/app/data/db
+      - optidemand_storage:/app/data/storage
+      # Optional read-only approved import folder (defaults to ./samples; never mount home dir!)
+      - type: bind
+        source: ${OPTIDEMAND_IMPORT_HOST_DIR:-./samples}
+        target: /imports
+        read_only: true
+    networks:
+      - optidemand_internal
+    stop_grace_period: 20s
+    mem_limit: ${OPTIDEMAND_API_MEM_LIMIT:-4g}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import json, sys, urllib.request; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=4).read().decode()); sys.exit(0 if d.get('status') == 'ready' else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
+      retries: 4
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL:-}
+    image: optidemand-web:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${OPTIDEMAND_WEB_PORT:-8080}:8080"
+    networks:
+      - optidemand_internal
+    stop_grace_period: 10s
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  optidemand_db:
+    name: optidemand_db
+  optidemand_storage:
+    name: optidemand_storage
+
+networks:
+  optidemand_internal:
+    driver: bridge

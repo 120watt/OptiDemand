@@ -1,0 +1,53 @@
+# Version control & private local files
+.git/
+.gitignore
+.ai-handoff/
+legacy_private/
+.optidemand_run/
+
+# Environments, caches & builds
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# Local databases, datasets, raw Kaggle data, trained binaries & large artifacts
+data/
+artifacts/
+*.db
+*.sqlite
+*.sqlite3
+*.parquet
+*.pkl
+*.pt
+*.pth
+*.ckpt
+*.npy
+*.npz
+*.lgb.txt
+
+# Secrets & local env files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+kaggle.json
+
+# OS / editor / logs
+desktop.ini
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+*.log
+*.tmp
+docs/openapi_v1.json
