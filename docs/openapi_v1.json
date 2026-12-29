@@ -350,6 +350,308 @@
         }
       }
     },
+    "/api/v1/datasets/local": {
+      "get": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Get Local Datasets",
+        "description": "List auto-discovered files under data/external_test/ and user-registered local paths with live health checks.",
+        "operationId": "get_local_datasets_api_v1_datasets_local_get",
+        "parameters": [
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalSourceListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/local/register": {
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Register Local Dataset",
+        "description": "Validate and register an absolute local CSV/Parquet path so it appears in the UI dataset switcher.",
+        "operationId": "register_local_dataset_api_v1_datasets_local_register_post",
+        "parameters": [
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalSourceRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalSourceItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/local/{source_id}": {
+      "delete": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Delete Local Dataset Source",
+        "description": "Unregister a custom local path (never deletes the user's file on disk).",
+        "operationId": "delete_local_dataset_source_api_v1_datasets_local__source_id__delete",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/local/{source_id}/import": {
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "summary": "Import Local Dataset",
+        "description": "Validate and import a discovered or registered local CSV/Parquet file into the managed DB.",
+        "operationId": "import_local_dataset_api_v1_datasets_local__source_id__import_post",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "X-Owner-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Owner-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LocalSourceImportRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/datasets/{dataset_id}": {
       "get": {
         "tags": [
@@ -4301,6 +4603,111 @@
         "title": "CapabilitiesResponse",
         "description": "Machine-readable limits, supported models, history rules & worker state for frontend clients."
       },
+      "ColumnMapping": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Date",
+            "description": "ISO date column name (YYYY-MM-DD).",
+            "default": "date"
+          },
+          "store_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Store Id",
+            "description": "Store identifier column.",
+            "default": "store_id"
+          },
+          "item_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Item Id",
+            "description": "Item/SKU identifier column.",
+            "default": "item_id"
+          },
+          "quantity": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Quantity",
+            "description": "Non-negative sales/demand quantity column.",
+            "default": "units_sold"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price",
+            "description": "Optional unit retail selling price column (auto-detects `unit_price`, `price`)."
+          },
+          "promo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promo",
+            "description": "Optional 0/1 promo flag column (auto-detects `promo_flag`, `promo`)."
+          },
+          "holiday": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday",
+            "description": "Optional 0/1 holiday flag column (auto-detects `holiday_flag`, `holiday`)."
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category",
+            "description": "Optional category label column (auto-detects `category`)."
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "description": "Optional store region label column (auto-detects `region`)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ColumnMapping",
+        "description": "Maps customer CSV/Parquet column names into OptiDemand canonical fields.\n\nOmitted optional fields are auto-detected from canonical schema defaults/aliases\n(e.g. `unit_price`, `promo_flag`, `holiday_flag`, `category`, `region`).\nPass explicit `null` in `column_mapping_json` to intentionally exclude a column."
+      },
       "ComparisonRequest": {
         "properties": {
           "version": {
@@ -6490,6 +6897,266 @@
           }
         }
       },
+      "LocalSourceImportRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Optional dataset display name."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "column_mapping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ColumnMapping"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override column mapping."
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id",
+            "description": "Optional existing dataset_id to add a new version."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LocalSourceImportRequest"
+      },
+      "LocalSourceItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin"
+          },
+          "file_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Format"
+          },
+          "exists": {
+            "type": "boolean",
+            "title": "Exists"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "estimated_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Rows"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "suggested_mapping": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Mapping"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "importable": {
+            "type": "boolean",
+            "title": "Importable",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "filename",
+          "path",
+          "origin",
+          "exists",
+          "status"
+        ],
+        "title": "LocalSourceItem"
+      },
+      "LocalSourceListResponse": {
+        "properties": {
+          "local_dir": {
+            "type": "string",
+            "title": "Local Dir"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LocalSourceItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "ready_count": {
+            "type": "integer",
+            "title": "Ready Count"
+          },
+          "issue_count": {
+            "type": "integer",
+            "title": "Issue Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "local_dir",
+          "items",
+          "total",
+          "ready_count",
+          "issue_count"
+        ],
+        "title": "LocalSourceListResponse"
+      },
+      "LocalSourceRegisterRequest": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "description": "Absolute path to a local .csv or .parquet file."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Optional display name."
+          },
+          "column_mapping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ColumnMapping"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional default column mapping for import."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "LocalSourceRegisterRequest"
+      },
       "ModelArtifactResponse": {
         "properties": {
           "dataset_id": {
@@ -6514,19 +7181,47 @@
             "title": "Model Name"
           },
           "model_artifact_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Model Artifact Id"
           },
           "experiment_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Experiment Id"
           },
           "artifact_sha256": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Artifact Sha256"
           },
           "manifest_sha256": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Manifest Sha256"
           },
           "forecast_origin_date": {
@@ -6534,11 +7229,25 @@
             "title": "Forecast Origin Date"
           },
           "trained_horizon_days": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Trained Horizon Days"
           },
           "validation_days": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Validation Days"
           },
           "id": {
@@ -6546,11 +7255,25 @@
             "title": "Id"
           },
           "validation_start_date": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Validation Start Date"
           },
           "validation_end_date": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Validation End Date"
           },
           "training_rows_by_step": {
@@ -6570,6 +7293,26 @@
           "is_latest": {
             "type": "boolean",
             "title": "Is Latest"
+          },
+          "integrity_status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "unverified_legacy"
+            ],
+            "title": "Integrity Status",
+            "default": "verified"
+          },
+          "integrity_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Integrity Error"
           },
           "artifact_format": {
             "type": "string",
@@ -6610,9 +7353,6 @@
           "trained_horizon_days",
           "validation_days",
           "id",
-          "validation_start_date",
-          "validation_end_date",
-          "training_rows_by_step",
           "is_latest",
           "artifact_format",
           "metrics",

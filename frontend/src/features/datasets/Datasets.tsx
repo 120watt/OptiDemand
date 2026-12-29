@@ -17,6 +17,7 @@ import {
 import { Load } from "../../components/feedback/Records";
 import { saveFile } from "../../lib/csv";
 import { Details } from "./Details";
+import { LocalSourcesCard } from "./LocalSourcesCard";
 
 const ImportWizard = lazy(() =>
   import("./ImportWizard").then((m) => ({ default: m.ImportWizard })),
@@ -39,7 +40,19 @@ export function Datasets() {
             name={items.find((d) => d.id === dataset)?.name ?? dataset}
           />
         ) : (
-          <Library items={items} />
+          <div className="stack">
+            {params.get("local") ? (
+              <>
+                <LocalSourcesCard />
+                <Library items={items} />
+              </>
+            ) : (
+              <>
+                <Library items={items} />
+                <LocalSourcesCard />
+              </>
+            )}
+          </div>
         )
       }
     </Load>

@@ -1,4 +1,4 @@
-import { Settings, CircleHelp } from "lucide-react";
+import { Settings, CircleHelp, LifeBuoy } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useApp } from "../../app/AppContext";
 import { pages } from "../../app/navigation";
@@ -59,22 +59,28 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
       <div className="nav-bottom">
         {(
           [
-            ["settings", "Settings", Settings],
-            ["help", "Help", CircleHelp],
+            ["/faq", "FAQ & Fixes", LifeBuoy],
+            ["/help", "Help", CircleHelp],
+            ["/settings", "Settings", Settings],
           ] as const
-        ).map(([id, label, Icon]) => {
-          const button = (
-            <button key={id} aria-label={label} onClick={() => setPanel(id)}>
+        ).map(([toPath, label, Icon]) => {
+          const link = (
+            <NavLink
+              key={toPath}
+              to={{ pathname: toPath, search }}
+              aria-label={label}
+              onClick={() => setPanel(null)}
+            >
               <Icon />
               {!small && label}
-            </button>
+            </NavLink>
           );
           return small ? (
-            <Tooltip key={id} label={label}>
-              {button}
+            <Tooltip key={toPath} label={label}>
+              {link}
             </Tooltip>
           ) : (
-            button
+            link
           );
         })}
         <Tooltip label={"API · " + status}>

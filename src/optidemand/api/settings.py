@@ -38,6 +38,7 @@ class APISettings(BaseSettings):
     m5_benchmarks_dir: Path = Field(default=_REPO_ROOT / "artifacts" / "benchmarks")
     m5_manifests_dir: Path = Field(default=_REPO_ROOT / "artifacts" / "manifests")
     samples_dir: Path = Field(default=_REPO_ROOT / "samples")
+    local_datasets_dir: Path = Field(default=_REPO_ROOT / "data" / "external_test")
 
     # Upload & compute limits
     max_upload_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
@@ -138,6 +139,7 @@ class APISettings(BaseSettings):
             if db_file and db_file != ":memory:":
                 Path(db_file).parent.mkdir(parents=True, exist_ok=True)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.local_datasets_dir.mkdir(parents=True, exist_ok=True)
 
 
 def get_settings() -> APISettings:

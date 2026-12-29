@@ -43,6 +43,14 @@ export function useVersions(id: string) {
     queryFn: ({ signal }) => api.versions(id, signal),
   });
 }
+export function useLocalDatasets() {
+  return useQuery({
+    queryKey: keys.localDatasets(),
+    queryFn: ({ signal }) => api.localDatasets(signal),
+    refetchOnWindowFocus: true,
+    staleTime: 10000,
+  });
+}
 export function useActiveJobs() {
   const statuses = ["running", "queued", "waiting_resources", "paused"];
   const queries = useQueries({

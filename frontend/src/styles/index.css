@@ -291,6 +291,7 @@ main {
   font-weight: 700;
 }
 .nav-group a,
+.nav-bottom a,
 .nav-bottom button {
   display: flex;
   align-items: center;
@@ -303,10 +304,12 @@ main {
   white-space: nowrap;
 }
 .nav-group a:hover,
+.nav-bottom a:hover,
 .nav-bottom button:hover {
   background: var(--surface-2);
 }
-.nav-group a.active {
+.nav-group a.active,
+.nav-bottom a.active {
   color: var(--primary);
   background: var(--nav-selected);
   font-weight: 600;

@@ -9,16 +9,47 @@ import { useSearchParams } from "react-router-dom";
 export type Density = "comfortable" | "compact";
 export type Theme = "light" | "dark";
 type Panel = "settings" | "jobs" | "help" | "menu" | null;
+export const TOUR_STORAGE_KEY = "optidemand.walkthrough.completed.v1";
 function useSettings() {
-  const [theme, setTheme] = useState<Theme>(() =>
-    localStorage.getItem("theme") === "dark" ? "dark" : "light",
-  );
-  const [density, setDensity] = useState<Density>(() =>
-    localStorage.getItem("density") === "compact" ? "compact" : "comfortable",
-  );
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      return localStorage.getItem("theme") === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
+  });
+  const [density, setDensity] = useState<Density>(() => {
+    try {
+      return localStorage.getItem("density") === "compact"
+        ? "compact"
+        : "comfortable";
+    } catch {
+      return "comfortable";
+    }
+  });
   const [collapsed, setCollapsed] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [jobId, setJobId] = useState("");
+  const [tourOpen, setTourOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(TOUR_STORAGE_KEY) !== "1";
+    } catch {
+      return false;
+    }
+  });
+  function openTour() {
+    setTourOpen(true);
+  }
+  function closeTour(markComplete = true) {
+    setTourOpen(false);
+    if (markComplete) {
+      try {
+        localStorage.setItem(TOUR_STORAGE_KEY, "1");
+      } catch {
+        // Ignore restricted browser storage errors.
+      }
+    }
+  }
   function openJob(id = "") {
     setJobId(id);
     setPanel("jobs");
@@ -67,6 +98,9 @@ function useSettings() {
     openJob,
     panel,
     setPanel,
+    tourOpen,
+    openTour,
+    closeTour,
     dataset,
     version,
     select,

@@ -86,3 +86,46 @@ class FeatureBuildResponse(BaseModel):
     artifact_sha256: str
     result_id: str
     leakage_note: str
+
+
+class LocalSourceItem(BaseModel):
+    id: str
+    name: str
+    filename: str
+    path: str
+    origin: str  # "discovered" | "registered"
+    file_format: str | None = None
+    exists: bool
+    size_bytes: int | None = None
+    estimated_rows: int | None = None
+    modified_at: str | None = None
+    status: str  # "ready" | "missing" | "too_large" | "invalid_format" | "unreadable"
+    error_message: str | None = None
+    suggested_mapping: dict[str, str] | None = None
+    description: str | None = None
+    importable: bool = False
+
+
+class LocalSourceListResponse(BaseModel):
+    local_dir: str
+    items: list[LocalSourceItem]
+    total: int
+    ready_count: int
+    issue_count: int
+
+
+class LocalSourceRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    path: str = Field(..., min_length=1, max_length=1024, description="Absolute path to a local .csv or .parquet file.")
+    name: str | None = Field(default=None, max_length=160, description="Optional display name.")
+    column_mapping: ColumnMapping | None = Field(default=None, description="Optional default column mapping for import.")
+
+
+class LocalSourceImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    name: str | None = Field(default=None, max_length=160, description="Optional dataset display name.")
+    description: str | None = Field(default=None, max_length=1000)
+    column_mapping: ColumnMapping | None = Field(default=None, description="Optional override column mapping.")
+    dataset_id: str | None = Field(default=None, description="Optional existing dataset_id to add a new version.")

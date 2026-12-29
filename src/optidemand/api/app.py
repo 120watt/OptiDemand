@@ -75,6 +75,7 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
         try:
             response = await call_next(request)
             response.headers["X-Request-ID"] = rid
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
             logger.info(
                 "http_request",
                 extra={

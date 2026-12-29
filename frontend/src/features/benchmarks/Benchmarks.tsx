@@ -463,24 +463,30 @@ function CalibrationTab() {
               name: "P10–P90 (Nominal 80%)",
               type: "bar",
               color: "#1D4ED8",
-              data: methods.map(
-                (m) => +(Number(m.p10_p90_coverage ?? 0) * 100).toFixed(2),
+              data: methods.map((m) =>
+                m.p10_p90_coverage != null
+                  ? +(Number(m.p10_p90_coverage) * 100).toFixed(2)
+                  : null,
               ),
             },
             {
               name: "P90 (Nominal 90%)",
               type: "bar",
               color: "#0F766E",
-              data: methods.map(
-                (m) => +(Number(m.p90_coverage ?? 0) * 100).toFixed(2),
+              data: methods.map((m) =>
+                m.p90_coverage != null
+                  ? +(Number(m.p90_coverage) * 100).toFixed(2)
+                  : null,
               ),
             },
             {
               name: "P95 (Nominal 95%)",
               type: "bar",
               color: "#7C3AED",
-              data: methods.map(
-                (m) => +(Number(m.p95_coverage ?? 0) * 100).toFixed(2),
+              data: methods.map((m) =>
+                m.p95_coverage != null
+                  ? +(Number(m.p95_coverage) * 100).toFixed(2)
+                  : null,
               ),
             },
           ],
@@ -500,21 +506,40 @@ function CalibrationTab() {
             <Card className="stack">
               <h2>Pre-Fold-4 Calibration Comparison</h2>
               <p>{String(d.conclusion)}</p>
+              <small>
+                Entries showing <code>—</code> are reference rows where the
+                underlying artifact did not record interval width, Winkler
+                score, or downstream Fold 4 (R,s,S)+EOQ cost.
+              </small>
               <DataTable
                 id="m5-calibration"
                 density={density}
                 data={methods.map((m) => {
-                  const down = (m.downstream_fold4_rss_eoq ?? {}) as Record<
-                    string,
-                    unknown
-                  >;
+                  const down =
+                    m.downstream_fold4_rss_eoq &&
+                    typeof m.downstream_fold4_rss_eoq === "object"
+                      ? (m.downstream_fold4_rss_eoq as Record<string, unknown>)
+                      : null;
                   return {
                     method: String(m.method),
-                    cov80: Number(m.p10_p90_coverage ?? 0) * 100,
-                    gap80: Number(m.p10_p90_gap_pp ?? 0),
-                    width: Number(m.mean_p10_p90_width ?? 0),
-                    winkler: Number(m.winkler_score_80 ?? 0),
-                    rss_cost: Number(down.total_relevant_cost ?? 0),
+                    cov80:
+                      m.p10_p90_coverage != null
+                        ? Number(m.p10_p90_coverage) * 100
+                        : null,
+                    gap80:
+                      m.p10_p90_gap_pp != null ? Number(m.p10_p90_gap_pp) : null,
+                    width:
+                      m.mean_p10_p90_width != null
+                        ? Number(m.mean_p10_p90_width)
+                        : null,
+                    winkler:
+                      m.winkler_score_80 != null
+                        ? Number(m.winkler_score_80)
+                        : null,
+                    rss_cost:
+                      down && down.total_relevant_cost != null
+                        ? Number(down.total_relevant_cost)
+                        : null,
                   };
                 })}
                 columns={[
@@ -522,27 +547,47 @@ function CalibrationTab() {
                   {
                     accessorKey: "cov80",
                     header: "P10–P90 %",
-                    cell: ({ row }) => formatPct(row.original.cov80, 2),
+                    size: 98,
+                    cell: ({ row }) =>
+                      row.original.cov80 != null
+                        ? formatPct(row.original.cov80, 2)
+                        : "—",
                   },
                   {
                     accessorKey: "gap80",
                     header: "Gap (pp)",
-                    cell: ({ row }) => formatNum(row.original.gap80, 2),
+                    size: 86,
+                    cell: ({ row }) =>
+                      row.original.gap80 != null
+                        ? formatNum(row.original.gap80, 2)
+                        : "—",
                   },
                   {
                     accessorKey: "width",
-                    header: "Mean Width",
-                    cell: ({ row }) => formatNum(row.original.width, 2),
+                    header: "Width",
+                    size: 80,
+                    cell: ({ row }) =>
+                      row.original.width != null
+                        ? formatNum(row.original.width, 2)
+                        : "—",
                   },
                   {
                     accessorKey: "winkler",
                     header: "Winkler 80",
-                    cell: ({ row }) => formatNum(row.original.winkler, 2),
+                    size: 96,
+                    cell: ({ row }) =>
+                      row.original.winkler != null
+                        ? formatNum(row.original.winkler, 2)
+                        : "—",
                   },
                   {
                     accessorKey: "rss_cost",
-                    header: "Fold 4 (R,s,S)+EOQ Cost",
-                    cell: ({ row }) => formatUsd(row.original.rss_cost),
+                    header: "Fold 4 Cost",
+                    size: 118,
+                    cell: ({ row }) =>
+                      row.original.rss_cost != null
+                        ? formatUsd(row.original.rss_cost)
+                        : "—",
                   },
                 ]}
               />

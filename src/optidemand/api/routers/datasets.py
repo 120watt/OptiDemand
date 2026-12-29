@@ -23,6 +23,10 @@ from optidemand.api.schemas.datasets import (
     DatasetVersionResponse,
     FeatureBuildRequest,
     FeatureBuildResponse,
+    LocalSourceImportRequest,
+    LocalSourceItem,
+    LocalSourceListResponse,
+    LocalSourceRegisterRequest,
 )
 from optidemand.api.schemas.forecasting import SkuSeriesResponse
 from optidemand.api.security import resolve_owner, validate_safe_id
@@ -39,6 +43,12 @@ from optidemand.api.services.ingestion import (
     ingest_and_validate_file,
     preview_upload_file,
     stream_upload_to_disk,
+)
+from optidemand.api.services.local_sources import (
+    list_local_sources,
+    register_local_source,
+    resolve_source_for_import,
+    unregister_local_source,
 )
 
 router = APIRouter(prefix="/datasets", tags=["Datasets"])
@@ -258,6 +268,176 @@ def list_datasets(
     rows, total = repo.list_datasets(owner_id, limit=limit, offset=offset)
     items = [_ds_to_resp(ds, repo.get_version(owner_id, ds.id, ds.current_version)) for ds in rows]
     return DatasetListResponse(items=items, total=total)
+
+
+@router.get("/local", response_model=LocalSourceListResponse)
+def get_local_datasets(
+    request: Request,
+    owner_id: str = Depends(resolve_owner),
+) -> LocalSourceListResponse:
+    """List auto-discovered files under data/external_test/ and user-registered local paths with live health checks."""
+    settings = request.app.state.settings
+    rows = list_local_sources(
+        owner_id,
+        settings.local_datasets_dir,
+        settings.storage_dir,
+        max_rows=settings.max_csv_rows,
+        max_upload_bytes=settings.max_upload_bytes,
+    )
+    items = [LocalSourceItem(**r) for r in rows]
+    ready_count = sum(1 for item in items if item.status == "ready")
+    return LocalSourceListResponse(
+        local_dir=str(settings.local_datasets_dir),
+        items=items,
+        total=len(items),
+        ready_count=ready_count,
+        issue_count=len(items) - ready_count,
+    )
+
+
+@router.post("/local/register", response_model=LocalSourceItem, status_code=201)
+def register_local_dataset(
+    body: LocalSourceRegisterRequest,
+    request: Request,
+    owner_id: str = Depends(resolve_owner),
+) -> LocalSourceItem:
+    """Validate and register an absolute local CSV/Parquet path so it appears in the UI dataset switcher."""
+    settings = request.app.state.settings
+    raw_map: dict[str, str] | None = None
+    if body.column_mapping is not None:
+        raw_map = {
+            k: v
+            for k, v in body.column_mapping.model_dump(exclude_unset=True).items()
+            if isinstance(v, str)
+        }
+    rec = register_local_source(
+        owner_id,
+        settings.storage_dir,
+        settings.local_datasets_dir,
+        raw_path=body.path,
+        name=body.name,
+        suggested_mapping=raw_map,
+        is_local_dev=settings.is_local_dev_env,
+        max_rows=settings.max_csv_rows,
+        max_upload_bytes=settings.max_upload_bytes,
+    )
+    return LocalSourceItem(**rec)
+
+
+@router.delete("/local/{source_id}", status_code=204)
+def delete_local_dataset_source(
+    source_id: str,
+    request: Request,
+    owner_id: str = Depends(resolve_owner),
+) -> None:
+    """Unregister a custom local path (never deletes the user's file on disk)."""
+    sid = validate_safe_id(source_id, "source_id")
+    unregister_local_source(owner_id, request.app.state.settings.storage_dir, sid)
+
+
+@router.post("/local/{source_id}/import", response_model=DatasetResponse, status_code=201)
+def import_local_dataset(
+    source_id: str,
+    request: Request,
+    body: LocalSourceImportRequest | None = None,
+    owner_id: str = Depends(resolve_owner),
+    db: Session = Depends(_get_db),
+) -> DatasetResponse:
+    """Validate and import a discovered or registered local CSV/Parquet file into the managed DB."""
+    from pathlib import Path
+
+    sid = validate_safe_id(source_id, "source_id")
+    settings = request.app.state.settings
+    storage = request.app.state.storage
+    repo = DatasetRepository(db)
+
+    src, default_map, default_explicit = resolve_source_for_import(
+        owner_id,
+        settings.local_datasets_dir,
+        settings.storage_dir,
+        sid,
+        max_rows=settings.max_csv_rows,
+        max_upload_bytes=settings.max_upload_bytes,
+    )
+    req_body = body or LocalSourceImportRequest()
+    if req_body.column_mapping is not None:
+        mapping = req_body.column_mapping
+        explicit_fields = set(mapping.model_fields_set)
+    else:
+        mapping = default_map
+        explicit_fields = default_explicit
+
+    if req_body.dataset_id:
+        ds_id = validate_safe_id(req_body.dataset_id, "dataset_id")
+        existing = repo.get_dataset(owner_id, ds_id)
+        if existing is None:
+            raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found for versioning.")
+        next_ver = existing.current_version + 1
+    else:
+        existing = None
+        ds_id = f"ds_{uuid.uuid4().hex[:16]}"
+        next_ver = 1
+
+    raw_path = Path(src["path"])
+    fmt = "parquet" if raw_path.suffix.lower() == ".parquet" else "csv"
+    vdir = storage.dataset_version_dir(owner_id, ds_id, next_ver)
+    parquet_path = vdir / "canonical.parquet"
+    try:
+        res = ingest_and_validate_file(
+            raw_path,
+            parquet_path,
+            fmt=fmt,
+            original_filename=raw_path.name,
+            mapping=mapping,
+            explicit_mapping_fields=explicit_fields,
+            max_rows=settings.max_csv_rows,
+            max_columns=settings.max_columns,
+        )
+    except Exception:
+        if parquet_path.exists():
+            parquet_path.unlink(missing_ok=True)
+        raise
+
+    pq_rel = storage.relpath(parquet_path)
+    ds_name = (req_body.name or "").strip() or src["name"]
+    ds_desc = req_body.description if req_body.description is not None else src.get("description")
+    if existing is None:
+        ds, ver = repo.create_dataset_with_version(
+            owner_id=owner_id,
+            dataset_id=ds_id,
+            name=ds_name,
+            description=ds_desc,
+            fingerprint_sha256=res.fingerprint_sha256,
+            original_filename=res.original_filename,
+            file_format=res.file_format,
+            row_count=res.row_count,
+            unique_series_count=res.unique_series_count,
+            date_min=res.date_min,
+            date_max=res.date_max,
+            column_mapping=res.column_mapping,
+            validation_report=res.validation_report,
+            parquet_relpath=pq_rel,
+            parquet_sha256=res.parquet_sha256,
+        )
+    else:
+        ver = repo.add_version(
+            owner_id=owner_id,
+            dataset=existing,
+            fingerprint_sha256=res.fingerprint_sha256,
+            original_filename=res.original_filename,
+            file_format=res.file_format,
+            row_count=res.row_count,
+            unique_series_count=res.unique_series_count,
+            date_min=res.date_min,
+            date_max=res.date_max,
+            column_mapping=res.column_mapping,
+            validation_report=res.validation_report,
+            parquet_relpath=pq_rel,
+            parquet_sha256=res.parquet_sha256,
+            new_version=next_ver,
+        )
+        ds = existing
+    return _ds_to_resp(ds, ver)
 
 
 @router.get("/{dataset_id}", response_model=DatasetResponse)

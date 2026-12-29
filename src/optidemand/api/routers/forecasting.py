@@ -307,6 +307,16 @@ def get_dataset_forecasts(
     db: Session = Depends(_get_db),
 ) -> dict[str, Any]:
     ds_id = validate_safe_id(dataset_id, "dataset_id")
+    if model_name is not None:
+        from optidemand.api.schemas.forecasting import SUPPORTED_MODELS
+
+        if model_name not in SUPPORTED_MODELS:
+            raise APIError(
+                422,
+                "invalid_model_name",
+                f"Unsupported model_name '{model_name}'.",
+                {"supported_models": list(SUPPORTED_MODELS)},
+            )
     ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
     if ver is None:
         raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")

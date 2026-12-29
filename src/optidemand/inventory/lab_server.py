@@ -56,9 +56,11 @@ app = FastAPI(title="OptiDemand Checkpoint 3C Inventory Lab", version="0.6.5")
 def _json_safe_err(value: Any) -> Any:
     if isinstance(value, float) and (np.isnan(value) or np.isinf(value)):
         return str(value)
+    if isinstance(value, Exception):
+        return str(value)
     if isinstance(value, dict):
         return {k: _json_safe_err(v) for k, v in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_json_safe_err(v) for v in value]
     return value
 
@@ -276,7 +278,7 @@ def _make_frozen_origin_sku_provider(weekly_arr: np.ndarray, idx: int, origin_we
 
 
 class SkuPlanRequest(BaseModel):
-    model_config = ConfigDict(allow_inf_nan=False)
+    model_config = ConfigDict(allow_inf_nan=False, extra="forbid")
 
     store_id: Literal["CA_1", "TX_2", "WI_2"] = "CA_1"
     item_id: str
@@ -305,7 +307,7 @@ class SkuPlanRequest(BaseModel):
 
 
 class MonteCarloRequest(BaseModel):
-    model_config = ConfigDict(allow_inf_nan=False)
+    model_config = ConfigDict(allow_inf_nan=False, extra="forbid")
 
     store_id: Literal["CA_1", "TX_2", "WI_2"] = "CA_1"
     item_id: str
@@ -336,7 +338,7 @@ class MonteCarloRequest(BaseModel):
 
 
 class OptimizeRequest(BaseModel):
-    model_config = ConfigDict(allow_inf_nan=False)
+    model_config = ConfigDict(allow_inf_nan=False, extra="forbid")
 
     budget: float = Field(default=2500.0, ge=0.0)
     n_skus: int = Field(default=100, ge=5, le=1000)

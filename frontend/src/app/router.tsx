@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import { createBrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { Skeleton } from "../components/ui";
 import { Jobs } from "../features/jobs/Jobs";
@@ -39,6 +39,26 @@ const Benchmarks = lazy(() =>
     default: m.Benchmarks,
   })),
 );
+const FaqPage = lazy(() =>
+  import("../features/help/FaqPage").then((m) => ({
+    default: m.FaqPage,
+  })),
+);
+const HelpPage = lazy(() =>
+  import("../features/help/HelpPage").then((m) => ({
+    default: m.HelpPage,
+  })),
+);
+const SettingsPage = lazy(() =>
+  import("../features/help/SettingsPage").then((m) => ({
+    default: m.SettingsPage,
+  })),
+);
+const NotFoundPage = lazy(() =>
+  import("../features/help/NotFoundPage").then((m) => ({
+    default: m.NotFoundPage,
+  })),
+);
 
 function RouteSlot({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<Skeleton />}>{children}</Suspense>;
@@ -56,7 +76,10 @@ export const router = createBrowserRouter([
       { path: "/optimizer", element: <RouteSlot><BudgetOptimizer /></RouteSlot> },
       { path: "/jobs", element: <RouteSlot><Jobs /></RouteSlot> },
       { path: "/benchmarks", element: <RouteSlot><Benchmarks /></RouteSlot> },
-      { path: "*", element: <Navigate replace to="/" /> },
+      { path: "/faq", element: <RouteSlot><FaqPage /></RouteSlot> },
+      { path: "/help", element: <RouteSlot><HelpPage /></RouteSlot> },
+      { path: "/settings", element: <RouteSlot><SettingsPage /></RouteSlot> },
+      { path: "*", element: <RouteSlot><NotFoundPage /></RouteSlot> },
     ],
   },
 ]);

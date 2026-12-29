@@ -38,6 +38,30 @@ type Upload = Preview & {
   description?: string;
   dataset_id?: string;
 };
+export type LocalSourceItem = {
+  id: string;
+  name: string;
+  filename: string;
+  path: string;
+  origin: "discovered" | "registered";
+  file_format: string | null;
+  exists: boolean;
+  size_bytes: number | null;
+  estimated_rows: number | null;
+  modified_at: string | null;
+  status: "ready" | "missing" | "too_large" | "invalid_format" | "unreadable";
+  error_message: string | null;
+  suggested_mapping: Record<string, string> | null;
+  description: string | null;
+  importable: boolean;
+};
+export type LocalSourceListResponse = {
+  local_dir: string;
+  items: LocalSourceItem[];
+  total: number;
+  ready_count: number;
+  issue_count: number;
+};
 function multipart(input: Preview | Upload) {
   const data = new FormData();
   for (const [name, value] of Object.entries(input))
@@ -59,6 +83,32 @@ export const api = {
     request<S["CapabilitiesResponse"]>("/capabilities", { signal }),
   datasets: (query: DatasetParams = {}, signal?: AbortSignal) =>
     request<S["DatasetListResponse"]>("/datasets", { query, signal }),
+  localDatasets: (signal?: AbortSignal) =>
+    request<LocalSourceListResponse>("/datasets/local", { signal }),
+  registerLocalDataset: (
+    body: { path: string; name?: string | null; column_mapping?: Record<string, string | null> | null },
+    signal?: AbortSignal,
+  ) =>
+    request<LocalSourceItem>("/datasets/local/register", {
+      method: "POST",
+      body,
+      signal,
+    }),
+  deleteLocalDataset: (sourceId: string, signal?: AbortSignal) =>
+    request<void>("/datasets/local/" + pathId(sourceId), {
+      method: "DELETE",
+      signal,
+    }),
+  importLocalDataset: (
+    sourceId: string,
+    body: { name?: string | null; description?: string | null; dataset_id?: string | null } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<S["DatasetResponse"]>("/datasets/local/" + pathId(sourceId) + "/import", {
+      method: "POST",
+      body,
+      signal,
+    }),
   sample: (signal?: AbortSignal) => download("/datasets/sample", signal),
   schema: (signal?: AbortSignal) =>
     request<DatasetSchema>("/datasets/schema", { signal }),

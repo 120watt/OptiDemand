@@ -10,6 +10,7 @@ export const queryKeys = {
   ready: () => ["ready"] as const,
   capabilities: () => ["capabilities"] as const,
   datasets: (query: DatasetParams = {}) => ["datasets", query] as const,
+  localDatasets: () => ["datasets", "local"] as const,
   schema: () => ["schema"] as const,
   dataset: (id: string) => ["datasets", id, "dataset"] as const,
   versions: (id: string) => ["datasets", id, "versions"] as const,

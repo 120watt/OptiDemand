@@ -50,6 +50,21 @@ const OPT_METHOD_NAMES: Record<string, string> = {
 const optMethodLabel = (k: string) =>
   Object.hasOwn(OPT_METHOD_NAMES, k) ? OPT_METHOD_NAMES[k] : friendlyModelName(k);
 
+const CONSTRAINT_LABELS: Record<string, string> = {
+  budget: "Procurement budget",
+  total_capacity: "Warehouse capacity",
+  category_budgets: "Category budget cap",
+  min_portfolio_fill_rate: "Minimum portfolio fill rate",
+  existing_stock_exceeds_capacity: "Opening stock exceeds warehouse capacity",
+  existing_sku_stock_exceeds_capacity: "SKU opening stock exceeds SKU capacity",
+  grid_limited_fill_rate: "Candidate grid cannot reach requested fill rate",
+  invalid_budget: "Invalid budget value",
+};
+const constraintLabel = (k: string) =>
+  Object.hasOwn(CONSTRAINT_LABELS, k)
+    ? CONSTRAINT_LABELS[k]
+    : k.replaceAll("_", " ");
+
 const PRESETS = [
   {
     label: "Zero Procurement",
@@ -863,7 +878,11 @@ export function BudgetOptimizer() {
                     res.diagnostics.infeasibility_class?.replaceAll("_", " ") ??
                     "Proven infeasible",
                   "Violated constraints":
-                    res.diagnostics.violated_constraints.join(", ") || "None",
+                    res.diagnostics.violated_constraints.length
+                      ? res.diagnostics.violated_constraints
+                          .map(constraintLabel)
+                          .join(", ")
+                      : "None",
                   "Max attainable fill rate":
                     res.diagnostics.max_attainable_fill_rate_within_limits != null
                       ? formatPct(
@@ -892,85 +911,94 @@ export function BudgetOptimizer() {
             </div>
           )}
 
-          {unconstRef && (
-            <Card className="stack">
-              <div className="row spread wrap">
-                <h2>
-                  Unconstrained reference (separate from constrained methods)
-                </h2>
-                <Badge tone="info">Relaxed budget &amp; capacity</Badge>
-              </div>
-              <Facts
-                data={{
-                  "Expected relevant cost": formatUsd(
-                    Number(
-                      (unconstRef as Record<string, unknown>)
-                        .expected_relevant_cost ?? 0,
+          {unconstRef && (() => {
+            const u = unconstRef as Record<string, unknown>;
+            const uRelaxed = Array.isArray(u.relaxed_constraints)
+              ? (u.relaxed_constraints as string[])
+              : [];
+            const uViolated = Array.isArray(u.violated_constraints)
+              ? (u.violated_constraints as string[])
+              : [];
+            const uRelaxedMet = uRelaxed.filter((c) => !uViolated.includes(c));
+            return (
+              <Card className="stack">
+                <div className="row spread wrap">
+                  <h2>
+                    Unconstrained reference (separate from constrained methods)
+                  </h2>
+                  <Badge tone="info">Relaxed budget &amp; capacity</Badge>
+                </div>
+                <Facts
+                  data={{
+                    "Expected relevant cost": formatUsd(
+                      Number(u.expected_relevant_cost ?? 0),
                     ),
-                  ),
-                  "Procurement spend": formatUsd(
-                    Number(
-                      (unconstRef as Record<string, unknown>).budget_utilized ??
-                        (unconstRef as Record<string, unknown>).total_spend ??
-                        0,
+                    "Procurement spend": formatUsd(
+                      Number(u.budget_utilized ?? u.total_spend ?? 0),
                     ),
-                  ),
-                  "Expected fill rate":
-                    (unconstRef as Record<string, unknown>).expected_fill_rate !=
-                    null
-                      ? formatPct(
-                          Number(
-                            (unconstRef as Record<string, unknown>)
-                              .expected_fill_rate,
-                          ) * 100,
-                          2,
-                        )
-                      : "—",
-                  ...((unconstRef as Record<string, unknown>)
-                    .additional_funding_required != null &&
-                  Number(
-                    (unconstRef as Record<string, unknown>)
-                      .additional_funding_required,
-                  ) > 0
-                    ? {
-                        "Additional funding required": formatUsd(
-                          Number(
-                            (unconstRef as Record<string, unknown>)
-                              .additional_funding_required,
+                    "Expected fill rate":
+                      u.expected_fill_rate != null
+                        ? formatPct(Number(u.expected_fill_rate) * 100, 2)
+                        : "—",
+                    ...(u.additional_funding_required != null &&
+                    Number(u.additional_funding_required) > 0
+                      ? {
+                          "Additional funding required": formatUsd(
+                            Number(u.additional_funding_required),
                           ),
-                        ),
-                      }
-                    : {}),
-                  ...(Array.isArray(
-                    (unconstRef as Record<string, unknown>).relaxed_constraints,
-                  ) &&
-                  (
-                    (unconstRef as Record<string, unknown>)
-                      .relaxed_constraints as string[]
-                  ).length > 0
-                    ? {
-                        "Relaxed constraints": (
-                          (unconstRef as Record<string, unknown>)
-                            .relaxed_constraints as string[]
-                        ).join(", "),
-                      }
-                    : {}),
-                }}
-              />
-            </Card>
-          )}
+                        }
+                      : {}),
+                    ...(uViolated.length > 0
+                      ? {
+                          "Violated constraints": uViolated
+                            .map(constraintLabel)
+                            .join(", "),
+                        }
+                      : { "Violated constraints": "None (meets all user limits)" }),
+                    ...(uRelaxedMet.length > 0
+                      ? {
+                          "Structurally relaxed (already met)": uRelaxedMet
+                            .map(constraintLabel)
+                            .join(", "),
+                        }
+                      : {}),
+                  }}
+                />
+              </Card>
+            );
+          })()}
 
           <div className="metrics-grid-2">
-            <Card>
+            <Card className={!res.solution_available ? "chart-infeasible" : ""}>
+              {!res.solution_available && (
+                <div className="row spread wrap" style={{ marginBottom: 6 }}>
+                  <Badge tone="negative">Non-actionable preview</Badge>
+                  <small>Constraints infeasible — do not execute</small>
+                </div>
+              )}
               <EChartBox
-                title="Constrained Method Cost (USD)"
+                title={
+                  res.solution_available
+                    ? "Constrained Method Cost (USD)"
+                    : "Method Cost Preview (USD · Infeasible)"
+                }
                 option={costOption}
                 empty={!constrainedEntries.length}
               />
             </Card>
-            <Card>
+            <Card className={!res.solution_available ? "chart-infeasible" : ""}>
+              {!res.solution_available && (
+                <div className="row spread wrap" style={{ marginBottom: 6 }}>
+                  <Badge tone="negative">Non-actionable preview</Badge>
+                  <small>Constraints infeasible — do not execute</small>
+                </div>
+              )}
               <EChartBox
-                title="Constrained Method Fill Rate (%)"
+                title={
+                  res.solution_available
+                    ? "Constrained Method Fill Rate (%)"
+                    : "Method Fill Rate Preview (% · Infeasible)"
+                }
                 option={fillOption}
                 empty={!constrainedEntries.length}
               />
