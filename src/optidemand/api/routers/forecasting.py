@@ -30,7 +30,9 @@ from optidemand.api.schemas.forecasting import (
 )
 from optidemand.api.security import resolve_owner, validate_safe_id
 from optidemand.api.services.forecasting import (
+    _verified_bundle,
     explain_custom_lgbm,
+    get_catalog,
     load_custom_panel,
     load_forecast_with_metadata,
     resolve_artifacts,
@@ -177,29 +179,86 @@ def list_dataset_models(
     ver = DatasetRepository(db).get_version(owner_id, ds_id, version)
     if ver is None:
         raise APIError(404, "dataset_not_found", f"Dataset '{ds_id}' not found.")
-    _, _, bundles = resolve_artifacts(
-        request.app.state.storage, ExperimentRepository(db), ver, latest_only=latest_only
-    )
+    storage = request.app.state.storage
+    repo = ExperimentRepository(db)
+    if latest_only:
+        # Strict fail-closed verification for latest active models used by serving endpoints.
+        _, _, bundles = resolve_artifacts(storage, repo, ver, latest_only=True)
+        seen: set[str] = set()
+        models: list[ModelArtifactResponse] = []
+        for b in bundles:
+            r = b.row
+            models.append(
+                ModelArtifactResponse(
+                    **b.identity,
+                    id=r.id,
+                    is_latest=r.model_name not in seen,
+                    integrity_status="verified",
+                    validation_start_date=b.meta["validation_start_date"],
+                    validation_end_date=b.meta["validation_end_date"],
+                    training_rows_by_step=b.meta["training_rows_by_step"],
+                    artifact_format=r.artifact_format,
+                    metrics=_safe_metrics(r.metrics_json),
+                    feature_cols=r.feature_cols_json,
+                    train_rows=r.train_rows,
+                    created_at=as_utc(r.created_at),
+                )
+            )
+            seen.add(r.model_name)
+        return models
+
+    # Historical listing (latest_only=False): surface pre-RC2 unverified legacy rows honestly
+    # instead of poisoning the entire listing with HTTP 409. Serving routes stay strictly fail-closed.
+    path = verified_parquet(storage, ver)
+    catalog = get_catalog(path, (ver.owner_id, ver.dataset_id, ver.version, ver.parquet_sha256))
+    rows = repo.select_models(ver.owner_id, ver.dataset_id, ver.version, latest_only=False)
     seen = set()
     models = []
-    for b in bundles:
-        r = b.row
-        models.append(
-            ModelArtifactResponse(
-                **b.identity,
-                id=r.id,
-                is_latest=r.model_name not in seen,
-                validation_start_date=b.meta["validation_start_date"],
-                validation_end_date=b.meta["validation_end_date"],
-                training_rows_by_step=b.meta["training_rows_by_step"],
-                artifact_format=r.artifact_format,
-                metrics=_safe_metrics(r.metrics_json),
-                feature_cols=r.feature_cols_json,
-                train_rows=r.train_rows,
-                created_at=as_utc(r.created_at),
-            )
-        )
+    for r in rows:
+        is_latest = r.model_name not in seen
         seen.add(r.model_name)
+        try:
+            b = _verified_bundle(storage, ver, r, catalog)
+            models.append(
+                ModelArtifactResponse(
+                    **b.identity,
+                    id=r.id,
+                    is_latest=is_latest,
+                    integrity_status="verified",
+                    validation_start_date=b.meta["validation_start_date"],
+                    validation_end_date=b.meta["validation_end_date"],
+                    training_rows_by_step=b.meta["training_rows_by_step"],
+                    artifact_format=r.artifact_format,
+                    metrics=_safe_metrics(r.metrics_json),
+                    feature_cols=r.feature_cols_json,
+                    train_rows=r.train_rows,
+                    created_at=as_utc(r.created_at),
+                )
+            )
+        except APIError as exc:
+            models.append(
+                ModelArtifactResponse(
+                    dataset_id=ds_id,
+                    dataset_version=ver.version,
+                    model_name=r.model_name,
+                    model_artifact_id=r.id,
+                    experiment_id=r.experiment_id,
+                    artifact_sha256=r.artifact_sha256,
+                    manifest_sha256=(r.metrics_json or {}).get("manifest_sha256"),
+                    forecast_origin_date=catalog.end,
+                    trained_horizon_days=None,
+                    validation_days=None,
+                    id=r.id,
+                    is_latest=is_latest,
+                    integrity_status="unverified_legacy",
+                    integrity_error=exc.message,
+                    artifact_format=r.artifact_format,
+                    metrics=_safe_metrics(r.metrics_json or {}),
+                    feature_cols=r.feature_cols_json or [],
+                    train_rows=r.train_rows,
+                    created_at=as_utc(r.created_at),
+                )
+            )
     return models
 
 

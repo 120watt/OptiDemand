@@ -24,8 +24,9 @@ import numpy as np
 import pandas as pd
 import plotly.offline
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, Response
-from pydantic import BaseModel, Field, model_validator
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from optidemand.data.config import load_data_config
 from optidemand.evaluation.registry import current_git_commit
@@ -50,6 +51,21 @@ from optidemand.inventory.policies import (
 )
 
 app = FastAPI(title="OptiDemand Checkpoint 3C Inventory Lab", version="0.6.5")
+
+
+def _json_safe_err(value: Any) -> Any:
+    if isinstance(value, float) and (np.isnan(value) or np.isinf(value)):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe_err(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe_err(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def _safe_validation_error(_request: Any, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": _json_safe_err(exc.errors())})
 
 OPTIMIZE_PRESETS: dict[str, dict[str, Any]] = {
     "zero_procurement": {
@@ -156,6 +172,14 @@ def _load_reports(bench_dir, manifests_dir=None, roll_dir=None) -> tuple[dict[st
         ),
         "phase6d_full30k_readiness": _read_optional_json(bench_dir / "phase6d_full30k_112d_readiness.json", errors),
         "phase6d_full30k_progress": _read_optional_json(bench_dir / "phase6d_full30k_112d_progress.json", errors),
+        "rc2_c34_full30k": _read_optional_json(bench_dir / "rc2_c34_full30k_112d.json", errors),
+        "rc2_c34_attribution": _read_optional_json(bench_dir / "rc2_c34_attribution.json", errors),
+        "rc2_c34_timing_notice": (
+            "RC2-C34 timing correction: frozen Phase 6 M5 scripts indexed weekly forecasts 7 days early "
+            "(weekly[t // 7] -> d_1802..d_1814 instead of d_1809..d_1821 at review d_1808; no future-target leakage). "
+            "Frozen phase6* reports below are preserved unaltered; see rc2_c34_full30k and rc2_c34_attribution "
+            "for the separately versioned corrected EOD (t+1)//7 recomputation."
+        ),
         "dataset_reconciliation": recon,
         "phase5_holdout_summary": p5_compact,
         "rolling_manifest_summary": roll_sum,
@@ -252,6 +276,8 @@ def _make_frozen_origin_sku_provider(weekly_arr: np.ndarray, idx: int, origin_we
 
 
 class SkuPlanRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     store_id: Literal["CA_1", "TX_2", "WI_2"] = "CA_1"
     item_id: str
     policy_name: str = "lgbm_uncertainty_aware"
@@ -279,6 +305,8 @@ class SkuPlanRequest(BaseModel):
 
 
 class MonteCarloRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     store_id: Literal["CA_1", "TX_2", "WI_2"] = "CA_1"
     item_id: str
     mode: Literal["lost_sales", "backorder"] = "lost_sales"
@@ -308,6 +336,8 @@ class MonteCarloRequest(BaseModel):
 
 
 class OptimizeRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     budget: float = Field(default=2500.0, ge=0.0)
     n_skus: int = Field(default=100, ge=5, le=1000)
     total_capacity: float | None = Field(default=None, ge=0.0)

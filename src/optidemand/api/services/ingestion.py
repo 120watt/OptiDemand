@@ -215,11 +215,52 @@ def _mapped_strings(frame: pl.DataFrame, mapping: ColumnMapping) -> pl.DataFrame
 
 
 def _calendar_dates(values: pd.Series) -> pd.Series:
-    """Accept ISO dates and unambiguous compact YYYYMMDD only, including mixed rows."""
+    """Accept ISO dates, compact YYYYMMDD, ISO timestamps, and 4-digit-year slash dates/timestamps.
+
+    Preserves strict rejection of 2-digit years (e.g. 01/02/25), numeric epochs, and invalid calendar
+    dates (e.g. 20250230). Infers day-first vs month-first across slash rows only when unambiguous.
+    """
     raw = values.astype("string").str.strip()
-    valid = raw.str.fullmatch(r"[0-9]{4}(?:-[0-9]{2}-[0-9]{2}|[0-9]{4})")
-    compact = raw.where(valid).str.replace("-", "", regex=False)
-    return pd.to_datetime(compact, format="%Y%m%d", errors="coerce")
+    out = pd.Series(pd.NaT, index=raw.index, dtype="datetime64[ns]")
+
+    # 1. Exact ISO date (YYYY-MM-DD) or compact YYYYMMDD
+    iso_mask = raw.str.fullmatch(r"[0-9]{4}(?:-[0-9]{2}-[0-9]{2}|[0-9]{4})").fillna(False)
+    if iso_mask.any():
+        compact = raw.where(iso_mask).str.replace("-", "", regex=False)
+        out = out.where(~iso_mask, pd.to_datetime(compact, format="%Y%m%d", errors="coerce"))
+
+    # 2. 4-digit-year ISO timestamp (YYYY-MM-DD[T ]HH:MM(:SS(.fff)?)?(Z|[+-]HH:MM)?) -> calendar date
+    iso_ts_pat = r"([0-9]{4}-[0-9]{2}-[0-9]{2})[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?"
+    iso_ts_date = raw.str.extract(f"^{iso_ts_pat}$", expand=False)
+    iso_ts_mask = out.isna() & iso_ts_date.notna()
+    if iso_ts_mask.any():
+        out = out.where(~iso_ts_mask, pd.to_datetime(iso_ts_date, format="%Y-%m-%d", errors="coerce"))
+
+    # 3. 4-digit-year slash date or timestamp (e.g. UCI "12/1/2010 8:26" or "12/01/2010")
+    slash_pat = r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})(?:[ T][0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)?"
+    slash_parts = raw.str.extract(f"^{slash_pat}$")
+    slash_mask = out.isna() & slash_parts[0].notna()
+    if slash_mask.any():
+        p1 = pd.to_numeric(slash_parts.loc[slash_mask, 0], errors="coerce")
+        p2 = pd.to_numeric(slash_parts.loc[slash_mask, 1], errors="coerce")
+        p_yr = slash_parts.loc[slash_mask, 2]
+        has_dmy = bool((p1 > 12).any())
+        has_mdy = bool((p2 > 12).any())
+        if not (has_dmy and has_mdy):
+            day_first = has_dmy and not has_mdy
+            d_part = p1 if day_first else p2
+            m_part = p2 if day_first else p1
+            norm = (
+                p_yr.astype(str)
+                + "-"
+                + m_part.astype(int).astype(str).str.zfill(2)
+                + "-"
+                + d_part.astype(int).astype(str).str.zfill(2)
+            )
+            parsed_slash = pd.to_datetime(norm, format="%Y-%m-%d", errors="coerce")
+            out.loc[slash_mask] = parsed_slash
+
+    return out
 
 
 def ingest_and_validate_file(
@@ -325,6 +366,12 @@ def ingest_and_validate_file(
                 "invalid_quantities": invalid_qty,
                 "negative_quantities": negative_qty,
                 "null_keys": null_keys,
+                "accepted_date_formats": [
+                    "YYYY-MM-DD",
+                    "YYYYMMDD",
+                    "YYYY-MM-DD HH:MM[:SS] (or ISO 'T' timestamp)",
+                    "M/D/YYYY [H:MM[:SS]] or D/M/YYYY [H:MM[:SS]] (4-digit year, consistent within file)",
+                ],
             },
         )
 

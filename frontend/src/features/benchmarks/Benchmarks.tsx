@@ -367,12 +367,18 @@ function AttributionTab() {
                 ordering fee, matched EOQ policy comparisons do NOT establish
                 LightGBM forecast superiority over Seasonal Naive — EOQ batching
                 and (R,s,S) policy structure drive the majority of simulated cost
-                reduction. (2) <strong>Timing qualification (RC2-C34):</strong>{" "}
+                reduction. (2) <strong>Timing correction (RC2-C34 recomputed):</strong>{" "}
                 Preserved Phase 6 M5 scripts indexed weekly forecasts 7 days early
                 (<code>d_1802..d_1814</code> instead of <code>d_1809..d_1821</code> at
                 review <code>d_1808</code>) — a timing defect, not future leakage.
-                Frozen artifacts are preserved unaltered; exact magnitude requires a
-                separately versioned rerun.
+                Frozen artifacts above are preserved unaltered; in the separately
+                versioned corrected 3-store Shapley rerun (
+                <code>rc2_c34_attribution.json</code>, exact EOD{" "}
+                <code>(t+1)//7</code> slicing, conserved), headline reduction is{" "}
+                <strong>−41.80%</strong> (−$109,135.99, 95% CI [−$125,733.56,
+                −$89,919.98]): Policy+EOQ <strong>−$147,815.84</strong> (79.26% of
+                |Shapley| sum), Forecast <strong>+$37,090.37</strong> (19.89%), Safety
+                Stock <strong>+$1,589.48</strong> (0.85%).
               </small>
             </div>
             <Card className="stack">

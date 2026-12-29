@@ -345,4 +345,45 @@ describe("RC2 Codex B UI: InventoryPlanner CalculationSteps & BudgetOptimizer al
     expect(screen.getByText("$1,531.51")).toBeVisible();
     expect(screen.getByText("$1,281.51")).toBeVisible();
   });
+
+  it("relabels fallback simulation policies with the actual fallback model instead of LightGBM", async () => {
+    mount(<InventoryPlanner />, "/inventory?dataset=retail&version=2", {
+      ...baseRoutes(),
+      "/datasets/retail/inventory/simulate": {
+        dataset_scope: "custom_upload",
+        n_skus: 1,
+        eval_days: 28,
+        prediction_origin: "2026-01-01",
+        eval_start_date: "2026-01-02",
+        eval_end_date: "2026-01-29",
+        missing_calendar_cells_in_eval: 0,
+        model_requested: "lgbm_tweedie",
+        model_used: "moving_average_28_causal",
+        fallback_used: true,
+        fallback_reason: "No 28d validation predictions.",
+        prediction_boundary_padded: false,
+        prediction_boundary_max_padded_days: 0,
+        prediction_boundary_note: null,
+        supported_evaluation_windows: [],
+        policies: {
+          seasonal_naive_7: { total_relevant_cost: 100, holding_cost: 20, ordering_cost: 30, stockout_cost: 50, fill_rate: 0.9, cycle_service_level: 0.8, order_count: 2, avg_on_hand_inventory: 5, fulfilled_immediate: 10 },
+          lgbm_forecast_driven: { total_relevant_cost: 90, holding_cost: 20, ordering_cost: 30, stockout_cost: 40, fill_rate: 0.92, cycle_service_level: 0.85, order_count: 2, avg_on_hand_inventory: 6, fulfilled_immediate: 10 },
+          lgbm_uncertainty_aware: { total_relevant_cost: 88, holding_cost: 22, ordering_cost: 28, stockout_cost: 38, fill_rate: 0.93, cycle_service_level: 0.86, order_count: 2, avg_on_hand_inventory: 6, fulfilled_immediate: 10 },
+          ss_policy: { total_relevant_cost: 70, holding_cost: 25, ordering_cost: 20, stockout_cost: 25, fill_rate: 0.96, cycle_service_level: 0.92, order_count: 1, avg_on_hand_inventory: 8, fulfilled_immediate: 10 },
+        },
+        effective_config: {},
+        causality_note: "Causal.",
+        assumptions_disclosure: "Assumptions apply.",
+        result_id: "sim_fb_1",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Policy Simulation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run Simulation" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Moving Average \(28d, causal\) Forecast-Driven/i)).toBeVisible();
+    });
+    expect(screen.getByText(/Moving Average \(28d, causal\) Uncertainty-Aware/i)).toBeVisible();
+    expect(screen.queryByText(/LightGBM Forecast-Driven/i)).toBeNull();
+  });
 });

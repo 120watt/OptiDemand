@@ -49,7 +49,7 @@ from optidemand.forecasting.baselines import (
 )
 from optidemand.forecasting.hurdle import seasonal_tsb_7
 
-MAX_PANEL_CELLS = 5_000_000
+MAX_PANEL_CELLS = 12_000_000
 
 
 @dataclass(frozen=True)
@@ -189,7 +189,7 @@ def _predict_baseline_model(
 
 
 FEATURE_SCHEMA_VERSION = "custom_direct_v2"
-MAX_TRAINING_BYTES = 512 * 1024**2
+MAX_TRAINING_BYTES = 768 * 1024**2
 BATCH_ROWS = 32768
 
 
@@ -513,7 +513,10 @@ def _train_staged(
     support = _step_support(panel, 14, t_len, horizon_days)
     has_positive_labels = np.any(panel.sales_wide[:, 14:origin_t] > 0)
     if "lgbm_tweedie" in requested_models and origin_t >= 28 and has_positive_labels:
-        _check_expansion(sum(support))
+        # Fail fast if LightGBM is the only requested model; if baselines are also requested,
+        # record skipped_matrix_too_large below so baselines still train cleanly.
+        if len(requested_models) == 1:
+            _check_expansion(sum(support))
     if np.max(panel.sales_wide) > np.finfo(np.float32).max:
         raise APIError(422, "invalid_quantity", "Quantity exceeds finite forecast precision.")
 
@@ -553,6 +556,20 @@ def _train_staged(
                         "model_name": mname,
                         "status": "skipped_insufficient_rows",
                         "reason": f"LightGBM requires >= 20 training examples; got {sum(validation_support)}.",
+                        "metrics": None,
+                    }
+                )
+                continue
+            try:
+                _check_expansion(sum(support))
+            except APIError as exc:
+                if len(requested_models) == 1:
+                    raise
+                model_results.append(
+                    {
+                        "model_name": mname,
+                        "status": "skipped_matrix_too_large",
+                        "reason": exc.message,
                         "metrics": None,
                     }
                 )

@@ -96,12 +96,14 @@ class PublishedIdentity(ArtifactIdentity):
     validation_days: int
 
 
-class ModelArtifactResponse(PublishedIdentity):
+class ModelArtifactResponse(ArtifactIdentity):
     id: str
-    validation_start_date: str
-    validation_end_date: str
-    training_rows_by_step: list[int] | None
+    validation_start_date: str | None = None
+    validation_end_date: str | None = None
+    training_rows_by_step: list[int] | None = None
     is_latest: bool
+    integrity_status: Literal["verified", "unverified_legacy"] = "verified"
+    integrity_error: str | None = None
     artifact_format: str
     metrics: dict[str, Any]
     feature_cols: list[str]

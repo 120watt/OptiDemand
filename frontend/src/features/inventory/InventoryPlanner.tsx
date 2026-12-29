@@ -90,6 +90,19 @@ function formatSnapCap(cap: number | null): string {
   return cap === null ? "unlimited" : `${cap} units`;
 }
 
+function simPolicyDisplayName(policyKey: string, sim: SimulateResponse): string {
+  if (
+    sim.fallback_used &&
+    (policyKey === "lgbm_forecast_driven" || policyKey === "lgbm_uncertainty_aware")
+  ) {
+    const base = friendlyModelName(sim.model_used);
+    return policyKey === "lgbm_forecast_driven"
+      ? `${base} Forecast-Driven (R,S)`
+      : `${base} Uncertainty-Aware (Fallback)`;
+  }
+  return friendlyModelName(policyKey);
+}
+
 export function InventoryPlanner() {
   const { dataset, version, density } = useApp();
   const isMobile = useMedia("(max-width: 639px)");
@@ -389,7 +402,7 @@ export function InventoryPlanner() {
   const simCostOption: EChartsCoreOption = useMemo(() => {
     if (!sim) return {};
     const names = Object.keys(sim.policies);
-    const labels = names.map((n) => friendlyModelName(n));
+    const labels = names.map((n) => simPolicyDisplayName(n, sim));
     return {
       legend: { top: 0, type: "scroll" },
       grid: {
@@ -443,7 +456,7 @@ export function InventoryPlanner() {
   const simServiceOption: EChartsCoreOption = useMemo(() => {
     if (!sim) return {};
     const names = Object.keys(sim.policies);
-    const labels = names.map((n) => friendlyModelName(n));
+    const labels = names.map((n) => simPolicyDisplayName(n, sim));
     return {
       legend: { top: 0, type: "scroll" },
       grid: {
@@ -989,7 +1002,7 @@ export function InventoryPlanner() {
                   exportDisabled={simSnap.isStale}
                   exportDisabledReason={STALE_MSG}
                   data={Object.entries(sim.policies).map(([k, v]) => ({
-                    policy: friendlyModelName(k),
+                    policy: simPolicyDisplayName(k, sim),
                     total_relevant_cost: Number(v.total_relevant_cost ?? 0),
                     holding_cost: Number(v.holding_cost ?? 0),
                     ordering_cost: Number(v.ordering_cost ?? 0),
