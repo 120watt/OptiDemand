@@ -11,11 +11,13 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -97,11 +99,101 @@ def _wait_ready(base: str, timeout_sec: float = 60.0) -> None:
     raise RuntimeError(f"Container stack at {base} did not become ready within {timeout_sec}s.")
 
 
+def _check_restart(args: argparse.Namespace, base: str, dataset_id: str) -> None:
+    """Pin Compose interpolation and check the running stack around each transition."""
+    env = os.environ.copy()
+    for key, value in (
+        ("OPTIDEMAND_API_IMAGE", args.api_image),
+        ("OPTIDEMAND_WEB_IMAGE", args.web_image),
+        ("OPTIDEMAND_WEB_PORT", args.web_port),
+    ):
+        if value is not None:
+            env[key] = str(value)
+
+    command = ["docker", "compose"]
+    if args.project_name:
+        command.extend(["-p", args.project_name])
+    if args.compose_file:
+        command.extend(["-f", args.compose_file])
+
+    def output(*cmd: str) -> str:
+        return subprocess.run(
+            cmd, cwd=REPO_ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True
+        ).stdout.strip()
+
+    # Never print the rendered config, which can contain production credentials.
+    services = json.loads(output(*command, "config", "--format", "json"))["services"]
+    expected = {}
+    for service, reference in (("api", args.expected_api_image), ("web", args.expected_web_image)):
+        image = services[service]["image"]
+        if env.get(f"OPTIDEMAND_{service.upper()}_IMAGE", image) != image:
+            raise RuntimeError(f"Compose config mismatch for {service} image: {image}")
+        image_id = output("docker", "image", "inspect", "--format", "{{.Id}}", image)
+        if reference and reference != image:
+            wanted = reference
+            if not reference.startswith("sha256:"):
+                wanted = output("docker", "image", "inspect", "--format", "{{.Id}}", reference)
+            if image_id != wanted:
+                raise RuntimeError(f"Compose config mismatch for {service}: {image_id} != {wanted}")
+        expected[service] = image_id
+
+    url = urlsplit(base)
+    port = str(url.port or (443 if url.scheme == "https" else 80))
+    bindings = services["web"]["ports"]
+    if (
+        env.get("OPTIDEMAND_WEB_PORT", port) != port
+        or len(bindings) != 1
+        or str(bindings[0]["target"]) != "8080"
+        or str(bindings[0]["published"]) != port
+        or bindings[0].get("host_ip") != "127.0.0.1"
+    ):
+        raise RuntimeError(f"Compose config mismatch for web port: expected {port}, got {bindings}")
+    expected["web binding"] = f"{bindings[0]['host_ip']}:{port}"
+
+    def verify_running(stage: str) -> None:
+        actual = {}
+        for service in ("api", "web"):
+            ids = output(*command, "ps", "-q", service).splitlines()
+            if len(ids) != 1:
+                raise RuntimeError(f"{stage}: expected one running {service}, found {len(ids)}")
+            actual[service] = output("docker", "inspect", "--format", "{{.Image}}", ids[0])
+        actual["web binding"] = output(*command, "port", "web", "8080")
+        if actual != expected:
+            raise RuntimeError(f"{stage}: expected {expected}, got {actual}")
+        print(f"[PASS] {stage}: {actual}")
+
+    dataset = f"{base}/api/v1/datasets/{dataset_id}"
+    verify_running("before stop/start")
+    output(*command, "stop")
+    output(*command, "start")
+    verify_running("after stop/start")
+    _wait_ready(base)
+    status, _, _ = _req("GET", dataset)
+    if status != 200:
+        raise RuntimeError(f"Dataset not available after stop/start: HTTP {status}")
+    print("[PASS] Dataset persists across stop/start")
+
+    verify_running("before recreation")
+    output(*command, "up", "-d", "--force-recreate", "--no-build", "--pull", "never")
+    verify_running("after recreation")
+    _wait_ready(base)
+    status, raw, _ = _req("GET", f"{dataset}/models")
+    if status != 200 or len(json.loads(raw)) < 2:
+        raise RuntimeError(f"Models missing after recreation: HTTP {status}")
+    print("[PASS] Models persist across container recreation")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-url", default="http://127.0.0.1:8080")
     ap.add_argument("--other-base-url", default="", help="Optional second project URL to assert volume isolation.")
     ap.add_argument("--project-name", default="", help="Compose project name for restart/recreate checks.")
+    ap.add_argument("--compose-file", help="Compose file relative to the project root.")
+    ap.add_argument("--api-image")
+    ap.add_argument("--web-image")
+    ap.add_argument("--web-port", type=int)
+    ap.add_argument("--expected-api-image", help="Expected local API image reference or ID.")
+    ap.add_argument("--expected-web-image", help="Expected local web image reference or ID.")
     ap.add_argument("--check-restart", action="store_true")
     args = ap.parse_args()
     base = args.base_url.rstrip("/")
@@ -239,23 +331,7 @@ def main() -> int:
 
     # 6. Restart & container-recreation persistence checks (volumes preserved!)
     if args.check_restart:
-        base_cmd = ["docker", "compose"]
-        if args.project_name:
-            base_cmd.extend(["-p", args.project_name])
-        subprocess.run([*base_cmd, "stop"], cwd=REPO_ROOT, check=True)
-        subprocess.run([*base_cmd, "start"], cwd=REPO_ROOT, check=True)
-        _wait_ready(base)
-        st_after, _, _ = _req("GET", f"{api}/datasets/{ds_id}")
-        assert_ok("Dataset persists across stop/start", st_after == 200, st_after)
-
-        subprocess.run([*base_cmd, "up", "-d", "--force-recreate"], cwd=REPO_ROOT, check=True)
-        _wait_ready(base)
-        st_m_after, m_after_raw, _ = _req("GET", f"{api}/datasets/{ds_id}/models")
-        assert_ok(
-            "Models persist across container recreation",
-            st_m_after == 200 and len(json.loads(m_after_raw.decode())) >= 2,
-            st_m_after,
-        )
+        _check_restart(args, base, ds_id)
 
     print("CONTAINER SMOKE TEST: ALL CHECKS PASSED.")
     return 0
