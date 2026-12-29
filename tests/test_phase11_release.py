@@ -143,3 +143,58 @@ def test_release_workflow_gates_publish_behind_full_verification() -> None:
     assert {"quality-backend", "quality-frontend", "quality-integration", "quality-security"}.issubset(bv_needs)
     assert "packages: write" not in str(wf.get("permissions", ""))
     assert wf["jobs"]["publish"]["permissions"]["packages"] == "write"
+
+
+def test_private_proxy_dev_guard_for_docker_bridge_nat(tmp_path: Path) -> None:
+    """Loopback-bound dev Compose permits RFC1918 bridge NAT only when explicitly opted in."""
+    from fastapi.testclient import TestClient
+
+    from optidemand.api.app import create_app
+    from optidemand.api.settings import APISettings
+
+    # 1. Production refuses allow_private_proxy_in_dev=True
+    with pytest.raises(RuntimeError, match="OPTIDEMAND_ALLOW_PRIVATE_PROXY_IN_DEV"):
+        APISettings(
+            environment="production",
+            api_key="test-prod-secret",
+            allow_unauthenticated_local=False,
+            allow_owner_header_in_dev=False,
+            allow_private_proxy_in_dev=True,
+            database_url=f"sqlite:///{(tmp_path / 'p.db').as_posix()}",
+            storage_dir=tmp_path / "pstore",
+            enable_dispatcher=False,
+        ).validate_security_posture()
+
+    # 2. Default dev (flag False) rejects Docker bridge IP 172.19.0.1 with HTTP 403
+    app_default = create_app(
+        APISettings(
+            environment="development",
+            container_mode=True,
+            allow_unauthenticated_local=True,
+            allow_owner_header_in_dev=False,
+            allow_private_proxy_in_dev=False,
+            database_url=f"sqlite:///{(tmp_path / 'd1.db').as_posix()}",
+            storage_dir=tmp_path / "d1store",
+            enable_dispatcher=False,
+        )
+    )
+    with TestClient(app_default, client=("172.19.0.1", 50000)) as cl:
+        assert cl.get("/api/v1/datasets").status_code == 403
+
+    # 3. Opt-in dev Compose (container_mode=True, flag True) allows 172.19.0.1, rejects public IP 8.8.8.8
+    app_bridge = create_app(
+        APISettings(
+            environment="development",
+            container_mode=True,
+            allow_unauthenticated_local=True,
+            allow_owner_header_in_dev=False,
+            allow_private_proxy_in_dev=True,
+            database_url=f"sqlite:///{(tmp_path / 'd2.db').as_posix()}",
+            storage_dir=tmp_path / "d2store",
+            enable_dispatcher=False,
+        )
+    )
+    with TestClient(app_bridge, client=("172.19.0.1", 50000)) as cl:
+        assert cl.get("/api/v1/datasets").status_code == 200
+    with TestClient(app_bridge, client=("8.8.8.8", 50000)) as cl:
+        assert cl.get("/api/v1/datasets").status_code == 403

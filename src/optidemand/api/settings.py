@@ -99,6 +99,8 @@ class APISettings(BaseSettings):
     api_keys_json: str | None = None
     allow_unauthenticated_local: bool = True
     allow_owner_header_in_dev: bool = True
+    # Only set true in loopback-bound dev Compose where Docker NAT presents host 127.0.0.1 as RFC1918 bridge IP.
+    allow_private_proxy_in_dev: bool = False
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://127.0.0.1:8768", "http://localhost:8768", "http://127.0.0.1:5173"]
     )
@@ -159,6 +161,10 @@ class APISettings(BaseSettings):
             if self.allow_owner_header_in_dev:
                 raise RuntimeError(
                     f"OPTIDEMAND_ALLOW_OWNER_HEADER_IN_DEV must be false when environment='{self.environment}'."
+                )
+            if self.allow_private_proxy_in_dev:
+                raise RuntimeError(
+                    f"OPTIDEMAND_ALLOW_PRIVATE_PROXY_IN_DEV must be false when environment='{self.environment}'."
                 )
 
     @property

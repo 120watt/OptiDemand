@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import re
 from typing import Any
 
@@ -77,7 +78,19 @@ def resolve_owner(
     if settings.environment.lower() == "test":
         allowed_hosts.add("testclient")
     if client_host not in allowed_hosts:
-        raise APIError(403, "forbidden", "Unauthenticated access is restricted to loopback addresses.")
+        private_proxy_ok = False
+        if settings.container_mode and settings.allow_private_proxy_in_dev:
+            try:
+                addr = ipaddress.ip_address(client_host)
+                if getattr(addr, "ipv4_mapped", None) is not None:
+                    addr = addr.ipv4_mapped
+                private_proxy_ok = addr.is_private and not (
+                    addr.is_global or addr.is_unspecified or addr.is_multicast or addr.is_reserved
+                )
+            except ValueError:
+                private_proxy_ok = False
+        if not private_proxy_ok:
+            raise APIError(403, "forbidden", "Unauthenticated access is restricted to loopback addresses.")
 
     if x_owner_id and settings.allow_owner_header_in_dev:
         return validate_safe_id(x_owner_id, "owner_id")
