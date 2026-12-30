@@ -308,7 +308,7 @@ def test_strict_validation_capabilities_and_hints(tmp_path: Path):
         cj = cap.json()
         assert cj["defaults"]["simulate_eval_days"] == 14
         assert cj["defaults"]["train_validation_days"] == 14
-        assert cj["upload_limits"]["max_upload_bytes"] > 0
+        assert cj["upload_limits"]["max_upload_bytes"] == 0  # Local uploads have no fixed byte ceiling.
         assert "xgb_tweedie" in cj["supported_models"]
         assert "lgbm_tweedie" in cj["supported_models"]
 
