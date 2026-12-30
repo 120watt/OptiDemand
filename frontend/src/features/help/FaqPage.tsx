@@ -43,10 +43,10 @@ const FAQ_CATEGORIES: FaqCategory[] = [
       {
         id: "row-cap",
         issue: "Upload or import fails with '>500,000 rows' or 'exceeds 50 MB'",
-        cause: "The interactive single-node workspace enforces 500k rows and 50 MB to keep browser and RAM usage safe.",
+        cause: "Older builds and restricted deployments may set limits. Local full imports use disk and can require substantial RAM.",
         steps: [
-          "Slice the CSV/Parquet by store, region, or recent date window (for example, store_item_2stores.csv or online_retail_50k.csv).",
-          "Save the smaller file into data/external_test/ or upload it via the Import Wizard.",
+          "For full verification choose Full M5. Use Showcase M5 for interactive forecasting.",
+          "Check available memory and temporary disk space before importing.",
           "Click Import into workspace.",
         ],
         action: { label: "Open Datasets", to: "/datasets" },

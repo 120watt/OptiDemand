@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -35,6 +35,9 @@ export function LocalSourcesCard() {
   const [params, setParams] = useSearchParams();
   const highlightId = params.get("local") || "";
 
+  const [review, setReview] = useState<LocalSourceItem | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [newPath, setNewPath] = useState("");
   const [newName, setNewName] = useState("");
   const [actionError, setActionError] = useState("");
@@ -95,6 +98,17 @@ export function LocalSourcesCard() {
     },
   });
 
+  useEffect(() => {
+    if (review) dialog.current?.showModal();
+  }, [review]);
+  useEffect(() => {
+    if (!review || !importMut.isPending) return;
+    const start = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [review, importMut.isPending]);
+  const rows = review?.estimated_rows ?? 0;
+  const seconds = Math.ceil(rows / 200000 + (review?.size_bytes ?? 0) / 25000000);
   const data = local.data;
   const sortedItems = data?.items
     ? [...data.items].sort((a, b) => {
@@ -174,6 +188,25 @@ export function LocalSourcesCard() {
         </div>
       )}
 
+      {review && (
+        <dialog ref={dialog} onCancel={e => { if (importMut.isPending) e.preventDefault(); else setReview(null); }}
+          style={{maxWidth:"min(92vw, 30rem)", borderRadius:16, background:"Canvas",color:"CanvasText",padding:24}}>
+          <div className="stack">
+            <h2>{review.name}</h2>
+            <strong>Heavy RAM usage · {formatBytes(review.size_bytes ?? 0)} · ~{rows.toLocaleString()} rows</strong>
+            <p>Loading all rows in memory could use roughly {(rows * 120 / 2**30).toFixed(2)}–{(rows * 350 / 2**30).toFixed(2)} GiB at 120–350 bytes per row, plus application overhead. Training can use substantially more.</p>
+            <small>Large imports use temporary disk space. No model will be trained. Rough ETA assumes 200k rows/s plus file reads at 25 MB/s.</small>
+            {importMut.isPending && <progress aria-label="Importing dataset" />}
+            <div role="status">{elapsed >= seconds ? "Final time unknown" : "About " + (seconds - elapsed) + " s remaining"} · {elapsed} s elapsed</div>
+            <div className="row wrap">
+              <Button disabled={importMut.isPending} onClick={() => setReview(null)}>Cancel</Button>
+              <Button disabled={importMut.isPending} onClick={() => importMut.mutate(review, {onSettled: () => setReview(null)})}>
+                {importMut.isPending ? "Importing…" : "Import full dataset"}
+              </Button>
+            </div>
+          </div>
+        </dialog>
+      )}
       <div className="local-src-list">
         {sortedItems.length ? (
           sortedItems.map((item) => {
@@ -191,6 +224,8 @@ export function LocalSourcesCard() {
                 }
                 aria-label={`Local source ${item.name}`}
               >
+                {((item.estimated_rows ?? 0) > 500000 || (item.size_bytes ?? 0) > 32 * 1024 ** 2) &&
+                  <strong className="callout-warn">Heavy RAM usage · full dataset</strong>}
                 <div className="row spread wrap">
                   <div className="row wrap" style={{ gap: 8 }}>
                     <strong>{item.name}</strong>
@@ -209,7 +244,7 @@ export function LocalSourcesCard() {
                     {item.estimated_rows != null && (
                       <small>
                         {item.status === "too_large"
-                          ? `>500,000 rows`
+                          ? `~${item.estimated_rows.toLocaleString()} rows`
                           : `~${item.estimated_rows.toLocaleString()} rows`}
                       </small>
                     )}
@@ -225,7 +260,10 @@ export function LocalSourcesCard() {
                       }
                       onClick={() => {
                         setActionError("");
-                        importMut.mutate(item);
+                        if ((item.estimated_rows ?? 0) > 500000 || (item.size_bytes ?? 0) > 32 * 1024 ** 2) {
+                          setElapsed(0);
+                          setReview(item);
+                        } else importMut.mutate(item);
                       }}
                     >
                       <DownloadCloud size={14} />

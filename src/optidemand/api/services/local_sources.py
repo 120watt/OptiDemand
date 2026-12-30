@@ -118,7 +118,7 @@ def _fast_row_count(path: Path, ext: str, max_rows: int) -> int | None:
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             count += chunk.count(b"\n")
-            if count >= cap:
+            if max_rows and count >= cap:
                 return count
     return max(count - 1, 0) if count > 0 else 0
 
@@ -139,8 +139,8 @@ def check_local_source(
     origin: str,
     suggested_mapping: dict[str, str] | None = None,
     description: str | None = None,
-    max_rows: int = 500_000,
-    max_upload_bytes: int = 50 * 1024 * 1024,
+    max_rows: int = 0,
+    max_upload_bytes: int = 0,
 ) -> dict[str, Any]:
     """Run live existence, readability, extension, size, and row-cap checks on a local path."""
     path = Path(raw_path_str)
@@ -198,14 +198,14 @@ def check_local_source(
 
         est_rows = _fast_row_count(path, ext, max_rows)
         base["estimated_rows"] = est_rows
-        if st.st_size > max_upload_bytes:
+        if max_upload_bytes and st.st_size > max_upload_bytes:
             base["status"] = "too_large"
             base["error_message"] = (
                 f"File size ({st.st_size / (1024 * 1024):.1f} MB) exceeds the "
                 f"{max_upload_bytes / (1024 * 1024):.0f} MB upload cap."
             )
             return base
-        if est_rows is not None and est_rows > max_rows:
+        if max_rows and est_rows is not None and est_rows > max_rows:
             base["status"] = "too_large"
             base["error_message"] = (
                 f"File contains approximately >{max_rows:,} rows (limit: {max_rows:,} rows). "
@@ -231,8 +231,8 @@ def list_local_sources(
     local_dir: Path,
     storage_dir: Path,
     *,
-    max_rows: int = 500_000,
-    max_upload_bytes: int = 50 * 1024 * 1024,
+    max_rows: int = 0,
+    max_upload_bytes: int = 0,
 ) -> list[dict[str, Any]]:
     """Return auto-discovered files under `local_dir` + owner-registered external paths."""
     items: list[dict[str, Any]] = []
@@ -287,8 +287,8 @@ def register_local_source(
     name: str | None,
     suggested_mapping: dict[str, str] | None,
     is_local_dev: bool,
-    max_rows: int = 500_000,
-    max_upload_bytes: int = 50 * 1024 * 1024,
+    max_rows: int = 0,
+    max_upload_bytes: int = 0,
 ) -> dict[str, Any]:
     """Validate and register an arbitrary local CSV/Parquet file path (dev/loopback only)."""
     clean = raw_path.strip().strip('"').strip("'")
@@ -372,8 +372,8 @@ def resolve_source_for_import(
     storage_dir: Path,
     source_id: str,
     *,
-    max_rows: int = 500_000,
-    max_upload_bytes: int = 50 * 1024 * 1024,
+    max_rows: int = 0,
+    max_upload_bytes: int = 0,
 ) -> tuple[dict[str, Any], ColumnMapping, set[str]]:
     sources = list_local_sources(
         owner_id, local_dir, storage_dir, max_rows=max_rows, max_upload_bytes=max_upload_bytes

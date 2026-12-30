@@ -76,7 +76,7 @@ def capabilities(request: Request) -> CapabilitiesResponse:
             "max_request_body_bytes": s.max_request_body_bytes,
             "max_csv_rows": s.max_csv_rows,
             "max_columns": s.max_columns,
-            "max_parquet_uncompressed_bytes": 250 * 1024 * 1024,
+            "max_parquet_uncompressed_bytes": 250 * 1024 * 1024 if s.max_csv_rows else 0,
         },
         panel_limits={
             "max_dense_panel_cells": MAX_PANEL_CELLS,

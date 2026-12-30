@@ -6,6 +6,23 @@ On Windows, run `Start-Docker.cmd` with Docker Desktop running. This starts Ligh
 
 Use only trusted local storage and datasets. Read [the LightGBM disclosure](docs/SECURITY_AND_DEPLOYMENT.md) before importing data. Select one or more models in Training & Configuration. Compare runs on the same validation window, then choose a trained booster under SHAP Explainability.
 
+### Full datasets for verification
+
+**Heavy RAM usage.** The [M5 store partitions](verification/m5) contain all 59,181,090 daily sales observations (30,490 series × 1,941 days). The 10 partitions include demand, category and state, without the separate calendar or price tables. A compressed file's size does not predict training memory. At an illustrative 120–350 bytes per row a full in-memory table alone could use 6.6–19.3 GiB. Allow several GiB of temporary disk for large imports. Use the smaller Showcase panels for interactive training.
+
+Run `python scripts/verify_datasets.py` from the repository root with Python 3.12 and PyArrow. It checks the [SHA-256 manifest](verification/checksums.json) and row counts of all 13 Parquet files, then writes `samples/Full_M5.parquet` in batches. This does not train models. The default Docker mount discovers it under **Datasets → Local & downloaded datasets → Re-check paths**. Import is a separate action. To regenerate from original downloads use `scripts/prepare_full.py`.
+
+| Source | Verification data | Daily rows |
+|---|---|---:|
+| M5 Forecasting Accuracy | All stores, d_1 through d_1941 | 59,181,090 |
+| Store Item Demand Forecasting | [All daily sales](samples/Full_Store_Item.parquet) | 913,000 |
+| UCI Online Retail | [Positive quantities by country, product and date](samples/Full_Online_Retail.parquet), excluding negative prices | 305,478 |
+| Superstore Sales | [All orders aggregated by region, product and date](samples/Full_Superstore.parquet) | 9,977 |
+
+Transaction extracts omit customer and invoice details and leave unobserved days absent. Source dataset terms apply independently of the software licence. Online Retail attribution: Chen, D. (2015), [Online Retail, UCI Machine Learning Repository](https://doi.org/10.24432/C5BW33).
+
+The local workspace defaults to no fixed upload byte or row ceiling. Large daily imports use disk-backed aggregation and require valid dates, nonnegative units and nonblank keys. The preview samples up to 100,000 rows. The memory estimate is illustrative and the timer assumes 200k rows/s plus 25 MB/s for reads. Public deployments and model training retain separate resource controls.
+
 ### Local dataset showcase
 
 Run `python scripts/prepare_showcase.py` from the repository root with the app installed. Supply the original M5 sales_train_evaluation.csv in data/raw/m5 and store_item_demand_train.csv, online_retail_uci.csv and superstore_sales.csv in data/external_test. Generated CSVs stay in samples/ on the host, excluded from Git and images. With the default Docker mount, open **Datasets → Local & downloaded datasets → Re-check paths → Import into workspace** for each Showcase entry.
@@ -112,7 +129,7 @@ docker compose -f compose.prod.yaml up -d
 ---
 
 ## Core User Workflow
-1. **Select or Import Data** (`/datasets`): Explore `samples/custom_retail_sample.csv`, upload CSV/Parquet (≤ `50 MB` / `500,000` rows), or inspect auto-discovered files with live path health checks (`Ready`, `File missing / moved`, `Exceeds cap`).
+1. **Select or Import Data** (`/datasets`): Explore `samples/custom_retail_sample.csv`, upload CSV/Parquet, or inspect auto-discovered files with live path health checks (`Ready`, `File missing / moved`, `Exceeds cap`).
 2. **Overview & Data Quality** (`/`): Filter by date/store/category/SKU. Missing calendar dates stay `null` (chart gaps), strictly distinct from observed zero sales.
 3. **Forecasting & Explainability** (`/forecasting`): Train Seasonal Naive, Moving Average, Croston/SBA, TSB, and XGBoost Tweedie chronologically (optional LightGBM remains available in the `.[ml]` research extra); compare horizons, calibrated direct-day `P10–P90` bands, and TreeSHAP contributions.
 4. **Inventory Planner & Risk** (`/inventory`, `/risk`): Compute exact protection-period `P = R + max(L − 1, 0)` order recommendations, run lost-sales/backorder simulations, and compare Baseline vs Stress scenarios with path-indexed CRN Monte Carlo.
@@ -191,7 +208,7 @@ Push-Location frontend; npm.cmd run typecheck; npm.cmd run lint; npm.cmd test --
 
 ## 5-Minute Recruiter Demonstration Guide
 1. **Minute 1 — Overview & Data Honesty (`/`):** Open `Sample Retail Dataset`, toggle light/dark mode, and point out calendar gaps (`null`) vs recorded zeros (`0`).
-2. **Minute 2 — Ingestion & Local Sources (`/datasets`):** Inspect live path checking and explain the `500k` row / `50 MB` guard + `/imports` container mounting.
+2. **Minute 2 — Ingestion & Local Sources (`/datasets`):** Inspect live path checking and explain the heavy RAM estimate and `/imports` container mounting.
 3. **Minute 3 — Forecasting & Explainability (`/forecasting`):** Compare `LightGBM` vs `Seasonal Naive (7d)`, show direct-horizon `P10–P90` bands, toggle `View as table`, and open TreeSHAP explanations.
 4. **Minute 4 — Risk & Optimization (`/inventory`, `/optimizer`):** Show `"Why this order?"` calculation steps, edit a parameter to show automatic `Outdated` export lock, then run `Zero Capacity` / `Infeasible ($25 / 95%)` to demonstrate fail-closed HiGHS diagnostics.
 5. **Minute 5 — Benchmarks & Engineering Rigor (`/benchmarks`, `/faq`):** Show **RC2-C34** primary results (explaining honestly why EOQ batching drove `79.26%` of simulated cost reduction), open `FAQ & Fixes`, and highlight single-worker Docker Compose + CI/CD workflows.

@@ -1,0 +1,54 @@
+{
+  "verification/m5/CA_1.parquet": {
+    "rows": 5918109,
+    "sha256": "7ab644eb040fa5269dfb4b72a9257447b07f7a84bb76d3595f28631a9a856975"
+  },
+  "verification/m5/CA_2.parquet": {
+    "rows": 5918109,
+    "sha256": "e257ea6a54f469b7894001f65dcce2dd8772aa4eb099d509fafd6494378e782e"
+  },
+  "verification/m5/CA_3.parquet": {
+    "rows": 5918109,
+    "sha256": "5fc216ddadb0e9666b04856066c783959770a24dcf69a586ce6569a94611a362"
+  },
+  "verification/m5/CA_4.parquet": {
+    "rows": 5918109,
+    "sha256": "d304c5cfd68fc08ab73159f42fb96eba41db401c6a8e94f2ced86b35dd81a657"
+  },
+  "verification/m5/TX_1.parquet": {
+    "rows": 5918109,
+    "sha256": "dc1eff4c3edb36effb67aa5c36a31edac61443994164c374b598d6c5e7e8b601"
+  },
+  "verification/m5/TX_2.parquet": {
+    "rows": 5918109,
+    "sha256": "e59d44d21a918749e2028d005ccdf4aa7f686fdc1bf2e2f77538013a1448d847"
+  },
+  "verification/m5/TX_3.parquet": {
+    "rows": 5918109,
+    "sha256": "6b839f294ad7d3b0f37a76be7b85db34db6b287e1aa827b4ec95b65f5c329630"
+  },
+  "verification/m5/WI_1.parquet": {
+    "rows": 5918109,
+    "sha256": "ad3e3c7e4940f5f1132a24a4ffccab8581425d2ebdd4eabb490b8a24310cce82"
+  },
+  "verification/m5/WI_2.parquet": {
+    "rows": 5918109,
+    "sha256": "ace9d7a9cf97e7df627770155f160574d5b242b2c42b1e64a37428ccac2e9152"
+  },
+  "verification/m5/WI_3.parquet": {
+    "rows": 5918109,
+    "sha256": "69e73586dc5e044dc3c086b8c41449e7e4d272b77c1986e74654868d415d2bb3"
+  },
+  "samples/Full_Online_Retail.parquet": {
+    "rows": 305478,
+    "sha256": "0f75996d1ca67a20b4c70a33e645b8ef2a028062f89d03ca153648986fa96e71"
+  },
+  "samples/Full_Store_Item.parquet": {
+    "rows": 913000,
+    "sha256": "88c373235420e8600f487c9ce7ffbe9a81cb0ed5e2fc25dbd59b239ce5fea801"
+  },
+  "samples/Full_Superstore.parquet": {
+    "rows": 9977,
+    "sha256": "ad50e28ac9a6cc591c70d2da66d6e21c84072173a27f5efe0bc6a82e59e9a84c"
+  }
+}

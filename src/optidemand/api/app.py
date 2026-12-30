@@ -176,7 +176,8 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
                     await _make_413()(scope, receive, send)
 
     # LIFO middleware registration: CORSMiddleware MUST be added last so it wraps 413 responses too (Review 018 M).
-    app.add_middleware(_MaxBodyBytesMiddleware, max_bytes=cfg.max_request_body_bytes)
+    if cfg.max_request_body_bytes:
+        app.add_middleware(_MaxBodyBytesMiddleware, max_bytes=cfg.max_request_body_bytes)
     if cfg.cors_origins:
         app.add_middleware(
             CORSMiddleware,

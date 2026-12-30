@@ -65,7 +65,7 @@ export const TOUR_STEPS: TourStep[] = [
     bullets: [
       "Add custom absolute file paths and click Re-check paths anytime a file moves.",
       "Upload a new version to compare row counts, schema, and data quality side-by-side.",
-      "Files over 500,000 rows or 50 MB are rejected honestly with guidance to slice first.",
+      "Full datasets can require substantial RAM. Review the size and estimated memory before importing.",
     ],
   },
   {

@@ -27,6 +27,10 @@ function Validation({ preview: p }: { preview: UploadPreview }) {
   const v = p.validation_summary!;
   return (
     <>
+      {(p.estimated_rows > 100000 || p.file_size_bytes > 32 * 1024 ** 2) && (
+        <p className="callout-warn">Heavy RAM usage possible · {p.estimated_rows.toLocaleString()} source rows.
+          Preview counts cover up to 100,000 rows locally. Import validates the complete file.</p>
+      )}
       <Facts
         data={{
           "Accepted rows": v.accepted_rows,
@@ -95,7 +99,7 @@ export function ImportWizard({ datasets }: { datasets: Dataset[] }) {
       ? "Select a CSV or Parquet file."
       : !file.size
         ? "This file is empty."
-        : file.size > max
+        : max > 0 && file.size > max
           ? `File exceeds the upload limit (${formatBytes(max)}).`
           : "";
   const {

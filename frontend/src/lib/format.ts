@@ -101,9 +101,9 @@ export function formatUploadLimits(
   for (const [k, v] of Object.entries(raw)) {
     if (Object.hasOwn(LIMIT_LABELS, k)) {
       const [label, val] = LIMIT_LABELS[k](v);
-      out[label] = val;
+      out[label] = v === 0 ? "No fixed cap" : val;
     } else if (k.endsWith("_bytes") && typeof v === "number") {
-      out[k.replace(/_bytes$/, "").replaceAll("_", " ")] = formatBytes(v);
+      out[k.replace(/_bytes$/, "").replaceAll("_", " ")] = v === 0 ? "No fixed cap" : formatBytes(v);
     } else {
       out[k.replaceAll("_", " ")] = Array.isArray(v)
         ? v.join(", ")

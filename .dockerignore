@@ -53,3 +53,5 @@ Thumbs.db
 docs/openapi_v1.json
 
 samples/Showcase_*
+samples/Full_*
+verification/

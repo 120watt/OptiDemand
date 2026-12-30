@@ -73,10 +73,10 @@ class APISettings(BaseSettings):
     import_dir_hint: str | None = None
 
     # Upload & compute limits
-    max_upload_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
-    max_csv_rows: int = Field(default=500_000, ge=100)
+    max_upload_bytes: int = Field(default=0, ge=0)
+    max_csv_rows: int = Field(default=0, ge=0)
     max_columns: int = Field(default=64, ge=4)
-    max_request_body_bytes: int = Field(default=55 * 1024 * 1024, ge=1024)
+    max_request_body_bytes: int = Field(default=0, ge=0)
 
     # Background job controls
     enable_dispatcher: bool = True
@@ -145,6 +145,13 @@ class APISettings(BaseSettings):
         if self.allow_arbitrary_local_paths is not None:
             return self.allow_arbitrary_local_paths
         return self.is_local_dev_env and not self.container_mode
+
+    def model_post_init(self, __context: object) -> None:
+        # Keep public deployment limits separate from the local workspace.
+        if not self.is_local_dev_env:
+            self.max_upload_bytes = self.max_upload_bytes or 50 * 1024**2
+            self.max_request_body_bytes = self.max_request_body_bytes or 55 * 1024**2
+            self.max_csv_rows = self.max_csv_rows or 500_000
 
     def validate_security_posture(self) -> None:
         """Fail closed outside development/test when credentials are missing (Review 016 B1)."""

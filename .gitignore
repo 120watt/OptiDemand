@@ -49,3 +49,5 @@ Thumbs.db
 
 samples/Showcase_*.csv
 samples/Showcase_*.tmp
+samples/Full_M5.parquet
+samples/Full_*.tmp

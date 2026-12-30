@@ -89,7 +89,7 @@ async def stream_upload_to_disk(
         with tmp.open("wb") as fh:
             while chunk := await upload.read(1024 * 1024):
                 total += len(chunk)
-                if total > max_bytes:
+                if max_bytes and total > max_bytes:
                     raise APIError(
                         413,
                         "upload_too_large",
@@ -203,7 +203,7 @@ def resolve_effective_column_mapping(
 def _read_csv(path: Path, mapping: ColumnMapping, max_rows: int) -> pl.DataFrame:
     # Preserve lexical keys before inference, including leading zeros and numeric-looking dates.
     return pl.read_csv(
-        path, n_rows=max_rows + 1, infer_schema_length=2000,
+        path, n_rows=max_rows + 1 if max_rows else None, infer_schema_length=2000,
         schema_overrides={key: pl.String for key in (mapping.store_id, mapping.item_id, mapping.date)},
     )
 
@@ -282,6 +282,21 @@ def ingest_and_validate_file(
     """Validate raw CSV/Parquet, build canonical sorted Parquet, and emit detailed quality report."""
     _verify_file_signature(raw_path, fmt)
     raw_sha = sha256_file(raw_path)
+    if not max_rows and (raw_path.stat().st_size > 32 * 1024**2 or
+                         (fmt == "parquet" and pq.ParquetFile(raw_path).metadata.num_rows > 500_000)):
+        from optidemand.api.services.bulk import normalize
+
+        try:
+            effective, report = normalize(raw_path, out_parquet, fmt, mapping, explicit_mapping_fields, max_columns, max_rows)
+        except APIError:
+            raise
+        except Exception as exc:
+            raise APIError(422, "bulk_import_failed", "Large import failed. Check daily columns, memory and free disk space.") from exc
+        report["feature_usage_disclosure"] = FORECAST_FEATURE_USAGE_DISCLOSURE
+        return IngestResult(file_format=fmt, original_filename=original_filename, fingerprint_sha256=raw_sha,
+                            parquet_sha256=sha256_file(out_parquet), row_count=report["valid_rows_retained"],
+                            unique_series_count=report["unique_series_count"], date_min=report["date_min"],
+                            date_max=report["date_max"], column_mapping=effective, validation_report=report)
 
     if fmt == "parquet":
         try:
@@ -293,9 +308,9 @@ def ingest_and_validate_file(
             raise APIError(400, "invalid_parquet", "Failed to read Parquet file metadata.") from exc
         if n_cols > max_columns:
             raise APIError(400, "too_many_columns", f"Dataset has {n_cols} columns (max {max_columns}).")
-        if n_rows_meta > max_rows:
+        if max_rows and n_rows_meta > max_rows:
             raise APIError(413, "too_many_rows", f"Dataset has {n_rows_meta} rows (max {max_rows}).")
-        if uncompressed_bytes > 250 * 1024 * 1024:
+        if max_rows and uncompressed_bytes > 250 * 1024 * 1024:
             raise APIError(413, "decompressed_too_large", "Uncompressed Parquet size exceeds 250 MB safety bound.")
         try:
             df_raw = pl.read_parquet(raw_path)
@@ -308,7 +323,7 @@ def ingest_and_validate_file(
             raise APIError(400, "invalid_csv", "Failed to parse CSV file; verify UTF-8 encoding and delimiter.") from exc
         if df_raw.width > max_columns:
             raise APIError(400, "too_many_columns", f"Dataset has {df_raw.width} columns (max {max_columns}).")
-        if df_raw.height > max_rows:
+        if max_rows and df_raw.height > max_rows:
             raise APIError(413, "too_many_rows", f"Dataset exceeds max row limit ({max_rows}).")
 
     if df_raw.height == 0:
@@ -450,7 +465,7 @@ def ingest_and_validate_file(
         canon["region"] = "UNKNOWN"
         has_region = False
 
-    # Duplicate detection on (store_id, item_id, date) — aggregate quantity by sum, report explicitly
+    # Duplicate detection on (store_id, item_id, date) â€” aggregate quantity by sum, report explicitly
     dup_mask = canon.duplicated(subset=["store_id", "item_id", "date"], keep=False)
     duplicate_rows = int(dup_mask.sum())
     if duplicate_rows > 0:
@@ -599,26 +614,28 @@ def preview_upload_file(
             raise APIError(400, "invalid_parquet", "Failed to read Parquet file metadata.") from exc
         if n_cols > max_columns:
             raise APIError(400, "too_many_columns", f"Dataset has {n_cols} columns (max {max_columns}).")
-        if n_rows_meta > max_rows:
+        if max_rows and n_rows_meta > max_rows:
             raise APIError(413, "too_many_rows", f"Dataset has {n_rows_meta} rows (max {max_rows}).")
-        if uncompressed_bytes > 250 * 1024 * 1024:
+        if max_rows and uncompressed_bytes > 250 * 1024 * 1024:
             raise APIError(413, "decompressed_too_large", "Uncompressed Parquet size exceeds 250 MB safety bound.")
         try:
             with open(raw_path, "rb") as fh:
-                df_raw = pl.read_parquet(fh)
+                df_raw = pl.read_parquet(fh, n_rows=None if max_rows else 100_000)
         except Exception as exc:
             raise APIError(400, "invalid_parquet", "Failed to decode Parquet file contents.") from exc
         estimated_rows = n_rows_meta
     else:
         try:
-            df_raw = _read_csv(raw_path, mapping or ColumnMapping(), max_rows)
+            df_raw = _read_csv(raw_path, mapping or ColumnMapping(), max_rows or 99_999)
         except Exception as exc:
             raise APIError(400, "invalid_csv", "Failed to parse CSV file; verify UTF-8 encoding and delimiter.") from exc
         if df_raw.width > max_columns:
             raise APIError(400, "too_many_columns", f"Dataset has {df_raw.width} columns (max {max_columns}).")
-        if df_raw.height > max_rows:
+        if max_rows and df_raw.height > max_rows:
             raise APIError(413, "too_many_rows", f"Dataset exceeds max row limit ({max_rows}).")
         estimated_rows = int(df_raw.height)
+        if not max_rows and df_raw.height >= 100_000:
+            estimated_rows = int(pl.scan_csv(raw_path, infer_schema=False).select(pl.len()).collect().item())
 
     if df_raw.height == 0:
         raise APIError(400, "empty_dataset", "Uploaded dataset contains zero rows.")
